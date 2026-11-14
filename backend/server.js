@@ -32,7 +32,7 @@ const server = http.createServer(app);
 // Initialize Socket.io for Real-time Notifications
 const io = new Server(server, {
   cors: {
-    origin: process.env.CLIENT_URL || 'http://localhost:5173',
+    origin: true,
     methods: ['GET', 'POST'],
     credentials: true,
   },
@@ -67,7 +67,7 @@ app.use((req, res, next) => {
 app.use(helmet({ crossOriginResourcePolicy: false })); // Allow serving uploaded assets
 app.use(
   cors({
-    origin: process.env.CLIENT_URL || 'http://localhost:5173',
+    origin: true, // Allow all origins (localhost:5173, 5174, etc.) in development
     credentials: true,
   })
 );
@@ -82,8 +82,18 @@ if (process.env.NODE_ENV === 'development') {
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
 /* ------------------------------------------------------------
- * API Routes Mount Point
+ * Root & API Health Routes
  * ------------------------------------------------------------ */
+app.get('/', (req, res) => {
+  res.status(200).json({
+    success: true,
+    message: '🎓 SmartLearn LMS Backend API is running with MySQL (XAMPP)!',
+    frontendUrl: process.env.CLIENT_URL || 'http://localhost:5173',
+    healthCheck: 'http://localhost:5000/api/health',
+    status: 'online',
+  });
+});
+
 app.get('/api/health', (req, res) => {
   res.status(200).json({
     status: 'success',

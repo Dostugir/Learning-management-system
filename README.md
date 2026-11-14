@@ -6,7 +6,7 @@
 [![Node.js](https://img.shields.io/badge/Node.js-v18%2B-green.svg)](https://nodejs.org/)
 [![React](https://img.shields.io/badge/React-v18-61dafb.svg)](https://reactjs.org/)
 [![TailwindCSS](https://img.shields.io/badge/TailwindCSS-v3.4-38b2ac.svg)](https://tailwindcss.com/)
-[![MongoDB](https://img.shields.io/badge/MongoDB-v6%2B-47A248.svg)](https://www.mongodb.com/)
+[![MySQL](https://img.shields.io/badge/MySQL-XAMPP%20MariaDB-blue.svg)](https://www.apachefriends.org/)
 [![Gemini AI](https://img.shields.io/badge/Google%20Gemini-1.5%20Flash-orange.svg)](https://aistudio.google.com/)
 
 ---
@@ -61,8 +61,8 @@
 | Layer | Technologies Used |
 |---|---|
 | **Frontend** | React 18, Vite, Tailwind CSS, React Router v6, React Hot Toast, React Icons |
-| **Backend** | Node.js, Express.js, Mongoose ODM, JSON Web Token (JWT), Bcrypt.js, Helmet, CORS |
-| **Database** | MongoDB (Local or Atlas) — 14 Relational Models |
+| **Backend** | Node.js, Express.js, MySQL / MariaDB (XAMPP), JWT, Bcrypt.js, Helmet, CORS |
+| **Database** | MySQL (XAMPP / MariaDB with phpMyAdmin) — 14 Relational Tables |
 | **Artificial Intelligence** | Google Gemini 1.5 Flash REST API (with intelligent heuristic fallback engine) |
 | **Real-time** | Socket.io |
 
@@ -102,7 +102,7 @@ SmartLearn LMS enforces strict **Role-Based Access Control (RBAC)** across three
 
 ### Prerequisites
 - **Node.js** (v18.0.0 or higher)
-- **MongoDB** (Local instance running at `mongodb://localhost:27017` or MongoDB Atlas URI)
+- **XAMPP** (Apache and MySQL running at `localhost:3306`)
 - **npm** or **yarn**
 
 ---
@@ -110,7 +110,7 @@ SmartLearn LMS enforces strict **Role-Based Access Control (RBAC)** across three
 ### Step 1: Clone or Navigate to Project
 
 ```bash
-cd "d:\Antigravity\project one"
+cd "d:\Antigravity\Learning management system"
 ```
 
 ---
@@ -129,7 +129,12 @@ cd "d:\Antigravity\project one"
    ```ini
    PORT=5000
    NODE_ENV=development
-   MONGODB_URI=mongodb://localhost:27017/smartlearn_lms
+   DB_TYPE=mysql
+   MYSQL_HOST=localhost
+   MYSQL_PORT=3306
+   MYSQL_USER=root
+   MYSQL_PASSWORD=
+   MYSQL_DATABASE=smartlearn_lms
    JWT_SECRET=smartlearn_super_secret_jwt_key_2026
    JWT_EXPIRES_IN=7d
    GEMINI_API_KEY=your_gemini_api_key_here

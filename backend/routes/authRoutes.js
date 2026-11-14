@@ -26,6 +26,7 @@ router.post('/login', login);
 
 // Protected routes (requires valid JWT token)
 router.get('/me', protect, getMe);
+router.get('/profile', protect, getMe);
 router.put('/profile', protect, updateProfile);
 router.put('/change-password', protect, changePassword);
 

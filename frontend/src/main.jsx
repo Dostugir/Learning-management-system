@@ -1,14 +1,15 @@
 /**
  * main.jsx — Application Entry Point
  * 
- * Mounts the root <App /> component inside a BrowserRouter so that
- * React Router can manage client-side navigation. Also imports the
- * global Tailwind stylesheet.
+ * Mounts the root <App /> component inside BrowserRouter and AuthProvider so that
+ * React Router can manage client-side navigation and all components have access
+ * to authentication state. Also imports the global Tailwind stylesheet.
  */
 
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
+import { AuthProvider } from './context/AuthContext';
 import App from './App';
 import './index.css';
 
@@ -16,7 +17,9 @@ import './index.css';
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <BrowserRouter>
-      <App />
+      <AuthProvider>
+        <App />
+      </AuthProvider>
     </BrowserRouter>
   </React.StrictMode>
 );

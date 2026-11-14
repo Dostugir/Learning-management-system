@@ -35,9 +35,12 @@ const CourseCard = ({ course }) => {
     category     = 'Other',
     price        = 0,
     thumbnail,
-    averageRating = 0,
+    rating       = 0,
+    averageRating,
     enrollmentCount = 0,
   } = course || {};
+
+  const displayRating = Number(averageRating !== undefined && averageRating !== null ? averageRating : rating) || 0;
 
   /* Build the instructor's display name */
   const instructorName = instructor?.firstName
@@ -45,8 +48,9 @@ const CourseCard = ({ course }) => {
     : 'Unknown Instructor';
 
   /* Render star icons (filled + empty to make 5 total) */
-  const renderStars = (rating) => {
-    const rounded = Math.round(rating);
+  const renderStars = (rawRating) => {
+    const safeRating = Number(rawRating) || 0;
+    const rounded = Math.round(safeRating);
     return (
       <div className="flex items-center space-x-0.5">
         {[1, 2, 3, 4, 5].map((i) =>
@@ -56,7 +60,7 @@ const CourseCard = ({ course }) => {
             <HiOutlineStar key={i} className="w-4 h-4 text-yellow-400" />
           )
         )}
-        <span className="ml-1 text-xs text-dark-400">({rating.toFixed(1)})</span>
+        <span className="ml-1 text-xs text-dark-400">({safeRating.toFixed(1)})</span>
       </div>
     );
   };
@@ -115,7 +119,7 @@ const CourseCard = ({ course }) => {
 
         {/* Footer: rating + enrollment count */}
         <div className="mt-3 flex items-center justify-between">
-          {renderStars(averageRating)}
+          {renderStars(displayRating)}
 
           <div className="flex items-center space-x-1 text-xs text-dark-400">
             <HiOutlineUsers className="w-4 h-4" />

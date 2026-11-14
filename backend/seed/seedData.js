@@ -15,7 +15,7 @@
  * @module seed/seedData
  */
 
-const mongoose = require('mongoose');
+const connectDB = require('../config/db');
 const dotenv = require('dotenv');
 
 dotenv.config();
@@ -37,10 +37,9 @@ const Order = require('../models/Order');
 
 const seedDatabase = async () => {
   try {
-    const mongoUri = process.env.MONGODB_URI || 'mongodb://localhost:27017/smartlearn_lms';
-    console.log(`Connecting to database at ${mongoUri}...`);
-    await mongoose.connect(mongoUri);
-    console.log('✅ Connected to MongoDB for seeding.');
+    console.log('Connecting to MySQL XAMPP database...');
+    await connectDB();
+    console.log('✅ Connected to MySQL XAMPP for seeding.');
 
     // Clear existing collections
     console.log('🧹 Clearing old collections...');
@@ -360,7 +359,6 @@ const seedDatabase = async () => {
   ==============================================================
     `);
 
-    await mongoose.disconnect();
     process.exit(0);
   } catch (error) {
     console.error('❌ Error during seeding:', error);
