@@ -1,0 +1,86 @@
+/**
+ * index.css — Global Styles for SmartLearn LMS
+ * 
+ * Imports Tailwind's three layers, then adds custom scrollbar
+ * styling, base body defaults, and a few utility classes that
+ * are reused throughout the application.
+ */
+
+/* ── Tailwind Layers ───────────────────────────────────────── */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ── Custom Scrollbar (Webkit browsers) ────────────────────── */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f1f5f9;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #94a3b8;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #64748b;
+}
+
+/* ── Base Body Styles ──────────────────────────────────────── */
+body {
+  @apply bg-gray-50 text-dark-800 font-sans antialiased;
+  min-height: 100vh;
+}
+
+/* ── Smooth scroll for the whole page ──────────────────────── */
+html {
+  scroll-behavior: smooth;
+}
+
+/* ── Custom utility: hide scrollbar but keep scrolling ─────── */
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
+}
+.scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* ── Animated gradient background for hero sections ────────── */
+@layer utilities {
+  .animate-gradient {
+    background-size: 200% 200%;
+    animation: gradient-shift 6s ease infinite;
+  }
+}
+
+@keyframes gradient-shift {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+/* ── Fade-in animation for page transitions ────────────────── */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.4s ease-out forwards;
+}
+
+/* ── Pulse ring for live indicators ────────────────────────── */
+@keyframes pulse-ring {
+  0%   { transform: scale(0.8); opacity: 1; }
+  100% { transform: scale(2.2); opacity: 0; }
+}
+
+.animate-pulse-ring {
+  animation: pulse-ring 1.25s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+}
