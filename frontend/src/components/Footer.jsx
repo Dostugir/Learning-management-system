@@ -1,11 +1,7 @@
 /**
  * ============================================================
- * SmartLearn LMS - Footer Component
+ * SmartLearn Academy - Institutional Footer
  * ============================================================
- * 
- * Consistent application footer with navigation and practicum info.
- * 
- * @component
  */
 
 import React from 'react';
@@ -14,64 +10,133 @@ import { HiOutlineAcademicCap } from 'react-icons/hi';
 
 const Footer = () => {
   return (
-    <footer className="bg-gray-900 text-gray-300 border-t border-gray-800 mt-auto">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
-          {/* Brand Info */}
-          <div className="md:col-span-2">
-            <div className="flex items-center gap-2 mb-4">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center text-white shadow-md">
-                <HiOutlineAcademicCap className="w-6 h-6" />
+    <footer className="bg-primary-900 text-slate-300 border-t border-primary-800 mt-auto">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-10">
+          {/* Brand Column */}
+          <div className="lg:col-span-4">
+            <Link to="/" className="inline-flex items-center gap-2.5 mb-4">
+              <div className="w-10 h-10 rounded-lg bg-white/10 border border-white/15 flex items-center justify-center">
+                <HiOutlineAcademicCap className="w-6 h-6 text-gold-300" />
               </div>
-              <span className="text-2xl font-black text-white tracking-tight">SmartLearn<span className="text-blue-500">.</span></span>
+              <div className="leading-none">
+                <span className="text-xl font-extrabold text-white tracking-tight block">
+                  SmartLearn
+                </span>
+                <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-primary-300 block">
+                  Academy
+                </span>
+              </div>
+            </Link>
+            <p className="text-sm text-slate-300 leading-relaxed max-w-sm mb-4">
+              Open university-grade learning, verified career credentials, and context-aware AI academic mentoring built for ambitious learners and organizations.
+            </p>
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 text-xs text-gold-200 font-medium">
+              Verified Credentials • Audit &amp; Career Tracks
             </div>
-            <p className="text-gray-400 text-sm max-w-sm mb-4">
-              An intelligent, full-stack Learning Management System integrated with Google Gemini AI for automated quiz generation, personalized learning, and 24/7 AI tutoring.
-            </p>
-            <p className="text-xs text-blue-400 font-medium">
-              Developed for IUBAT Practicum & Project Portfolio.
-            </p>
           </div>
 
-          {/* Quick Links */}
-          <div>
-            <h4 className="text-white text-sm font-semibold uppercase tracking-wider mb-4">Explore</h4>
-            <ul className="space-y-2 text-sm">
+          {/* Explore Subjects */}
+          <div className="lg:col-span-3">
+            <h4 className="text-white text-xs font-bold uppercase tracking-wider mb-4">
+              Subjects
+            </h4>
+            <ul className="space-y-2.5 text-sm">
               <li>
-                <Link to="/courses" className="hover:text-white transition">Browse Courses</Link>
+                <Link to="/courses?category=Artificial%20Intelligence" className="hover:text-white transition">
+                  Artificial Intelligence
+                </Link>
               </li>
               <li>
-                <Link to="/dashboard" className="hover:text-white transition">Learning Dashboard</Link>
+                <Link to="/courses?category=Web%20Development" className="hover:text-white transition">
+                  Web Engineering
+                </Link>
               </li>
               <li>
-                <Link to="/ai-chat" className="hover:text-white transition">AI Course Assistant</Link>
+                <Link to="/courses?category=Data%20Science" className="hover:text-white transition">
+                  Data Science &amp; Analytics
+                </Link>
+              </li>
+              <li>
+                <Link to="/courses?category=Cyber%20Security" className="hover:text-white transition">
+                  Cyber Security
+                </Link>
+              </li>
+              <li>
+                <Link to="/courses?category=Computer%20Science" className="hover:text-white transition">
+                  Computer Science
+                </Link>
               </li>
             </ul>
           </div>
 
-          {/* System & Support */}
-          <div>
-            <h4 className="text-white text-sm font-semibold uppercase tracking-wider mb-4">Platform</h4>
-            <ul className="space-y-2 text-sm">
+          {/* Credentials & Pathways */}
+          <div className="lg:col-span-3">
+            <h4 className="text-white text-xs font-bold uppercase tracking-wider mb-4">
+              Pathways &amp; Tools
+            </h4>
+            <ul className="space-y-2.5 text-sm">
               <li>
-                <span className="text-gray-400">Node.js + Express Backend</span>
+                <Link to="/courses" className="hover:text-white transition">
+                  Individual Courses
+                </Link>
               </li>
               <li>
-                <span className="text-gray-400">React.js + Tailwind Frontend</span>
+                <Link to="/programs" className="hover:text-white transition">
+                  Professional Certificates
+                </Link>
               </li>
               <li>
-                <span className="text-gray-400">MongoDB Database</span>
+                <Link to="/courses?credentialType=executive" className="hover:text-white transition">
+                  Executive Tracks
+                </Link>
               </li>
               <li>
-                <span className="text-gray-400">Gemini Generative AI</span>
+                <Link to="/ai-chat" className="hover:text-white transition">
+                  AI Course Tutor
+                </Link>
+              </li>
+              <li>
+                <Link to="/leaderboard" className="hover:text-white transition">
+                  Academic Honor Roll
+                </Link>
+              </li>
+            </ul>
+          </div>
+
+          {/* Organizations & Educators */}
+          <div className="lg:col-span-2">
+            <h4 className="text-white text-xs font-bold uppercase tracking-wider mb-4">
+              Academy
+            </h4>
+            <ul className="space-y-2.5 text-sm">
+              <li>
+                <Link to="/enterprise" className="hover:text-white transition">
+                  For Organizations
+                </Link>
+              </li>
+              <li>
+                <Link to="/register" className="hover:text-white transition">
+                  Teach on SmartLearn
+                </Link>
+              </li>
+              <li>
+                <Link to="/certificate/CERT-2026-IUBAT-1001" className="hover:text-white transition">
+                  Verify Credential
+                </Link>
+              </li>
+              <li>
+                <Link to="/dashboard" className="hover:text-white transition">
+                  Learner Portal
+                </Link>
               </li>
             </ul>
           </div>
         </div>
 
-        <div className="border-t border-gray-800 mt-12 pt-8 flex flex-col md:flex-row justify-between items-center text-xs text-gray-500">
-          <p>© {new Date().getFullYear()} SmartLearn LMS. All rights reserved.</p>
-          <p className="mt-4 md:mt-0">Built with modern MERN + AI Architecture.</p>
+        <div className="border-t border-white/10 mt-12 pt-6 flex flex-col sm:flex-row justify-between items-center gap-4 text-xs text-slate-400">
+          <p>© {new Date().getFullYear()} SmartLearn Academy. Original open learning platform.</p>
+          <p>React 18 • Node.js • MySQL • Google Gemini AI</p>
         </div>
       </div>
     </footer>

@@ -1,48 +1,83 @@
 /**
- * index.css — Global Styles for SmartLearn LMS
- * 
- * Imports Tailwind's three layers, then adds custom scrollbar
- * styling, base body defaults, and a few utility classes that
- * are reused throughout the application.
+ * index.css — Global Design Tokens & Utilities for SmartLearn Academy
  */
 
-/* ── Tailwind Layers ───────────────────────────────────────── */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-/* ── Custom Scrollbar (Webkit browsers) ────────────────────── */
+:root {
+  --bg-canvas: #F7F6F2;
+  --bg-card: #FFFFFF;
+  --bg-sand: #EFECE6;
+  --border-stone: #E2DFD7;
+  --brand-petrol: #0B2B34;
+  --brand-teal: #0F5257;
+  --brand-accent: #C84B31;
+  --brand-gold: #C98A16;
+  --brand-ai: #4338CA;
+  --ink-primary: #161B22;
+  --ink-body: #3B434E;
+  --ink-muted: #636C77;
+}
+
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #f1f5f9;
+  background: #EFECE6;
   border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #94a3b8;
+  background: #B9B4A9;
   border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #64748b;
+  background: #0F5257;
 }
 
-/* ── Base Body Styles ──────────────────────────────────────── */
-body {
-  @apply bg-gray-50 text-dark-800 font-sans antialiased;
-  min-height: 100vh;
-}
-
-/* ── Smooth scroll for the whole page ──────────────────────── */
 html {
   scroll-behavior: smooth;
 }
 
-/* ── Custom utility: hide scrollbar but keep scrolling ─────── */
+body {
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  @apply font-sans antialiased;
+  min-height: 100vh;
+}
+
+@layer components {
+  .font-editorial {
+    font-family: 'Newsreader', Georgia, serif;
+    letter-spacing: -0.015em;
+  }
+
+  .card-academic {
+    @apply bg-white border border-surface-border rounded-xl shadow-card transition-all duration-200;
+  }
+
+  .card-academic-hover {
+    @apply bg-white border border-surface-border rounded-xl shadow-card hover:shadow-card-hover hover:border-primary-300 transition-all duration-200;
+  }
+
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-primary-600 hover:bg-primary-800 text-white font-semibold text-sm transition-colors shadow-sm disabled:opacity-50;
+  }
+
+  .btn-accent {
+    @apply inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-accent-600 hover:bg-accent-700 text-white font-semibold text-sm transition-colors shadow-sm disabled:opacity-50;
+  }
+
+  .btn-outline {
+    @apply inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg border border-surface-border bg-white hover:bg-surface-sand text-dark-900 font-semibold text-sm transition-colors;
+  }
+}
+
 .scrollbar-hide::-webkit-scrollbar {
   display: none;
 }
@@ -51,31 +86,15 @@ html {
   scrollbar-width: none;
 }
 
-/* ── Animated gradient background for hero sections ────────── */
-@layer utilities {
-  .animate-gradient {
-    background-size: 200% 200%;
-    animation: gradient-shift 6s ease infinite;
-  }
-}
-
-@keyframes gradient-shift {
-  0% { background-position: 0% 50%; }
-  50% { background-position: 100% 50%; }
-  100% { background-position: 0% 50%; }
-}
-
-/* ── Fade-in animation for page transitions ────────────────── */
 @keyframes fadeIn {
-  from { opacity: 0; transform: translateY(8px); }
+  from { opacity: 0; transform: translateY(6px); }
   to   { opacity: 1; transform: translateY(0); }
 }
 
 .animate-fade-in {
-  animation: fadeIn 0.4s ease-out forwards;
+  animation: fadeIn 0.3s ease-out forwards;
 }
 
-/* ── Pulse ring for live indicators ────────────────────────── */
 @keyframes pulse-ring {
   0%   { transform: scale(0.8); opacity: 1; }
   100% { transform: scale(2.2); opacity: 0; }

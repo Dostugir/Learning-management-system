@@ -12,10 +12,11 @@
 const Order = require('../models/Order');
 const Course = require('../models/Course');
 const Enrollment = require('../models/Enrollment');
-const { createNotification } = require('../utils/helpers');
+const Certificate = require('../models/Certificate');
+const { createNotification, generateCertificateNumber } = require('../utils/helpers');
 
 /**
- * Process a course purchase / checkout
+ * Process a course purchase / checkout (supports upgrading an Audit track to Verified)
  * @route POST /api/orders/checkout
  * @access Private (Student)
  */
@@ -32,25 +33,21 @@ const checkout = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Course not found.' });
     }
 
-    // Check if already enrolled
     const existingEnrollment = await Enrollment.findOne({
       user: req.user._id,
       course: courseId,
     });
 
-    if (existingEnrollment) {
+    if (existingEnrollment && existingEnrollment.trackType !== 'audit') {
       return res.status(400).json({
         success: false,
-        message: 'You already own this course.',
+        message: 'You already hold Verified Track access for this course.',
       });
     }
 
     const amount = course.price || 0;
-    // 80% instructor earnings, 20% platform commission
     const instructorEarnings = Math.round(amount * 0.8 * 100) / 100;
     const platformFee = Math.round(amount * 0.2 * 100) / 100;
-
-    // Generate unique transaction reference
     const transactionId = `TXN-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
 
     const order = await Order.create({
@@ -65,44 +62,70 @@ const checkout = async (req, res) => {
       status: 'completed',
     });
 
-    // Auto-create enrollment upon successful payment
-    const enrollment = await Enrollment.create({
-      user: req.user._id,
-      course: course._id,
-      status: 'active',
-      progress: 0,
-      completedLessons: [],
-    });
+    let enrollment;
+    let certificate = null;
 
-    // Increment course enrollment count
-    course.enrollmentCount = (course.enrollmentCount || 0) + 1;
-    await course.save();
+    if (existingEnrollment) {
+      // Upgrade audit track to verified
+      existingEnrollment.trackType = 'verified';
+      await existingEnrollment.save();
+      enrollment = existingEnrollment;
 
-    // Notify student
+      if (existingEnrollment.progress >= 100) {
+        const existingCert = await Certificate.findOne({
+          user: req.user._id,
+          course: course._id,
+        });
+        if (!existingCert) {
+          certificate = await Certificate.create({
+            user: req.user._id,
+            course: course._id,
+            certificateNumber: generateCertificateNumber(),
+            grade: 'Completed with Honors',
+          });
+        }
+      }
+    } else {
+      enrollment = await Enrollment.create({
+        user: req.user._id,
+        course: course._id,
+        status: 'active',
+        progress: 0,
+        completedLessons: [],
+        trackType: 'verified',
+        weeklyGoalLessons: 3,
+      });
+
+      course.enrollmentCount = (course.enrollmentCount || 0) + 1;
+      await course.save();
+    }
+
     await createNotification(
       req.user._id,
-      'Order Confirmed! 💳',
-      `Payment of $${amount} for "${course.title}" was successful (TxID: ${transactionId}).`,
+      existingEnrollment ? 'Upgraded to Verified Track' : 'Order Confirmed',
+      `Payment of $${amount} for "${course.title}" succeeded (TxID: ${transactionId}).`,
       'success',
       `/course/${course._id}/learn`
     );
 
-    // Notify instructor of sale
     if (course.instructor) {
       await createNotification(
         course.instructor,
-        'Course Sold! 💰',
-        `New purchase for "${course.title}". You earned $${instructorEarnings} (80% revenue share).`,
+        'Verified Enrollment Sale',
+        `Verified purchase for "${course.title}". You earned $${instructorEarnings} (80% split).`,
         'success',
-        `/dashboard`
+        `/instructor/earnings`
       );
     }
 
     res.status(201).json({
       success: true,
-      message: 'Checkout completed successfully! You now have full course access.',
+      message: existingEnrollment
+        ? 'Upgraded to Verified Track! Assessments and certificate unlocked.'
+        : 'Checkout completed! Verified Track access unlocked.',
       order,
       enrollment,
+      certificate,
     });
   } catch (error) {
     console.error('Error in checkout controller:', error);

@@ -1,16 +1,9 @@
 /**
- * helpers.js — Shared Utility Functions
- * 
- * Pure helper functions used across the SmartLearn LMS frontend.
- * None of these depend on React; they can be imported from any file.
+ * helpers.js — Shared Utility Functions for SmartLearn Academy
  */
 
 import { format, formatDistanceToNow } from 'date-fns';
 
-/* ──────────────────────────────────────────────────────────────
- * formatDate — Convert an ISO date string into a human-readable
- * format. Returns "Jan 15, 2024" by default.
- * ────────────────────────────────────────────────────────────── */
 export const formatDate = (date) => {
   if (!date) return 'N/A';
   try {
@@ -20,9 +13,6 @@ export const formatDate = (date) => {
   }
 };
 
-/* ──────────────────────────────────────────────────────────────
- * formatDateRelative — Returns a relative string like "3 days ago".
- * ────────────────────────────────────────────────────────────── */
 export const formatDateRelative = (date) => {
   if (!date) return 'N/A';
   try {
@@ -32,43 +22,27 @@ export const formatDateRelative = (date) => {
   }
 };
 
-/* ──────────────────────────────────────────────────────────────
- * truncateText — Shorten a string to `maxLength` characters and
- * append an ellipsis if it was truncated.
- * ────────────────────────────────────────────────────────────── */
 export const truncateText = (text, maxLength = 100) => {
   if (!text) return '';
   if (text.length <= maxLength) return text;
   return text.slice(0, maxLength).trimEnd() + '…';
 };
 
-/* ──────────────────────────────────────────────────────────────
- * getInitials — Extract the first letter of the first and last
- * name (e.g. "John Doe" → "JD"). Used for avatar placeholders.
- * ────────────────────────────────────────────────────────────── */
 export const getInitials = (firstName = '', lastName = '') => {
-  const first = firstName.charAt(0).toUpperCase();
-  const last  = lastName.charAt(0).toUpperCase();
+  const first = (firstName || '').charAt(0).toUpperCase();
+  const last = (lastName || '').charAt(0).toUpperCase();
   return `${first}${last}` || '?';
 };
 
-/* ──────────────────────────────────────────────────────────────
- * getRoleColor — Map a user role to a Tailwind colour class pair
- * (background + text) for badge rendering.
- * ────────────────────────────────────────────────────────────── */
 export const getRoleColor = (role) => {
   const map = {
-    admin:      'bg-red-100 text-red-700',
-    instructor: 'bg-purple-100 text-purple-700',
-    student:    'bg-blue-100 text-blue-700',
+    admin:      'bg-accent-50 text-accent-700 border border-accent-200',
+    instructor: 'bg-gold-50 text-gold-700 border border-gold-200',
+    student:    'bg-primary-50 text-primary-700 border border-primary-200',
   };
-  return map[role] || 'bg-gray-100 text-gray-700';
+  return map[role] || 'bg-surface-sand text-dark-700';
 };
 
-/* ──────────────────────────────────────────────────────────────
- * formatDuration — Convert a number of minutes into a friendly
- * string. E.g. 90 → "1h 30m", 5 → "5m".
- * ────────────────────────────────────────────────────────────── */
 export const formatDuration = (minutes) => {
   if (!minutes && minutes !== 0) return 'N/A';
   if (minutes < 60) return `${minutes}m`;
@@ -77,26 +51,32 @@ export const formatDuration = (minutes) => {
   return m > 0 ? `${h}h ${m}m` : `${h}h`;
 };
 
-/* ──────────────────────────────────────────────────────────────
- * getCategoryColor — Return a Tailwind bg colour for category badges.
- * ────────────────────────────────────────────────────────────── */
 export const getCategoryColor = (category) => {
   const map = {
-    'Web Development':  'bg-blue-100 text-blue-700',
-    'Data Science':     'bg-green-100 text-green-700',
-    'Mobile Development': 'bg-purple-100 text-purple-700',
-    'Machine Learning': 'bg-yellow-100 text-yellow-700',
-    'DevOps':           'bg-orange-100 text-orange-700',
-    'Design':           'bg-pink-100 text-pink-700',
-    'Business':         'bg-indigo-100 text-indigo-700',
-    'Other':            'bg-gray-100 text-gray-700',
+    'Web Development':       'bg-primary-50 text-primary-700 border border-primary-200',
+    'Artificial Intelligence': 'bg-ai-50 text-ai-700 border border-ai-200',
+    'Data Science':          'bg-secondary-50 text-secondary-700 border border-secondary-200',
+    'Computer Science':      'bg-surface-sand text-primary-900 border border-surface-border',
+    'Cyber Security':        'bg-accent-50 text-accent-700 border border-accent-200',
+    'Business & Leadership': 'bg-gold-50 text-gold-700 border border-gold-200',
+    'Mobile Development':    'bg-primary-50 text-primary-700 border border-primary-200',
+    'Machine Learning':      'bg-ai-50 text-ai-700 border border-ai-200',
+    'Design':                'bg-accent-50 text-accent-700 border border-accent-200',
+    'Business':              'bg-gold-50 text-gold-700 border border-gold-200',
+    'Other':                 'bg-surface-sand text-dark-700 border border-surface-border',
   };
-  return map[category] || 'bg-gray-100 text-gray-700';
+  return map[category] || 'bg-surface-sand text-dark-700 border border-surface-border';
 };
 
-/* ──────────────────────────────────────────────────────────────
- * calculatePercentage — Safe percentage calculation.
- * ────────────────────────────────────────────────────────────── */
+export const getLevelBadgeStyle = (level) => {
+  const map = {
+    Introductory: 'bg-secondary-50 text-secondary-700',
+    Intermediate: 'bg-primary-50 text-primary-700',
+    Advanced:     'bg-gold-50 text-gold-700',
+  };
+  return map[level] || 'bg-surface-sand text-dark-700';
+};
+
 export const calculatePercentage = (part, total) => {
   if (!total || total === 0) return 0;
   return Math.round((part / total) * 100);

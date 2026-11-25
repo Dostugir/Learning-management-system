@@ -52,9 +52,9 @@
 └──────────────┬──────────────────────────┬──────────────┘
                │                          │
 ┌──────────────▼─────────────┐ ┌──────────▼──────────────┐
-│     MongoDB (Mongoose)     │ │   Google Gemini 1.5     │
-│  - 14 Document Schemas     │ │   Generative AI API     │
-│  - Relational Population   │ │  (RAG & Quiz Engine)    │
+│   MySQL (XAMPP / MariaDB)  │ │   Google Gemini 1.5     │
+│  - 14 Relational Tables    │ │   Generative AI API     │
+│  - Foreign Key References  │ │  (RAG & Quiz Engine)    │
 └────────────────────────────┘ └─────────────────────────┘
 ```
 
@@ -274,12 +274,14 @@ d:\Antigravity\project one\
 │   ├── package.json                   # Backend dependencies & npm scripts
 │   ├── server.js                      # Main Express & Socket.io entry point
 │   ├── config/
-│   │   └── db.js                      # MongoDB connection handler
+│   │   ├── db.js                      # MySQL connection initializer
+│   │   ├── mysql.js                   # MySQL connection pool & table DDL definitions
+│   │   └── mysqlModel.js              # MySQL Active Model & Query Builder layer
 │   ├── middleware/
 │   │   ├── auth.js                    # JWT verification & RBAC authorization
 │   │   ├── errorHandler.js            # Global error handling middleware
 │   │   └── upload.js                  # Multer file upload configuration
-│   ├── models/                        # 14 Mongoose Document Schemas
+│   ├── models/                        # 14 MySQL Table Models (Active Record)
 │   │   ├── User.js, Course.js, Module.js, Lesson.js, Enrollment.js
 │   │   ├── Assessment.js, Question.js, Submission.js, Grade.js, Order.js
 │   │   └── Discussion.js, Reply.js, Notification.js, Certificate.js

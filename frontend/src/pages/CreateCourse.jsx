@@ -1,11 +1,7 @@
 /**
  * ============================================================
- * SmartLearn LMS - CreateCourse Page
+ * SmartLearn Academy - Enhanced Course Authoring Form
  * ============================================================
- * 
- * Form for instructors to author and launch new courses.
- * 
- * @page
  */
 
 import React, { useState } from 'react';
@@ -19,6 +15,7 @@ const categories = [
   'Computer Science',
   'Data Science',
   'Cyber Security',
+  'Business & Leadership',
 ];
 
 const CreateCourse = () => {
@@ -30,11 +27,21 @@ const CreateCourse = () => {
     price: 0,
     thumbnail: '',
     status: 'draft',
+    level: 'Introductory',
+    durationWeeks: 6,
+    effortHours: 5,
+    language: 'English',
+    institutionName: 'SmartLearn Faculty',
+    credentialType: 'Course',
+    learningOutcomes: '',
+    skills: '',
+    auditAvailable: true,
   });
   const [loading, setLoading] = useState(false);
 
   const handleChange = (e) => {
-    setFormData({ ...formData, [e.target.name]: e.target.value });
+    const { name, value, type, checked } = e.target;
+    setFormData({ ...formData, [name]: type === 'checkbox' ? checked : value });
   };
 
   const handleSubmit = async (e) => {
@@ -47,7 +54,7 @@ const CreateCourse = () => {
     try {
       setLoading(true);
       const { data } = await API.post('/courses', formData);
-      toast.success('Course created! Now you can add modules and lessons.');
+      toast.success('Course created! Now add modules, lessons, and AI quizzes.');
       navigate(`/edit-course/${data.course._id}`);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to create course.');
@@ -57,16 +64,23 @@ const CreateCourse = () => {
   };
 
   return (
-    <div className="max-w-3xl mx-auto px-4 py-10">
-      <div className="bg-white rounded-2xl p-8 border border-gray-100 shadow-xl">
-        <h1 className="text-2xl font-black text-gray-900 mb-2">Create New Course</h1>
-        <p className="text-gray-500 text-sm mb-6">
-          Set up your course details. After creating, you will be able to organize modules and generate AI assessments.
+    <div className="max-w-4xl mx-auto px-4 py-10">
+      <div className="bg-white rounded-2xl p-8 border border-surface-border shadow-card">
+        <span className="text-xs font-bold uppercase tracking-wider text-primary-600">
+          Faculty Course Studio
+        </span>
+        <h1 className="font-display text-3xl font-semibold text-dark-900 mt-1 mb-2">
+          Create Institutional Course
+        </h1>
+        <p className="text-dark-500 text-sm mb-6">
+          Configure syllabus metadata, credential format, and learning outcomes before adding modules and AI assessments.
         </p>
 
         <form onSubmit={handleSubmit} className="space-y-5">
           <div>
-            <label className="block text-xs font-bold text-gray-700 uppercase mb-1.5">Course Title</label>
+            <label className="block text-xs font-bold text-dark-700 uppercase mb-1.5">
+              Course Title
+            </label>
             <input
               type="text"
               name="title"
@@ -74,91 +88,212 @@ const CreateCourse = () => {
               value={formData.title}
               onChange={handleChange}
               placeholder="e.g. Distributed Cloud Architecture and Microservices"
-              className="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+              className="w-full px-4 py-2.5 border border-surface-border rounded-lg text-sm focus:border-primary-600 outline-none"
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-gray-700 uppercase mb-1.5">Category</label>
-            <select
-              name="category"
-              value={formData.category}
-              onChange={handleChange}
-              className="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white"
-            >
-              {categories.map((c) => (
-                <option key={c} value={c}>{c}</option>
-              ))}
-            </select>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-bold text-dark-700 uppercase mb-1.5">
+                Subject Category
+              </label>
+              <select
+                name="category"
+                value={formData.category}
+                onChange={handleChange}
+                className="w-full px-3 py-2.5 border border-surface-border rounded-lg text-sm bg-white outline-none"
+              >
+                {categories.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-dark-700 uppercase mb-1.5">
+                Difficulty Level
+              </label>
+              <select
+                name="level"
+                value={formData.level}
+                onChange={handleChange}
+                className="w-full px-3 py-2.5 border border-surface-border rounded-lg text-sm bg-white outline-none"
+              >
+                <option value="Introductory">Introductory</option>
+                <option value="Intermediate">Intermediate</option>
+                <option value="Advanced">Advanced</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-dark-700 uppercase mb-1.5">
+                Credential Format
+              </label>
+              <select
+                name="credentialType"
+                value={formData.credentialType}
+                onChange={handleChange}
+                className="w-full px-3 py-2.5 border border-surface-border rounded-lg text-sm bg-white outline-none"
+              >
+                <option value="Course">Course</option>
+                <option value="Certificate">Certificate</option>
+                <option value="Micro-Program">Micro-Program</option>
+                <option value="Executive">Executive</option>
+              </select>
+            </div>
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-gray-700 uppercase mb-1.5">Description</label>
+            <label className="block text-xs font-bold text-dark-700 uppercase mb-1.5">
+              Description
+            </label>
             <textarea
               rows={4}
               name="description"
               required
               value={formData.description}
               onChange={handleChange}
-              placeholder="What will students learn in this course?"
-              className="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+              placeholder="Summarize the scope, hands-on projects, and academic rigor..."
+              className="w-full px-4 py-2.5 border border-surface-border rounded-lg text-sm focus:border-primary-600 outline-none"
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-bold text-gray-700 uppercase mb-1.5">Price (USD)</label>
+              <label className="block text-xs font-bold text-dark-700 uppercase mb-1.5">
+                Faculty / Partner Institute
+              </label>
               <input
-                type="number"
-                name="price"
-                value={formData.price}
+                type="text"
+                name="institutionName"
+                value={formData.institutionName}
                 onChange={handleChange}
-                min={0}
-                className="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                className="w-full px-4 py-2.5 border border-surface-border rounded-lg text-sm outline-none"
               />
-              <span className="text-[10px] text-gray-400">Set 0 for free access</span>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-gray-700 uppercase mb-1.5">Status</label>
-              <select
-                name="status"
-                value={formData.status}
+              <label className="block text-xs font-bold text-dark-700 uppercase mb-1.5">
+                Skills (Comma-separated)
+              </label>
+              <input
+                type="text"
+                name="skills"
+                value={formData.skills}
                 onChange={handleChange}
-                className="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white"
-              >
-                <option value="draft">Draft (Private)</option>
-                <option value="published">Published (Public)</option>
-              </select>
+                placeholder="React 18, Node.js, REST APIs"
+                className="w-full px-4 py-2.5 border border-surface-border rounded-lg text-sm outline-none"
+              />
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-gray-700 uppercase mb-1.5">Thumbnail Image URL</label>
-            <input
-              type="text"
-              name="thumbnail"
-              value={formData.thumbnail}
+            <label className="block text-xs font-bold text-dark-700 uppercase mb-1.5">
+              What Learners Will Gain (One outcome per line)
+            </label>
+            <textarea
+              rows={3}
+              name="learningOutcomes"
+              value={formData.learningOutcomes}
               onChange={handleChange}
-              placeholder="https://images.unsplash.com/..."
-              className="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+              placeholder="Design normalized SQL schemas&#10;Build REST endpoints with RBAC"
+              className="w-full px-4 py-2.5 border border-surface-border rounded-lg text-sm outline-none"
             />
           </div>
 
-          <div className="pt-4 flex justify-end gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+            <div>
+              <label className="block text-xs font-bold text-dark-700 uppercase mb-1.5">
+                Weeks
+              </label>
+              <input
+                type="number"
+                name="durationWeeks"
+                min={1}
+                value={formData.durationWeeks}
+                onChange={handleChange}
+                className="w-full px-3 py-2 border border-surface-border rounded-lg text-sm outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-dark-700 uppercase mb-1.5">
+                Hours / Wk
+              </label>
+              <input
+                type="number"
+                name="effortHours"
+                min={1}
+                value={formData.effortHours}
+                onChange={handleChange}
+                className="w-full px-3 py-2 border border-surface-border rounded-lg text-sm outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-dark-700 uppercase mb-1.5">
+                Price (USD)
+              </label>
+              <input
+                type="number"
+                name="price"
+                min={0}
+                value={formData.price}
+                onChange={handleChange}
+                className="w-full px-3 py-2 border border-surface-border rounded-lg text-sm outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-dark-700 uppercase mb-1.5">
+                Status
+              </label>
+              <select
+                name="status"
+                value={formData.status}
+                onChange={handleChange}
+                className="w-full px-3 py-2 border border-surface-border rounded-lg text-sm bg-white outline-none"
+              >
+                <option value="draft">Draft</option>
+                <option value="published">Published</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+            <div>
+              <label className="block text-xs font-bold text-dark-700 uppercase mb-1.5">
+                Thumbnail Image URL
+              </label>
+              <input
+                type="text"
+                name="thumbnail"
+                value={formData.thumbnail}
+                onChange={handleChange}
+                placeholder="https://images.unsplash.com/..."
+                className="w-full px-4 py-2 border border-surface-border rounded-lg text-sm outline-none"
+              />
+            </div>
+
+            <label className="flex items-center gap-2.5 text-sm font-medium text-dark-800 pt-5 cursor-pointer">
+              <input
+                type="checkbox"
+                name="auditAvailable"
+                checked={formData.auditAvailable}
+                onChange={handleChange}
+                className="rounded border-surface-border text-primary-600"
+              />
+              <span>Allow Free Audit Track on Paid Course</span>
+            </label>
+          </div>
+
+          <div className="pt-4 flex justify-end gap-3 border-t border-surface-border">
             <button
               type="button"
               onClick={() => navigate('/manage-courses')}
-              className="px-5 py-2.5 rounded-xl border border-gray-200 text-gray-600 font-bold text-sm hover:bg-gray-50"
+              className="btn-outline text-xs"
             >
               Cancel
             </button>
-            <button
-              type="submit"
-              disabled={loading}
-              className="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow-md transition disabled:opacity-50"
-            >
-              {loading ? 'Creating...' : 'Save & Build Curriculum →'}
+            <button type="submit" disabled={loading} className="btn-accent text-xs">
+              {loading ? 'Creating...' : 'Save & Build Syllabus →'}
             </button>
           </div>
         </form>

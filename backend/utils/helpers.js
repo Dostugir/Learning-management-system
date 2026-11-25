@@ -19,7 +19,7 @@ const Notification = require('../models/Notification');
  * 
  * @async
  * @function createNotification
- * @param {string} userId - MongoDB ObjectId of the user to notify
+ * @param {string} userId - User primary key ID (_id) of the user to notify
  * @param {string} title - Short notification title
  * @param {string} message - Detailed notification message
  * @param {string} [type='info'] - Notification type: 'info', 'success', 'warning', 'error'
@@ -100,12 +100,12 @@ const generateCertificateNumber = () => {
 };
 
 /**
- * Applies pagination to a Mongoose query and returns both
+ * Applies pagination to a model query and returns both
  * the paginated results and pagination metadata.
  * 
  * @async
  * @function paginateResults
- * @param {import('mongoose').Query} query - A Mongoose query (not yet executed)
+ * @param {Object} query - A model query builder instance (not yet executed)
  * @param {number|string} [page=1] - The page number to retrieve (1-indexed)
  * @param {number|string} [limit=10] - Number of documents per page
  * @returns {Promise<Object>} Object containing:

@@ -3,7 +3,7 @@
  * SmartLearn LMS - Server Entry Point
  * ============================================================
  * 
- * Main application server initializing Express, MongoDB, Socket.io,
+ * Main application server initializing Express, MySQL (XAMPP), Socket.io,
  * security middleware, REST API routes, and error handling.
  * 
  * @module server
@@ -21,7 +21,7 @@ const { Server } = require('socket.io');
 // Load environment variables
 dotenv.config();
 
-// Connect to MongoDB Database
+// Connect to MySQL Database (XAMPP)
 const connectDB = require('./config/db');
 connectDB();
 
@@ -112,6 +112,10 @@ app.use('/api/notifications', require('./routes/notificationRoutes'));
 app.use('/api/admin', require('./routes/adminRoutes'));
 app.use('/api/ai', require('./routes/aiRoutes'));
 app.use('/api/orders', require('./routes/orderRoutes'));
+app.use('/api/programs', require('./routes/programRoutes'));
+app.use('/api/reviews', require('./routes/reviewRoutes'));
+app.use('/api/bookmarks', require('./routes/bookmarkRoutes'));
+app.use('/api/enterprise', require('./routes/enterpriseRoutes'));
 
 /* ------------------------------------------------------------
  * 404 Handler for Undefined Routes

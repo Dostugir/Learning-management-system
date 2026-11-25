@@ -1,11 +1,7 @@
 /**
  * ============================================================
- * SmartLearn LMS - Enrollment Model (MySQL XAMPP)
+ * SmartLearn Academy - Enrollment Model (MySQL XAMPP)
  * ============================================================
- * 
- * Represents course enrollments and progress stored in the `enrollments` table in MySQL / MariaDB.
- * 
- * @module models/Enrollment
  */
 
 const { BaseModel } = require('../config/mysqlModel');
@@ -15,7 +11,7 @@ class EnrollmentModel extends BaseModel {
     super('enrollments', {
       modelName: 'Enrollment',
       jsonFields: ['completedLessons'],
-      numericFields: ['progress'],
+      numericFields: ['progress', 'weeklyGoalLessons'],
       relations: {
         user: 'User',
         course: 'Course',

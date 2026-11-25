@@ -1,77 +1,86 @@
 /**
- * CourseCard.jsx — Course Preview Card
- * 
- * Purpose:
- *   Renders a compact card for a single course, used in grids on the
- *   Course List, Dashboard, and Home pages.
- * 
- * Props:
- *   • course (object) – The course document from the API:
- *     { _id, title, description, instructor, category, price,
- *       thumbnail, averageRating, enrollmentCount }
- * 
- * Features:
- *   • Thumbnail image (or a gradient placeholder)
- *   • Category badge
- *   • Star rating display
- *   • Price tag (or "Free")
- *   • Enrollment count
- *   • Hover lift + shadow effect
- *   • Links to /courses/:id
+ * CourseCard.jsx — Institutional Course Discovery Card
  */
 
-import React from 'react';
-import { Link } from 'react-router-dom';
-import { HiOutlineStar, HiStar, HiOutlineUsers, HiOutlineClock } from 'react-icons/hi';
-import { truncateText, getCategoryColor } from '../utils/helpers';
+import React, { useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import API from '../api/axios';
+import { useAuth } from '../context/AuthContext';
+import toast from 'react-hot-toast';
+import {
+  HiOutlineStar,
+  HiStar,
+  HiOutlineUsers,
+  HiOutlineClock,
+  HiOutlineBookmark,
+  HiBookmark,
+  HiOutlineAcademicCap,
+} from 'react-icons/hi';
+import { truncateText, getCategoryColor, getLevelBadgeStyle } from '../utils/helpers';
 
-const CourseCard = ({ course }) => {
-  /* Destructure with safe defaults */
+const CourseCard = ({ course, initialBookmarked = false, onBookmarkChange }) => {
+  const { isAuthenticated } = useAuth();
+  const navigate = useNavigate();
+
   const {
     _id,
-    title        = 'Untitled Course',
-    description  = '',
-    instructor   = {},
-    category     = 'Other',
-    price        = 0,
+    title = 'Untitled Course',
+    description = '',
+    instructor = {},
+    category = 'Other',
+    price = 0,
     thumbnail,
-    rating       = 0,
+    rating = 0,
     averageRating,
     enrollmentCount = 0,
+    level = 'Introductory',
+    durationWeeks = 4,
+    effortHours = 5,
+    institutionName = 'SmartLearn Faculty',
+    credentialType = 'Course',
+    auditAvailable = true,
   } = course || {};
 
-  const displayRating = Number(averageRating !== undefined && averageRating !== null ? averageRating : rating) || 0;
+  const [bookmarked, setBookmarked] = useState(initialBookmarked);
+  const [savingBookmark, setSavingBookmark] = useState(false);
 
-  /* Build the instructor's display name */
+  const displayRating =
+    Number(averageRating !== undefined && averageRating !== null ? averageRating : rating) || 4.8;
+
   const instructorName = instructor?.firstName
     ? `${instructor.firstName} ${instructor.lastName || ''}`
-    : 'Unknown Instructor';
+    : 'SmartLearn Faculty';
 
-  /* Render star icons (filled + empty to make 5 total) */
-  const renderStars = (rawRating) => {
-    const safeRating = Number(rawRating) || 0;
-    const rounded = Math.round(safeRating);
-    return (
-      <div className="flex items-center space-x-0.5">
-        {[1, 2, 3, 4, 5].map((i) =>
-          i <= rounded ? (
-            <HiStar key={i} className="w-4 h-4 text-yellow-400" />
-          ) : (
-            <HiOutlineStar key={i} className="w-4 h-4 text-yellow-400" />
-          )
-        )}
-        <span className="ml-1 text-xs text-dark-400">({safeRating.toFixed(1)})</span>
-      </div>
-    );
+  const handleToggleBookmark = async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (!isAuthenticated) {
+      toast('Sign in to save courses to your library.');
+      navigate('/login');
+      return;
+    }
+
+    try {
+      setSavingBookmark(true);
+      const { data } = await API.post('/bookmarks/toggle', { courseId: _id });
+      setBookmarked(data.bookmarked);
+      toast.success(data.message);
+      if (onBookmarkChange) onBookmarkChange(_id, data.bookmarked);
+    } catch {
+      toast.error('Could not update saved courses.');
+    } finally {
+      setSavingBookmark(false);
+    }
   };
 
   return (
     <Link
       to={`/courses/${_id}`}
-      className="group block bg-white rounded-xl shadow-card hover:shadow-card-hover transition-all duration-300 overflow-hidden hover:-translate-y-1"
+      className="group flex flex-col bg-white rounded-xl border border-surface-border shadow-card hover:shadow-card-hover hover:border-primary-300 transition-all duration-200 overflow-hidden"
     >
-      {/* ── Thumbnail ────────────────────────────────────── */}
-      <div className="relative h-44 overflow-hidden bg-gradient-to-br from-primary-400 to-primary-600">
+      {/* Thumbnail Header */}
+      <div className="relative h-44 overflow-hidden bg-primary-900">
         {thumbnail ? (
           <img
             src={thumbnail}
@@ -79,51 +88,102 @@ const CourseCard = ({ course }) => {
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
           />
         ) : (
-          /* Gradient placeholder with first letter */
-          <div className="w-full h-full flex items-center justify-center">
-            <span className="text-5xl font-heading font-bold text-white/30">
-              {title.charAt(0).toUpperCase()}
-            </span>
+          <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-primary-900 to-primary-700">
+            <HiOutlineAcademicCap className="w-14 h-14 text-white/25" />
           </div>
         )}
 
-        {/* Category badge overlaid on the image */}
-        <span
-          className={`absolute top-3 left-3 text-xs font-semibold px-2.5 py-1 rounded-full ${getCategoryColor(category)}`}
-        >
-          {category}
+        <div className="absolute inset-0 bg-gradient-to-t from-primary-950/60 via-transparent to-transparent" />
+
+        {/* Credential Badge */}
+        <span className="absolute top-3 left-3 px-2.5 py-1 rounded-md bg-primary-900/90 backdrop-blur-sm text-white text-[10px] font-bold uppercase tracking-wider border border-white/15">
+          {credentialType}
         </span>
 
-        {/* Price badge */}
-        <span className="absolute top-3 right-3 bg-dark-900/70 text-white text-xs font-bold px-2.5 py-1 rounded-full backdrop-blur-sm">
-          {price > 0 ? `$${price}` : 'Free'}
-        </span>
+        {/* Bookmark Button */}
+        <button
+          type="button"
+          onClick={handleToggleBookmark}
+          disabled={savingBookmark}
+          aria-label={bookmarked ? 'Remove bookmark' : 'Save course'}
+          className="absolute top-3 right-3 p-2 rounded-lg bg-white/90 hover:bg-white text-primary-900 shadow-sm transition"
+        >
+          {bookmarked ? (
+            <HiBookmark className="w-4 h-4 text-accent-600" />
+          ) : (
+            <HiOutlineBookmark className="w-4 h-4 text-dark-700" />
+          )}
+        </button>
+
+        {/* Institution Tag at bottom-left of image */}
+        <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold text-white/95 truncate">
+            {institutionName}
+          </span>
+        </div>
       </div>
 
-      {/* ── Card body ────────────────────────────────────── */}
-      <div className="p-4">
-        {/* Title */}
-        <h3 className="text-lg font-semibold text-dark-800 group-hover:text-primary-600 transition-colors line-clamp-2">
-          {title}
-        </h3>
+      {/* Card Body */}
+      <div className="p-5 flex-1 flex flex-col justify-between">
+        <div>
+          <div className="flex items-center justify-between gap-2 mb-2.5">
+            <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-md ${getCategoryColor(category)}`}>
+              {category}
+            </span>
+            <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-md ${getLevelBadgeStyle(level)}`}>
+              {level}
+            </span>
+          </div>
 
-        {/* Description excerpt */}
-        <p className="mt-1 text-sm text-dark-400 line-clamp-2">
-          {truncateText(description, 90)}
-        </p>
+          <h3 className="text-base font-bold text-dark-900 group-hover:text-primary-600 transition-colors line-clamp-2 leading-snug">
+            {title}
+          </h3>
 
-        {/* Instructor name */}
-        <p className="mt-2 text-xs text-dark-500 font-medium">
-          by {instructorName}
-        </p>
+          <p className="mt-2 text-xs text-dark-500 line-clamp-2 leading-relaxed">
+            {truncateText(description, 105)}
+          </p>
+        </div>
 
-        {/* Footer: rating + enrollment count */}
-        <div className="mt-3 flex items-center justify-between">
-          {renderStars(displayRating)}
+        <div className="mt-4 pt-3.5 border-t border-surface-border space-y-2.5">
+          <div className="flex items-center justify-between text-xs text-dark-500">
+            <span className="truncate font-medium text-dark-700">By {instructorName}</span>
+            <span className="inline-flex items-center gap-1 flex-shrink-0 font-mono text-[11px]">
+              <HiOutlineClock className="w-3.5 h-3.5 text-primary-600" />
+              {durationWeeks}w • {effortHours}h/wk
+            </span>
+          </div>
 
-          <div className="flex items-center space-x-1 text-xs text-dark-400">
-            <HiOutlineUsers className="w-4 h-4" />
-            <span>{enrollmentCount} students</span>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <div className="flex items-center gap-0.5 text-gold-500">
+                <HiStar className="w-4 h-4" />
+                <span className="text-xs font-bold font-mono text-dark-900">
+                  {displayRating.toFixed(1)}
+                </span>
+              </div>
+              <span className="text-dark-300">•</span>
+              <div className="flex items-center gap-1 text-xs text-dark-500">
+                <HiOutlineUsers className="w-3.5 h-3.5" />
+                <span className="font-mono">{enrollmentCount}</span>
+              </div>
+            </div>
+
+            <div className="text-right">
+              {price > 0 ? (
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-dark-900 font-mono">
+                  {auditAvailable && (
+                    <span className="text-[10px] font-sans font-semibold text-secondary-600 bg-secondary-50 px-1.5 py-0.5 rounded">
+                      Free Audit
+                    </span>
+                  )}
+                  <span>${price}</span>
+                </span>
+              ) : (
+                <span className="text-xs font-bold text-secondary-600 bg-secondary-50 px-2 py-0.5 rounded">
+                  Free Access
+                </span>
+              )}
+            </div>
           </div>
         </div>
       </div>

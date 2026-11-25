@@ -1,12 +1,15 @@
 /**
  * ============================================================
- * SmartLearn LMS - CourseDetail Page
+ * SmartLearn Academy - Institutional Course Detail Page
  * ============================================================
- * 
- * Displays complete course syllabus, instructor bio, modules,
- * quizzes, and commercial checkout flow for free/paid courses.
- * 
- * @page
+ *
+ * Features:
+ * - Deep Petrol institutional header + metadata rail
+ * - Dual-Track enrollment (Free Audit vs. Verified Certificate)
+ * - Audit -> Verified checkout upgrade flow
+ * - What You'll Learn outcomes & Skills tags
+ * - Collapsible Syllabus Accordion with Free Preview modal
+ * - Verified Learner Reviews & Rating Breakdown
  */
 
 import React, { useState, useEffect } from 'react';
@@ -18,58 +21,102 @@ import Modal from '../components/Modal';
 import toast from 'react-hot-toast';
 import {
   HiOutlineAcademicCap,
-  HiOutlineUser,
   HiOutlineBookOpen,
   HiOutlineBadgeCheck,
-  HiOutlineDocumentText,
-  HiOutlineChatAlt2,
   HiOutlineSparkles,
-  HiOutlineCreditCard,
   HiOutlineCheckCircle,
+  HiOutlineClock,
+  HiOutlineGlobeAlt,
+  HiOutlineChevronDown,
+  HiOutlineChevronUp,
+  HiOutlinePlay,
+  HiOutlineDocumentText,
+  HiOutlineBookmark,
+  HiBookmark,
+  HiStar,
+  HiOutlineStar,
+  HiOutlineUsers,
+  HiOutlineLockOpen,
 } from 'react-icons/hi';
 
 const CourseDetail = () => {
   const { id } = useParams();
-  const { user, isAuthenticated, isStudent } = useAuth();
+  const { isAuthenticated, isStudent } = useAuth();
   const navigate = useNavigate();
 
   const [course, setCourse] = useState(null);
   const [assessments, setAssessments] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [isEnrolled, setIsEnrolled] = useState(false);
+  const [enrollment, setEnrollment] = useState(null);
   const [enrolling, setEnrolling] = useState(false);
-  const [activeTab, setActiveTab] = useState('curriculum');
+  const [activeTab, setActiveTab] = useState('syllabus');
+  const [selectedTrack, setSelectedTrack] = useState('verified');
+  const [expandedModules, setExpandedModules] = useState(new Set([0]));
+  const [bookmarked, setBookmarked] = useState(false);
 
-  // Commercial Checkout Modal State
+  // Free Preview Lesson Modal
+  const [previewLesson, setPreviewLesson] = useState(null);
+
+  // Reviews State
+  const [reviewData, setReviewData] = useState({
+    reviews: [],
+    count: 0,
+    averageRating: 0,
+    breakdown: { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 },
+  });
+  const [reviewForm, setReviewForm] = useState({ rating: 5, title: '', comment: '' });
+  const [submittingReview, setSubmittingReview] = useState(false);
+
+  // Checkout Modal State
   const [checkoutModalOpen, setCheckoutModalOpen] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState('card');
   const [cardNumber, setCardNumber] = useState('4242 •••• •••• 4242');
   const [mobileNumber, setMobileNumber] = useState('01700-000000');
   const [processingPayment, setProcessingPayment] = useState(false);
 
+  const loadReviews = async (courseId) => {
+    try {
+      const { data } = await API.get(`/reviews/course/${courseId}`);
+      setReviewData({
+        reviews: data.reviews || [],
+        count: data.count || 0,
+        averageRating: data.averageRating || 0,
+        breakdown: data.breakdown || { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 },
+      });
+    } catch {}
+  };
+
   useEffect(() => {
     const fetchCourseData = async () => {
       try {
         setLoading(true);
         const { data } = await API.get(`/courses/${id}`);
-        setCourse(data.course);
+        const courseObj = data.course;
+        setCourse(courseObj);
+        setSelectedTrack(courseObj.price > 0 ? 'verified' : 'verified');
 
-        // Check if student is enrolled
+        await loadReviews(courseObj._id);
+
         if (isAuthenticated && isStudent) {
           const enrRes = await API.get('/enrollments/my-enrollments');
-          const enrolled = (enrRes.data.enrollments || []).some(
-            (e) => e.course?._id === data.course._id
+          const found = (enrRes.data.enrollments || []).find(
+            (e) => (e.course?._id || e.course) === courseObj._id
           );
-          setIsEnrolled(enrolled);
+          setEnrollment(found || null);
         }
 
         if (isAuthenticated) {
           try {
-            const assessRes = await API.get(`/assessments/course/${data.course._id}`);
+            const [assessRes, bmRes] = await Promise.all([
+              API.get(`/assessments/course/${courseObj._id}`),
+              API.get('/bookmarks'),
+            ]);
             setAssessments(assessRes.data.assessments || []);
-          } catch (e) {
-            // Unauthenticated or restricted
-          }
+            const isBm = (bmRes.data.bookmarks || []).some(
+              (b) => (b.course?._id || b.course) === courseObj._id
+            );
+            setBookmarked(isBm);
+          } catch {}
         }
       } catch (err) {
         console.error('Error fetching course:', err);
@@ -82,25 +129,39 @@ const CourseDetail = () => {
     fetchCourseData();
   }, [id, isAuthenticated, isStudent]);
 
-  const handleEnrollClick = () => {
+  const handleToggleBookmark = async () => {
+    if (!isAuthenticated) {
+      navigate('/login');
+      return;
+    }
+    try {
+      const { data } = await API.post('/bookmarks/toggle', { courseId: course._id });
+      setBookmarked(data.bookmarked);
+      toast.success(data.message);
+    } catch {
+      toast.error('Could not save bookmark.');
+    }
+  };
+
+  const handleEnrollAction = async (chosenTrack = selectedTrack) => {
     if (!isAuthenticated) {
       navigate('/login');
       return;
     }
 
-    if (course.price > 0) {
+    if (course.price > 0 && chosenTrack === 'verified') {
       setCheckoutModalOpen(true);
-    } else {
-      handleFreeEnrollment();
+      return;
     }
-  };
 
-  const handleFreeEnrollment = async () => {
     try {
       setEnrolling(true);
-      await API.post('/enrollments/enroll', { courseId: course._id });
-      setIsEnrolled(true);
-      toast.success('Successfully enrolled! Happy learning.');
+      const { data } = await API.post('/enrollments/enroll', {
+        courseId: course._id,
+        trackType: chosenTrack,
+      });
+      setEnrollment(data.enrollment);
+      toast.success(data.message);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to enroll.');
     } finally {
@@ -116,10 +177,9 @@ const CourseDetail = () => {
         courseId: course._id,
         paymentMethod,
       });
-
-      setIsEnrolled(true);
+      setEnrollment(data.enrollment);
       setCheckoutModalOpen(false);
-      toast.success(`🎉 Payment verified! Enrolled in ${course.title}.`);
+      toast.success(data.message || 'Verified Track unlocked!');
       navigate(`/course/${course._id}/learn`);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Payment failed.');
@@ -128,255 +188,710 @@ const CourseDetail = () => {
     }
   };
 
-  if (loading) {
-    return <LoadingSpinner text="Loading course details..." />;
-  }
+  const handleSubmitReview = async (e) => {
+    e.preventDefault();
+    if (!isAuthenticated) {
+      navigate('/login');
+      return;
+    }
+    try {
+      setSubmittingReview(true);
+      const { data } = await API.post(`/reviews/course/${course._id}`, reviewForm);
+      toast.success(data.message);
+      setReviewForm({ rating: 5, title: '', comment: '' });
+      await loadReviews(course._id);
+      if (data.newCourseRating) {
+        setCourse((prev) => ({ ...prev, rating: data.newCourseRating }));
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Could not submit review.');
+    } finally {
+      setSubmittingReview(false);
+    }
+  };
+
+  const toggleModule = (idx) => {
+    setExpandedModules((prev) => {
+      const next = new Set(prev);
+      if (next.has(idx)) next.delete(idx);
+      else next.add(idx);
+      return next;
+    });
+  };
+
+  if (loading) return <LoadingSpinner text="Loading course syllabus..." />;
 
   if (!course) {
     return (
-      <div className="text-center py-20">
-        <h2 className="text-xl font-bold text-gray-800">Course not found.</h2>
-        <Link to="/courses" className="text-blue-600 mt-2 inline-block">Return to Catalog</Link>
+      <div className="text-center py-20 px-4">
+        <h2 className="font-display text-2xl font-semibold text-dark-900">Course not found.</h2>
+        <Link to="/courses" className="text-primary-600 font-bold text-sm mt-2 inline-block">
+          Return to Catalog
+        </Link>
       </div>
     );
   }
 
+  const isEnrolled = Boolean(enrollment);
+  const isAuditOnly = enrollment?.trackType === 'audit' && Number(course.price) > 0;
+  const displayRating = Number(reviewData.averageRating || course.rating || 4.8);
+
   return (
-    <div className="min-h-screen bg-slate-50 pb-20">
-      {/* Course Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-blue-950 text-white py-14 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-3 gap-10 items-center">
-          <div className="lg:col-span-2">
-            <span className="inline-block px-3 py-1 bg-blue-500/20 text-blue-300 rounded-full text-xs font-bold uppercase tracking-wider mb-4 border border-blue-400/30">
-              {course.category}
-            </span>
-            <h1 className="text-3xl sm:text-5xl font-black tracking-tight mb-4 leading-tight">
+    <div className="min-h-screen bg-surface-canvas pb-20">
+      {/* Institutional Banner */}
+      <div className="bg-primary-900 text-white py-12 lg:py-16 px-4 sm:px-6 lg:px-8 border-b border-primary-800">
+        <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
+          <div className="lg:col-span-8">
+            {/* Breadcrumb */}
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300 mb-4">
+              <Link to="/courses" className="hover:text-white">
+                Catalog
+              </Link>
+              <span>/</span>
+              <Link
+                to={`/courses?category=${encodeURIComponent(course.category)}`}
+                className="hover:text-white"
+              >
+                {course.category}
+              </Link>
+              <span>/</span>
+              <span className="text-gold-300 font-semibold">{course.credentialType || 'Course'}</span>
+            </div>
+
+            {/* Institution Pill */}
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-white/10 border border-white/15 text-xs font-semibold text-gold-200 mb-4">
+              <HiOutlineAcademicCap className="w-4 h-4 text-gold-300" />
+              <span>{course.institutionName || 'SmartLearn Faculty'}</span>
+            </div>
+
+            <h1 className="font-display text-3xl sm:text-5xl font-semibold tracking-tight leading-tight mb-4">
               {course.title}
             </h1>
-            <p className="text-gray-300 text-base mb-6 leading-relaxed">
+
+            <p className="text-slate-300 text-base leading-relaxed max-w-3xl mb-6">
               {course.description}
             </p>
 
-            <div className="flex flex-wrap items-center gap-6 text-sm text-gray-300">
+            {/* Metadata Highlights */}
+            <div className="flex flex-wrap items-center gap-6 text-xs sm:text-sm text-slate-200">
               <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-full bg-blue-600 flex items-center justify-center font-bold text-white text-xs">
-                  {course.instructor?.firstName?.[0] || 'I'}
+                <div className="w-8 h-8 rounded-full bg-primary-600 flex items-center justify-center font-bold text-white text-xs border border-white/20">
+                  {course.instructor?.firstName?.[0] || 'F'}
                 </div>
-                <span>Instructor: <strong>{course.instructor?.firstName} {course.instructor?.lastName}</strong></span>
+                <span>
+                  Lead Instructor:{' '}
+                  <strong className="text-white">
+                    {course.instructor?.firstName} {course.instructor?.lastName}
+                  </strong>
+                </span>
               </div>
-              <div>⭐ {course.rating || 5.0} Rating</div>
-              <div>👥 {course.enrollmentCount || 0} Students</div>
+
+              <div className="flex items-center gap-1.5">
+                <HiStar className="w-4 h-4 text-gold-400" />
+                <span className="font-mono font-bold text-white">{displayRating.toFixed(1)}</span>
+                <span className="text-slate-400">({reviewData.count} reviews)</span>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <HiOutlineUsers className="w-4 h-4 text-primary-300" />
+                <span className="font-mono">{course.enrollmentCount || 0}</span>
+                <span className="text-slate-300">enrolled learners</span>
+              </div>
             </div>
           </div>
 
-          {/* Action Card */}
-          <div className="bg-white rounded-2xl p-6 text-gray-900 shadow-2xl border border-gray-100">
+          {/* Right Enrollment & Track Card */}
+          <div className="lg:col-span-4 bg-white rounded-2xl p-6 text-dark-900 shadow-modal border border-surface-border">
             {course.thumbnail && (
               <img
                 src={course.thumbnail}
                 alt={course.title}
-                className="w-full h-44 object-cover rounded-xl mb-6 shadow-sm"
+                className="w-full h-40 object-cover rounded-xl mb-5 border border-surface-border"
               />
             )}
 
-            <div className="flex items-baseline justify-between mb-4">
-              <div className="text-3xl font-black text-gray-900">
-                {course.price > 0 ? `$${course.price}` : 'Free'}
+            {/* Track Choice (when not enrolled yet & paid course) */}
+            {!isEnrolled && Number(course.price) > 0 && course.auditAvailable !== false && (
+              <div className="grid grid-cols-2 gap-2 p-1 bg-surface-canvas rounded-xl border border-surface-border mb-4">
+                <button
+                  type="button"
+                  onClick={() => setSelectedTrack('verified')}
+                  className={`py-2 px-2.5 rounded-lg text-xs font-bold transition ${
+                    selectedTrack === 'verified'
+                      ? 'bg-primary-900 text-white shadow-sm'
+                      : 'text-dark-600 hover:text-dark-900'
+                  }`}
+                >
+                  Verified Track (${course.price})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedTrack('audit')}
+                  className={`py-2 px-2.5 rounded-lg text-xs font-bold transition ${
+                    selectedTrack === 'audit'
+                      ? 'bg-primary-900 text-white shadow-sm'
+                      : 'text-dark-600 hover:text-dark-900'
+                  }`}
+                >
+                  Free Audit ($0)
+                </button>
               </div>
-              {course.price > 0 && (
-                <span className="text-xs text-emerald-600 font-bold bg-emerald-50 px-2.5 py-1 rounded-md">
-                  Lifetime Access + Certificate
+            )}
+
+            {/* Price & Track Summary */}
+            <div className="mb-4">
+              <div className="flex items-baseline justify-between">
+                <span className="font-mono text-3xl font-extrabold text-dark-900">
+                  {Number(course.price) === 0 || selectedTrack === 'audit' ? 'Free' : `$${course.price}`}
                 </span>
-              )}
+                <span className="text-[11px] font-bold px-2.5 py-1 rounded bg-gold-50 text-gold-700 border border-gold-200">
+                  {Number(course.price) === 0
+                    ? 'Full Access + Certificate'
+                    : selectedTrack === 'audit'
+                    ? 'Open Audit Access'
+                    : 'Verified Certificate Track'}
+                </span>
+              </div>
+
+              <ul className="mt-3 space-y-1.5 text-xs text-dark-600">
+                <li className="flex items-center gap-2">
+                  <HiOutlineCheckCircle className="w-4 h-4 text-secondary-600 flex-shrink-0" />
+                  <span>Full video &amp; reading module access</span>
+                </li>
+                <li className="flex items-center gap-2">
+                  <HiOutlineCheckCircle className="w-4 h-4 text-secondary-600 flex-shrink-0" />
+                  <span>Inline Gemini AI Tutor &amp; Study Notes</span>
+                </li>
+                <li className="flex items-center gap-2">
+                  {selectedTrack === 'audit' && Number(course.price) > 0 ? (
+                    <>
+                      <HiOutlineLockOpen className="w-4 h-4 text-dark-400 flex-shrink-0" />
+                      <span className="text-dark-400">
+                        Graded exams &amp; certificate available upon upgrade
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <HiOutlineBadgeCheck className="w-4 h-4 text-gold-500 flex-shrink-0" />
+                      <span className="font-semibold text-dark-900">
+                        Graded quizzes + Verifiable Certificate
+                      </span>
+                    </>
+                  )}
+                </li>
+              </ul>
             </div>
 
             {isEnrolled ? (
-              <Link
-                to={`/course/${course._id}/learn`}
-                className="w-full py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-center block shadow-md transition"
-              >
-                Go to Learning Classroom →
-              </Link>
+              <div className="space-y-2.5">
+                <Link
+                  to={`/course/${course._id}/learn`}
+                  className="w-full py-3 rounded-xl bg-secondary-600 hover:bg-secondary-700 text-white font-bold text-sm text-center block shadow-sm transition"
+                >
+                  Continue Learning Classroom →
+                </Link>
+
+                {isAuditOnly && (
+                  <button
+                    type="button"
+                    onClick={() => setCheckoutModalOpen(true)}
+                    className="w-full py-2.5 rounded-xl bg-accent-600 hover:bg-accent-700 text-white font-bold text-xs text-center transition"
+                  >
+                    Upgrade to Verified Certificate (${course.price})
+                  </button>
+                )}
+
+                <Link
+                  to="/ai-chat"
+                  className="w-full py-2.5 rounded-xl border border-ai-200 bg-ai-50/70 text-ai-600 font-bold text-xs text-center flex items-center justify-center gap-2 hover:bg-ai-100 transition"
+                >
+                  <HiOutlineSparkles className="w-4 h-4" />
+                  <span>Open Standalone AI Tutor</span>
+                </Link>
+              </div>
             ) : (
               <button
-                onClick={handleEnrollClick}
+                type="button"
+                onClick={() => handleEnrollAction(selectedTrack)}
                 disabled={enrolling}
-                className="w-full py-3.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold text-center shadow-md transition disabled:opacity-50"
+                className="w-full py-3.5 rounded-xl bg-accent-600 hover:bg-accent-700 text-white font-bold text-sm text-center shadow-sm transition disabled:opacity-50"
               >
                 {enrolling
                   ? 'Enrolling...'
-                  : course.price > 0
-                  ? `Enroll Now for $${course.price}`
-                  : 'Enroll Free'}
+                  : Number(course.price) === 0
+                  ? 'Enroll Free Now'
+                  : selectedTrack === 'audit'
+                  ? 'Start Free Audit Track'
+                  : `Enroll Verified — $${course.price}`}
               </button>
             )}
 
-            {isEnrolled && (
-              <Link
-                to="/ai-chat"
-                className="w-full mt-3 py-2.5 rounded-xl border border-blue-200 text-blue-700 font-semibold text-xs text-center flex items-center justify-center gap-2 hover:bg-blue-50 transition"
-              >
-                <HiOutlineSparkles className="w-4 h-4 text-amber-500" />
-                Ask AI Tutor about this course
-              </Link>
-            )}
+            <button
+              type="button"
+              onClick={handleToggleBookmark}
+              className="w-full mt-3 py-2 rounded-xl border border-surface-border hover:bg-surface-canvas text-xs font-semibold text-dark-700 flex items-center justify-center gap-1.5 transition"
+            >
+              {bookmarked ? (
+                <>
+                  <HiBookmark className="w-4 h-4 text-accent-600" />
+                  <span>Saved in Library</span>
+                </>
+              ) : (
+                <>
+                  <HiOutlineBookmark className="w-4 h-4" />
+                  <span>Save Course for Later</span>
+                </>
+              )}
+            </button>
           </div>
         </div>
       </div>
 
-      {/* Tabs & Content */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-10">
-        <div className="flex border-b border-gray-200 mb-8 gap-8">
-          <button
-            onClick={() => setActiveTab('curriculum')}
-            className={`pb-4 text-sm font-bold border-b-2 transition ${
-              activeTab === 'curriculum'
-                ? 'border-blue-600 text-blue-600'
-                : 'border-transparent text-gray-500 hover:text-gray-700'
-            }`}
-          >
-            Curriculum ({course.modules?.length || 0} Modules)
-          </button>
-          <button
-            onClick={() => setActiveTab('assessments')}
-            className={`pb-4 text-sm font-bold border-b-2 transition ${
-              activeTab === 'assessments'
-                ? 'border-blue-600 text-blue-600'
-                : 'border-transparent text-gray-500 hover:text-gray-700'
-            }`}
-          >
-            Assessments & Quizzes ({assessments.length})
-          </button>
-          <button
-            onClick={() => setActiveTab('instructor')}
-            className={`pb-4 text-sm font-bold border-b-2 transition ${
-              activeTab === 'instructor'
-                ? 'border-blue-600 text-blue-600'
-                : 'border-transparent text-gray-500 hover:text-gray-700'
-            }`}
-          >
-            Instructor Information
-          </button>
+      {/* At-a-Glance Metadata Rail */}
+      <div className="bg-white border-b border-surface-border">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 grid grid-cols-2 sm:grid-cols-4 gap-4">
+          <div className="flex items-center gap-3">
+            <HiOutlineClock className="w-5 h-5 text-primary-600 flex-shrink-0" />
+            <div>
+              <p className="text-[11px] uppercase font-bold text-dark-500">Duration</p>
+              <p className="text-sm font-bold text-dark-900">
+                {course.durationWeeks || 4} weeks ({course.effortHours || 5} hrs/wk)
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <HiOutlineAcademicCap className="w-5 h-5 text-primary-600 flex-shrink-0" />
+            <div>
+              <p className="text-[11px] uppercase font-bold text-dark-500">Difficulty Level</p>
+              <p className="text-sm font-bold text-dark-900">{course.level || 'Introductory'}</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <HiOutlineGlobeAlt className="w-5 h-5 text-primary-600 flex-shrink-0" />
+            <div>
+              <p className="text-[11px] uppercase font-bold text-dark-500">Language</p>
+              <p className="text-sm font-bold text-dark-900">{course.language || 'English'}</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <HiOutlineBadgeCheck className="w-5 h-5 text-gold-500 flex-shrink-0" />
+            <div>
+              <p className="text-[11px] uppercase font-bold text-dark-500">Credential</p>
+              <p className="text-sm font-bold text-dark-900">
+                {course.credentialType || 'Verified Certificate'}
+              </p>
+            </div>
+          </div>
         </div>
+      </div>
 
-        {/* Tab 1: Curriculum */}
-        {activeTab === 'curriculum' && (
-          <div className="space-y-6">
-            {course.modules && course.modules.length > 0 ? (
-              course.modules.map((mod, modIdx) => (
-                <div key={mod._id} className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6">
-                  <div className="flex items-center justify-between mb-3">
-                    <h3 className="text-lg font-bold text-gray-900">
-                      Module {modIdx + 1}: {mod.title}
-                    </h3>
-                    <span className="text-xs font-semibold px-2.5 py-1 bg-gray-100 text-gray-600 rounded-lg">
-                      {mod.lessons?.length || 0} Lessons
-                    </span>
+      {/* Main Detail Content */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-10 space-y-10">
+        {/* What You'll Learn & Skills */}
+        {((course.learningOutcomes && course.learningOutcomes.length > 0) ||
+          (course.skills && course.skills.length > 0)) && (
+          <div className="bg-white rounded-2xl border border-surface-border p-6 sm:p-8 shadow-card grid grid-cols-1 lg:grid-cols-12 gap-8">
+            <div className="lg:col-span-8">
+              <h2 className="font-display text-2xl font-semibold text-dark-900 mb-4">
+                What You&apos;ll Learn
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                {(course.learningOutcomes || []).map((item, idx) => (
+                  <div key={idx} className="flex items-start gap-2.5 text-sm text-dark-700">
+                    <HiOutlineCheckCircle className="w-5 h-5 text-secondary-600 flex-shrink-0 mt-0.5" />
+                    <span>{item}</span>
                   </div>
-                  {mod.description && <p className="text-sm text-gray-500 mb-4">{mod.description}</p>}
-
-                  <div className="divide-y divide-gray-100 border-t border-gray-100 pt-2">
-                    {mod.lessons?.map((les, lesIdx) => (
-                      <div key={les._id} className="py-3 flex items-center justify-between text-sm">
-                        <div className="flex items-center gap-3">
-                          <span className="w-6 h-6 rounded-full bg-blue-50 text-blue-600 text-xs flex items-center justify-center font-bold">
-                            {lesIdx + 1}
-                          </span>
-                          <span className="font-medium text-gray-800">{les.title}</span>
-                          <span className="text-xs uppercase px-2 py-0.5 rounded bg-gray-100 text-gray-500">
-                            {les.contentType}
-                          </span>
-                        </div>
-                        <span className="text-xs text-gray-400">{les.duration || 10} mins</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))
-            ) : (
-              <div className="bg-white rounded-2xl p-8 text-center text-gray-500 border border-gray-100">
-                No syllabus modules published for this course yet.
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Tab 2: Assessments */}
-        {activeTab === 'assessments' && (
-          <div className="space-y-4">
-            {assessments.length > 0 ? (
-              assessments.map((a) => (
-                <div key={a._id} className="bg-white rounded-2xl border border-gray-100 p-6 flex justify-between items-center shadow-sm">
-                  <div>
-                    <span className="text-xs font-bold uppercase px-2.5 py-1 rounded-md bg-purple-100 text-purple-700 mr-2">
-                      {a.type}
-                    </span>
-                    <h4 className="text-base font-bold text-gray-800 mt-2">{a.title}</h4>
-                    <p className="text-xs text-gray-500 mt-1">
-                      Marks: {a.totalMarks} | Duration: {a.duration} mins | Passing: {a.passingMarks}
-                    </p>
-                  </div>
-                  {isEnrolled ? (
-                    <Link
-                      to={`/course/${course._id}/quiz/${a._id}`}
-                      className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs transition"
-                    >
-                      Attempt Quiz →
-                    </Link>
-                  ) : (
-                    <span className="text-xs text-gray-400 font-medium">Enroll to attempt</span>
-                  )}
-                </div>
-              ))
-            ) : (
-              <div className="bg-white rounded-2xl p-8 text-center text-gray-500 border border-gray-100">
-                No quizzes or assessments created for this course yet.
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Tab 3: Instructor */}
-        {activeTab === 'instructor' && (
-          <div className="bg-white rounded-2xl border border-gray-100 p-8 shadow-sm">
-            <div className="flex items-center gap-4 mb-4">
-              <div className="w-16 h-16 rounded-2xl bg-blue-600 text-white flex items-center justify-center font-black text-2xl">
-                {course.instructor?.firstName?.[0]}
-              </div>
-              <div>
-                <h3 className="text-xl font-bold text-gray-900">
-                  {course.instructor?.firstName} {course.instructor?.lastName}
-                </h3>
-                <p className="text-xs text-blue-600 font-semibold">{course.instructor?.email}</p>
+                ))}
               </div>
             </div>
-            <p className="text-sm text-gray-600 leading-relaxed">
-              {course.instructor?.bio || 'Certified course educator on SmartLearn platform.'}
-            </p>
+
+            <div className="lg:col-span-4 border-t lg:border-t-0 lg:border-l border-surface-border pt-6 lg:pt-0 lg:pl-8">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-dark-500 mb-3">
+                Skills You&apos;ll Gain
+              </h3>
+              <div className="flex flex-wrap gap-2">
+                {(course.skills || []).map((skill) => (
+                  <span
+                    key={skill}
+                    className="px-3 py-1 rounded-lg bg-primary-50 text-primary-800 border border-primary-200 text-xs font-semibold"
+                  >
+                    {skill}
+                  </span>
+                ))}
+              </div>
+            </div>
           </div>
         )}
+
+        {/* Section Tabs */}
+        <div>
+          <div className="flex border-b border-surface-border mb-8 gap-6 overflow-x-auto">
+            {[
+              { id: 'syllabus', label: `Syllabus (${course.modules?.length || 0} Modules)` },
+              { id: 'assessments', label: `Quizzes & Exams (${assessments.length})` },
+              { id: 'reviews', label: `Learner Reviews (${reviewData.count})` },
+              { id: 'instructor', label: 'Faculty & Institution' },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`pb-3.5 text-sm font-bold border-b-2 whitespace-nowrap transition ${
+                  activeTab === tab.id
+                    ? 'border-primary-600 text-primary-700'
+                    : 'border-transparent text-dark-500 hover:text-dark-900'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Tab 1: Collapsible Syllabus Accordion */}
+          {activeTab === 'syllabus' && (
+            <div className="space-y-4">
+              {course.modules && course.modules.length > 0 ? (
+                course.modules.map((mod, modIdx) => {
+                  const expanded = expandedModules.has(modIdx);
+                  return (
+                    <div
+                      key={mod._id}
+                      className="bg-white rounded-xl border border-surface-border shadow-card overflow-hidden"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleModule(modIdx)}
+                        className="w-full px-6 py-4 flex items-center justify-between text-left hover:bg-surface-canvas transition"
+                      >
+                        <div>
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-primary-600">
+                            Module {modIdx + 1}
+                          </span>
+                          <h3 className="text-base sm:text-lg font-bold text-dark-900 mt-0.5">
+                            {mod.title}
+                          </h3>
+                          {mod.description && (
+                            <p className="text-xs text-dark-500 mt-1">{mod.description}</p>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-3 flex-shrink-0 ml-4">
+                          <span className="text-xs font-mono font-semibold px-2.5 py-1 bg-surface-sand text-dark-700 rounded-md">
+                            {mod.lessons?.length || 0} units
+                          </span>
+                          {expanded ? (
+                            <HiOutlineChevronUp className="w-5 h-5 text-dark-500" />
+                          ) : (
+                            <HiOutlineChevronDown className="w-5 h-5 text-dark-500" />
+                          )}
+                        </div>
+                      </button>
+
+                      {expanded && (
+                        <div className="divide-y divide-surface-border border-t border-surface-border px-6 bg-surface-canvas/40">
+                          {mod.lessons?.map((les, lesIdx) => (
+                            <div
+                              key={les._id}
+                              className="py-3.5 flex items-center justify-between gap-4 text-sm"
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                {les.contentType === 'video' ? (
+                                  <HiOutlinePlay className="w-4 h-4 text-primary-600 flex-shrink-0" />
+                                ) : (
+                                  <HiOutlineDocumentText className="w-4 h-4 text-primary-600 flex-shrink-0" />
+                                )}
+                                <span className="font-medium text-dark-900 truncate">
+                                  {lesIdx + 1}. {les.title}
+                                </span>
+                                <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-surface-sand text-dark-600">
+                                  {les.contentType}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-3 flex-shrink-0">
+                                {les.isFreePreview && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setPreviewLesson(les)}
+                                    className="px-2.5 py-1 rounded bg-primary-50 text-primary-700 hover:bg-primary-100 text-xs font-bold border border-primary-200 transition"
+                                  >
+                                    Free Preview
+                                  </button>
+                                )}
+                                <span className="text-xs font-mono text-dark-500">
+                                  {les.duration || 15}m
+                                </span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="bg-white rounded-xl p-8 text-center text-dark-500 border border-surface-border">
+                  No syllabus modules published for this course yet.
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Tab 2: Assessments */}
+          {activeTab === 'assessments' && (
+            <div className="space-y-4">
+              {assessments.length > 0 ? (
+                assessments.map((a) => (
+                  <div
+                    key={a._id}
+                    className="bg-white rounded-xl border border-surface-border p-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 shadow-card"
+                  >
+                    <div>
+                      <span className="text-[10px] font-bold uppercase px-2.5 py-1 rounded bg-ai-50 text-ai-600 border border-ai-200">
+                        {a.type}
+                      </span>
+                      <h4 className="text-base font-bold text-dark-900 mt-2">{a.title}</h4>
+                      <p className="text-xs text-dark-500 mt-1 font-mono">
+                        Marks: {a.totalMarks} • Duration: {a.duration} mins • Passing: {a.passingMarks}
+                      </p>
+                    </div>
+                    {isEnrolled ? (
+                      isAuditOnly ? (
+                        <button
+                          type="button"
+                          onClick={() => setCheckoutModalOpen(true)}
+                          className="px-4 py-2 rounded-lg bg-accent-600 text-white text-xs font-bold hover:bg-accent-700"
+                        >
+                          Upgrade to Unlock Graded Exam
+                        </button>
+                      ) : (
+                        <Link
+                          to={`/course/${course._id}/quiz/${a._id}`}
+                          className="btn-primary text-xs"
+                        >
+                          Attempt Assessment →
+                        </Link>
+                      )
+                    ) : (
+                      <span className="text-xs text-dark-500 font-semibold">
+                        Enroll to attempt assessment
+                      </span>
+                    )}
+                  </div>
+                ))
+              ) : (
+                <div className="bg-white rounded-xl p-8 text-center text-dark-500 border border-surface-border">
+                  {isAuthenticated
+                    ? 'No published assessments yet for this course.'
+                    : 'Sign in to inspect course quizzes and graded assignments.'}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Tab 3: Verified Learner Reviews */}
+          {activeTab === 'reviews' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+              <div className="lg:col-span-4 space-y-6">
+                <div className="bg-white rounded-xl border border-surface-border p-6 shadow-card">
+                  <p className="text-xs font-bold uppercase tracking-wider text-dark-500">
+                    Learner Rating
+                  </p>
+                  <div className="flex items-baseline gap-3 mt-2 mb-4">
+                    <span className="font-mono text-4xl font-extrabold text-dark-900">
+                      {displayRating.toFixed(1)}
+                    </span>
+                    <div className="flex items-center gap-0.5 text-gold-500">
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <HiStar key={n} className="w-5 h-5" />
+                      ))}
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    {[5, 4, 3, 2, 1].map((star) => {
+                      const count = reviewData.breakdown[star] || 0;
+                      const pct = reviewData.count > 0 ? Math.round((count / reviewData.count) * 100) : 0;
+                      return (
+                        <div key={star} className="flex items-center gap-2 text-xs">
+                          <span className="w-8 font-mono font-semibold text-dark-700">{star}★</span>
+                          <div className="flex-1 h-2 bg-surface-sand rounded-full overflow-hidden">
+                            <div
+                              className="h-full bg-gold-500 rounded-full"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          <span className="w-8 text-right font-mono text-dark-500">{count}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Review Form */}
+                <form
+                  onSubmit={handleSubmitReview}
+                  className="bg-white rounded-xl border border-surface-border p-6 shadow-card space-y-3"
+                >
+                  <h4 className="text-sm font-bold text-dark-900">Share Your Feedback</h4>
+                  <div className="flex items-center gap-1">
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <button
+                        key={star}
+                        type="button"
+                        onClick={() => setReviewForm({ ...reviewForm, rating: star })}
+                        className="p-1"
+                      >
+                        {star <= reviewForm.rating ? (
+                          <HiStar className="w-6 h-6 text-gold-500" />
+                        ) : (
+                          <HiOutlineStar className="w-6 h-6 text-dark-400" />
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="text"
+                    value={reviewForm.title}
+                    onChange={(e) => setReviewForm({ ...reviewForm, title: e.target.value })}
+                    placeholder="Headline (optional)"
+                    className="w-full px-3 py-2 border border-surface-border rounded-lg text-sm outline-none focus:border-primary-600"
+                  />
+                  <textarea
+                    rows={3}
+                    required
+                    value={reviewForm.comment}
+                    onChange={(e) => setReviewForm({ ...reviewForm, comment: e.target.value })}
+                    placeholder="What helped you most in this course?"
+                    className="w-full px-3 py-2 border border-surface-border rounded-lg text-sm outline-none focus:border-primary-600"
+                  />
+                  <button
+                    type="submit"
+                    disabled={submittingReview}
+                    className="btn-primary w-full text-xs"
+                  >
+                    {submittingReview ? 'Publishing...' : 'Publish Review'}
+                  </button>
+                </form>
+              </div>
+
+              <div className="lg:col-span-8 space-y-4">
+                {reviewData.reviews.length > 0 ? (
+                  reviewData.reviews.map((rev) => (
+                    <div
+                      key={rev._id}
+                      className="bg-white rounded-xl border border-surface-border p-6 shadow-card"
+                    >
+                      <div className="flex items-center justify-between gap-3 mb-2">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-full bg-primary-900 text-white text-xs font-bold flex items-center justify-center">
+                            {rev.user?.firstName?.[0] || 'L'}
+                          </div>
+                          <div>
+                            <p className="text-sm font-bold text-dark-900">
+                              {rev.user?.firstName} {rev.user?.lastName}
+                            </p>
+                            <p className="text-[11px] text-dark-500">
+                              {new Date(rev.createdAt).toLocaleDateString()}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-gold-50 text-gold-700 font-mono text-xs font-bold">
+                          <HiStar className="w-3.5 h-3.5 text-gold-500" />
+                          {rev.rating}.0
+                        </span>
+                      </div>
+                      {rev.title && (
+                        <h5 className="text-sm font-bold text-dark-900 mb-1">{rev.title}</h5>
+                      )}
+                      <p className="text-sm text-dark-600 leading-relaxed">{rev.comment}</p>
+                    </div>
+                  ))
+                ) : (
+                  <div className="bg-white rounded-xl border border-surface-border p-8 text-center text-dark-500">
+                    No learner reviews posted yet. Be the first to review!
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Tab 4: Instructor */}
+          {activeTab === 'instructor' && (
+            <div className="bg-white rounded-xl border border-surface-border p-8 shadow-card">
+              <div className="flex items-center gap-4 mb-4">
+                <div className="w-16 h-16 rounded-2xl bg-primary-900 text-white flex items-center justify-center font-extrabold text-2xl">
+                  {course.instructor?.firstName?.[0] || 'F'}
+                </div>
+                <div>
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-primary-600">
+                    {course.institutionName || 'SmartLearn Faculty'}
+                  </span>
+                  <h3 className="text-xl font-bold text-dark-900">
+                    {course.instructor?.firstName} {course.instructor?.lastName}
+                  </h3>
+                  <p className="text-xs text-dark-500">{course.instructor?.email}</p>
+                </div>
+              </div>
+              <p className="text-sm text-dark-700 leading-relaxed max-w-3xl">
+                {course.instructor?.bio || 'Lead faculty educator on SmartLearn Academy.'}
+              </p>
+            </div>
+          )}
+        </div>
       </div>
+
+      {/* Free Preview Lesson Modal */}
+      <Modal
+        isOpen={Boolean(previewLesson)}
+        onClose={() => setPreviewLesson(null)}
+        title={previewLesson ? `Free Preview: ${previewLesson.title}` : 'Free Preview'}
+      >
+        {previewLesson && (
+          <div className="space-y-4">
+            <span className="inline-block px-2.5 py-0.5 rounded bg-primary-50 text-primary-700 text-xs font-bold uppercase">
+              {previewLesson.contentType} Unit • {previewLesson.duration || 15} mins
+            </span>
+            <div className="p-4 rounded-xl bg-surface-canvas border border-surface-border text-sm text-dark-800 whitespace-pre-wrap leading-relaxed max-h-80 overflow-y-auto">
+              {previewLesson.content || 'Preview material ready inside the classroom.'}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setPreviewLesson(null);
+                handleEnrollAction(course.price > 0 && course.auditAvailable !== false ? 'audit' : 'verified');
+              }}
+              className="btn-accent w-full text-xs"
+            >
+              Start Full Course Free →
+            </button>
+          </div>
+        )}
+      </Modal>
 
       {/* Commercial Checkout Modal */}
       <Modal
         isOpen={checkoutModalOpen}
         onClose={() => setCheckoutModalOpen(false)}
-        title="🛒 Course Checkout & Enrollment"
+        title="Verified Certificate Track Checkout"
       >
         <form onSubmit={handleCompletePayment} className="space-y-4">
-          <div className="p-4 bg-gray-50 rounded-2xl border border-gray-100">
-            <div className="flex justify-between items-center text-sm font-bold text-gray-900">
+          <div className="p-4 bg-surface-canvas rounded-xl border border-surface-border">
+            <div className="flex justify-between items-center text-sm font-bold text-dark-900">
               <span>{course.title}</span>
-              <span className="text-lg text-blue-600 font-black">${course.price}</span>
+              <span className="text-lg font-mono text-primary-700 font-extrabold">
+                ${course.price}
+              </span>
             </div>
-            <p className="text-xs text-gray-500 mt-1">
-              Includes full curriculum access, interactive quizzes, and verifiable certification.
+            <p className="text-xs text-dark-500 mt-1">
+              Unlocks graded assessments, AI rubric evaluation, and a cryptographically verifiable credential.
             </p>
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-gray-700 uppercase mb-2">
-              Select Payment Gateway
+            <label className="block text-xs font-bold text-dark-700 uppercase mb-2">
+              Select Payment Method
             </label>
             <div className="grid grid-cols-4 gap-2">
               {[
@@ -389,10 +904,10 @@ const CourseDetail = () => {
                   key={m.id}
                   type="button"
                   onClick={() => setPaymentMethod(m.id)}
-                  className={`py-2 text-xs font-bold rounded-xl border transition ${
+                  className={`py-2 text-xs font-bold rounded-lg border transition ${
                     paymentMethod === m.id
-                      ? 'border-blue-600 bg-blue-50 text-blue-700 shadow-sm'
-                      : 'border-gray-200 text-gray-600 hover:bg-gray-50'
+                      ? 'border-primary-600 bg-primary-50 text-primary-700'
+                      : 'border-surface-border text-dark-600 hover:bg-surface-canvas'
                   }`}
                 >
                   {m.name}
@@ -403,39 +918,39 @@ const CourseDetail = () => {
 
           {paymentMethod === 'card' || paymentMethod === 'stripe' ? (
             <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">
-                Card Details (Simulation)
+              <label className="block text-xs font-semibold text-dark-700 mb-1">
+                Card Number (Demo Simulation)
               </label>
               <input
                 type="text"
                 value={cardNumber}
                 onChange={(e) => setCardNumber(e.target.value)}
-                className="w-full px-3 py-2 border rounded-xl text-sm outline-none font-mono"
+                className="w-full px-3 py-2 border border-surface-border rounded-lg text-sm outline-none font-mono"
               />
             </div>
           ) : (
             <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">
+              <label className="block text-xs font-semibold text-dark-700 mb-1">
                 {paymentMethod.toUpperCase()} Wallet Number
               </label>
               <input
                 type="text"
                 value={mobileNumber}
                 onChange={(e) => setMobileNumber(e.target.value)}
-                className="w-full px-3 py-2 border rounded-xl text-sm outline-none font-mono"
+                className="w-full px-3 py-2 border border-surface-border rounded-lg text-sm outline-none font-mono"
               />
             </div>
           )}
 
-          <div className="pt-2">
-            <button
-              type="submit"
-              disabled={processingPayment}
-              className="w-full py-3 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold rounded-xl text-xs shadow-md transition disabled:opacity-50"
-            >
-              {processingPayment ? 'Processing Transaction...' : `Pay $${course.price} & Unlock Course →`}
-            </button>
-          </div>
+          <button
+            type="submit"
+            disabled={processingPayment}
+            className="btn-accent w-full py-3"
+          >
+            {processingPayment
+              ? 'Processing Transaction...'
+              : `Complete Checkout ($${course.price}) →`}
+          </button>
         </form>
       </Modal>
     </div>

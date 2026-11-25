@@ -1,11 +1,7 @@
 /**
  * ============================================================
- * SmartLearn LMS - Course Model (MySQL XAMPP)
+ * SmartLearn Academy - Course Model (MySQL XAMPP)
  * ============================================================
- * 
- * Represents educational courses stored in the `courses` table in MySQL / MariaDB.
- * 
- * @module models/Course
  */
 
 const { BaseModel } = require('../config/mysqlModel');
@@ -14,7 +10,9 @@ class CourseModel extends BaseModel {
   constructor() {
     super('courses', {
       modelName: 'Course',
-      numericFields: ['price', 'enrollmentCount', 'rating'],
+      jsonFields: ['learningOutcomes', 'skills'],
+      booleanFields: ['auditAvailable'],
+      numericFields: ['price', 'enrollmentCount', 'rating', 'durationWeeks', 'effortHours'],
       relations: {
         instructor: 'User',
       },

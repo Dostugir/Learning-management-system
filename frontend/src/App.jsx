@@ -1,33 +1,28 @@
 /**
  * ============================================================
- * SmartLearn LMS - Root Application Component
+ * SmartLearn Academy - Root Application Component
  * ============================================================
- * 
- * Defines all client-side routing, protected route guards,
- * authentication providers, and global toast notifications.
- * 
- * @module App
  */
 
 import React from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 
-// Layout Components
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
 import ProtectedRoute from './components/ProtectedRoute';
 
-// Public Pages
 import Home from './pages/Home';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import CourseList from './pages/CourseList';
 import CourseDetail from './pages/CourseDetail';
+import Programs from './pages/Programs';
+import ProgramDetail from './pages/ProgramDetail';
+import Enterprise from './pages/Enterprise';
 import Leaderboard from './pages/Leaderboard';
 import CertificateView from './pages/CertificateView';
 
-// Protected Student / Shared Pages
 import Dashboard from './pages/Dashboard';
 import Profile from './pages/Profile';
 import MyEnrollments from './pages/MyEnrollments';
@@ -37,46 +32,44 @@ import Grades from './pages/Grades';
 import Discussions from './pages/Discussions';
 import AIChatbot from './pages/AIChatbot';
 
-// Protected Instructor Commercial & Authoring Pages
 import CreateCourse from './pages/CreateCourse';
 import EditCourse from './pages/EditCourse';
 import ManageCourses from './pages/ManageCourses';
 import InstructorEarnings from './pages/InstructorEarnings';
 import AIAssignmentGrader from './pages/AIAssignmentGrader';
 
-// Protected Admin Pages
 import AdminPanel from './pages/AdminPanel';
 import AdminUsers from './pages/AdminUsers';
 
 const App = () => {
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-800">
-      {/* Toast Notification Container */}
+    <div className="min-h-screen flex flex-col bg-surface-canvas text-dark-900">
       <Toaster
         position="top-right"
         toastOptions={{
           duration: 3500,
           style: {
-            background: '#1e293b',
+            background: '#0B2B34',
             color: '#fff',
-            borderRadius: '12px',
-            fontSize: '14px',
+            borderRadius: '10px',
+            fontSize: '13px',
           },
         }}
       />
 
-      {/* Top Navigation Bar */}
       <Navbar />
 
-      {/* Main Content Router */}
       <main className="flex-1">
         <Routes>
-          {/* Public Routes */}
+          {/* Public Discovery Routes */}
           <Route path="/" element={<Home />} />
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
           <Route path="/courses" element={<CourseList />} />
           <Route path="/courses/:id" element={<CourseDetail />} />
+          <Route path="/programs" element={<Programs />} />
+          <Route path="/programs/:id" element={<ProgramDetail />} />
+          <Route path="/enterprise" element={<Enterprise />} />
           <Route path="/leaderboard" element={<Leaderboard />} />
           <Route path="/certificate/:certNumber" element={<CertificateView />} />
 
@@ -148,7 +141,7 @@ const App = () => {
             }
           />
 
-          {/* Instructor Authoring & Commercial Routes */}
+          {/* Instructor Studio & Revenue Routes */}
           <Route
             path="/create-course"
             element={
@@ -208,12 +201,10 @@ const App = () => {
             }
           />
 
-          {/* Catch-all route */}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
 
-      {/* Footer */}
       <Footer />
     </div>
   );

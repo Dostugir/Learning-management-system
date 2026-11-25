@@ -3,7 +3,7 @@
  * SmartLearn LMS - MySQL Base Model & Query Builder
  * ============================================================
  * 
- * Provides an active Mongoose-compatible interface over MySQL XAMPP (MariaDB).
+ * Provides an active model interface and query builder over MySQL XAMPP (MariaDB).
  * Allows all existing controllers and seed scripts to operate seamlessly
  * against real MySQL relational tables in phpMyAdmin without code breakage.
  * 
@@ -20,7 +20,7 @@ const { getPool } = require('./mysql');
 const modelRegistry = {};
 
 /**
- * Generate 24-character hexadecimal ID (MongoDB ObjectId format)
+ * Generate 24-character hexadecimal UUID format string for primary keys
  * Ensures full compatibility with regexes like /^[0-9a-fA-F]{24}$/
  */
 const generateId = () => {
@@ -70,7 +70,7 @@ class Document {
       }
     }
 
-    if (model.tableName === 'courses') {
+    if (model.tableName === 'courses' || model.tableName === 'programs') {
       if (!this.slug || (this.title && !this._originalTitle) || (this._originalTitle && this.title !== this._originalTitle)) {
         this.slug = slugify(this.title || '', { lower: true, strict: true, trim: true });
         this._originalTitle = this.title;
@@ -289,7 +289,7 @@ class QueryBuilder {
 
   _applyFieldFiltering(doc) {
     if (this.model.tableName === 'users') {
-      // By default in Mongoose schema, password is select: false
+      // By default in user model, password is select: false (hidden)
       if (!this._includePassword) {
         delete doc.password;
       }
@@ -501,6 +501,19 @@ class BaseModel {
         clauses.push(`\`${key}\` LIKE ?`);
         params.push(`%${val.$regex}%`);
         return;
+      }
+
+      if (val && typeof val === 'object' && !Array.isArray(val)) {
+        const ops = { $gt: '>', $gte: '>=', $lt: '<', $lte: '<=', $ne: '!=' };
+        let matchedOp = false;
+        for (const [opKey, sqlOp] of Object.entries(ops)) {
+          if (val[opKey] !== undefined) {
+            clauses.push(`\`${key}\` ${sqlOp} ?`);
+            params.push(val[opKey]);
+            matchedOp = true;
+          }
+        }
+        if (matchedOp) return;
       }
 
       if (this.booleanFields.has(key)) {

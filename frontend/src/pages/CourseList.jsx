@@ -1,43 +1,81 @@
 /**
  * ============================================================
- * SmartLearn LMS - CourseList Page
+ * SmartLearn Academy - Faceted Course Catalog
  * ============================================================
- * 
- * Public course catalog with keyword search, category filters,
- * and sorting options.
- * 
- * @page
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { useSearchParams, Link } from 'react-router-dom';
 import API from '../api/axios';
+import { useAuth } from '../context/AuthContext';
 import CourseCard from '../components/CourseCard';
 import LoadingSpinner from '../components/LoadingSpinner';
 import EmptyState from '../components/EmptyState';
-import { HiOutlineSearch, HiOutlineFilter } from 'react-icons/hi';
+import {
+  HiOutlineSearch,
+  HiOutlineAdjustments,
+  HiOutlineX,
+  HiOutlineBadgeCheck,
+} from 'react-icons/hi';
 
-const categories = [
-  'All',
-  'Web Development',
+const CATEGORIES = [
   'Artificial Intelligence',
-  'Computer Science',
+  'Web Development',
   'Data Science',
+  'Computer Science',
   'Cyber Security',
+  'Business & Leadership',
 ];
 
+const LEVELS = ['Introductory', 'Intermediate', 'Advanced'];
+const CREDENTIAL_TYPES = ['Course', 'Certificate', 'Micro-Program', 'Executive'];
+
 const CourseList = () => {
+  const { isAuthenticated } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+
   const [courses, setCourses] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
-  const [category, setCategory] = useState('All');
-  const [sort, setSort] = useState('newest');
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [bookmarkedIds, setBookmarkedIds] = useState(new Set());
 
-  const fetchCourses = async () => {
+  const [search, setSearch] = useState(searchParams.get('search') || '');
+  const [selectedCategories, setSelectedCategories] = useState(() => {
+    const c = searchParams.get('category');
+    return c ? c.split(',').filter(Boolean) : [];
+  });
+  const [selectedLevels, setSelectedLevels] = useState(() => {
+    const l = searchParams.get('level');
+    return l ? l.split(',').filter(Boolean) : [];
+  });
+  const [selectedCredentials, setSelectedCredentials] = useState(() => {
+    const ct = searchParams.get('credentialType');
+    return ct ? ct.split(',').filter(Boolean) : [];
+  });
+  const [access, setAccess] = useState(searchParams.get('access') || 'all');
+  const [minRating, setMinRating] = useState(searchParams.get('minRating') || '');
+  const [sort, setSort] = useState(searchParams.get('sort') || 'popular');
+
+  // Sync URL query params when navigated via Navbar mega menu
+  useEffect(() => {
+    const urlSearch = searchParams.get('search') || '';
+    const urlCat = searchParams.get('category');
+    const urlCred = searchParams.get('credentialType');
+    setSearch(urlSearch);
+    setSelectedCategories(urlCat ? urlCat.split(',').filter(Boolean) : []);
+    setSelectedCredentials(urlCred ? urlCred.split(',').filter(Boolean) : []);
+  }, [searchParams]);
+
+  const fetchCourses = useCallback(async () => {
     try {
       setLoading(true);
       const params = new URLSearchParams();
-      if (search) params.append('search', search);
-      if (category && category !== 'All') params.append('category', category);
+      if (search.trim()) params.append('search', search.trim());
+      if (selectedCategories.length > 0) params.append('category', selectedCategories.join(','));
+      if (selectedLevels.length > 0) params.append('level', selectedLevels.join(','));
+      if (selectedCredentials.length > 0) params.append('credentialType', selectedCredentials.join(','));
+      if (access && access !== 'all') params.append('access', access);
+      if (minRating) params.append('minRating', minRating);
       if (sort) params.append('sort', sort);
 
       const { data } = await API.get(`/courses?${params.toString()}`);
@@ -47,92 +85,323 @@ const CourseList = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [search, selectedCategories, selectedLevels, selectedCredentials, access, minRating, sort]);
 
   useEffect(() => {
     fetchCourses();
-  }, [category, sort]);
+  }, [selectedCategories, selectedLevels, selectedCredentials, access, minRating, sort]);
 
-  const handleSearchSubmit = (e) => {
-    e.preventDefault();
-    fetchCourses();
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const fetchBookmarks = async () => {
+      try {
+        const { data } = await API.get('/bookmarks');
+        setBookmarkedIds(new Set((data.bookmarks || []).map((b) => b.course?._id || b.course)));
+      } catch {}
+    };
+    fetchBookmarks();
+  }, [isAuthenticated]);
+
+  const toggleItem = (list, setList, value) => {
+    setList(list.includes(value) ? list.filter((item) => item !== value) : [...list, value]);
   };
 
-  return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-      {/* Header */}
-      <div className="mb-8">
-        <h1 className="text-3xl font-black text-gray-900 tracking-tight">Explore Course Catalog</h1>
-        <p className="text-gray-500 text-sm mt-1">
-          Browse comprehensive university courses with curriculum modules, quizzes, and integrated AI tutoring.
-        </p>
-      </div>
+  const resetAllFilters = () => {
+    setSearch('');
+    setSelectedCategories([]);
+    setSelectedLevels([]);
+    setSelectedCredentials([]);
+    setAccess('all');
+    setMinRating('');
+    setSort('popular');
+    setSearchParams({});
+  };
 
-      {/* Filter and Search Bar */}
-      <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm mb-8 flex flex-col md:flex-row gap-4 items-center justify-between">
-        {/* Search */}
-        <form onSubmit={handleSearchSubmit} className="relative w-full md:w-96">
-          <HiOutlineSearch className="absolute left-3.5 top-3 w-5 h-5 text-gray-400" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by course title or topic..."
-            className="w-full pl-10 pr-4 py-2 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-          />
-        </form>
+  const activeFilterCount =
+    selectedCategories.length +
+    selectedLevels.length +
+    selectedCredentials.length +
+    (access !== 'all' ? 1 : 0) +
+    (minRating ? 1 : 0) +
+    (search.trim() ? 1 : 0);
 
-        <div className="flex items-center gap-3 w-full md:w-auto">
-          {/* Category Dropdown */}
-          <div className="flex items-center gap-2 w-full md:w-auto">
-            <HiOutlineFilter className="w-5 h-5 text-gray-400 hidden sm:block" />
-            <select
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-              className="px-3 py-2 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white w-full sm:w-auto"
-            >
-              {categories.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Sort Dropdown */}
-          <select
-            value={sort}
-            onChange={(e) => setSort(e.target.value)}
-            className="px-3 py-2 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white w-full sm:w-auto"
+  const FilterPanel = () => (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between pb-3 border-b border-surface-border">
+        <span className="text-xs font-bold uppercase tracking-wider text-dark-900">
+          Refine Catalog
+        </span>
+        {activeFilterCount > 0 && (
+          <button
+            type="button"
+            onClick={resetAllFilters}
+            className="text-xs font-semibold text-accent-600 hover:underline"
           >
-            <option value="newest">Newest First</option>
-            <option value="popular">Most Popular</option>
-            <option value="rating">Highest Rated</option>
-          </select>
-        </div>
+            Clear all ({activeFilterCount})
+          </button>
+        )}
       </div>
 
-      {/* Courses Display */}
-      {loading ? (
-        <LoadingSpinner text="Searching courses..." />
-      ) : courses.length > 0 ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-          {courses.map((course) => (
-            <CourseCard key={course._id} course={course} />
+      {/* Subject */}
+      <div>
+        <h4 className="text-xs font-bold uppercase tracking-wider text-dark-500 mb-2.5">
+          Subject
+        </h4>
+        <div className="space-y-2">
+          {CATEGORIES.map((cat) => (
+            <label key={cat} className="flex items-center gap-2.5 text-sm text-dark-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={selectedCategories.includes(cat)}
+                onChange={() => toggleItem(selectedCategories, setSelectedCategories, cat)}
+                className="rounded border-surface-border text-primary-600 focus:ring-primary-500"
+              />
+              <span>{cat}</span>
+            </label>
           ))}
         </div>
-      ) : (
-        <EmptyState
-          title="No matching courses found"
-          description="Try adjusting your keyword search or selected category filter."
-          actionText="Reset Search"
-          onAction={() => {
-            setSearch('');
-            setCategory('All');
-            setSort('newest');
-          }}
-        />
-      )}
+      </div>
+
+      {/* Difficulty Level */}
+      <div className="pt-4 border-t border-surface-border">
+        <h4 className="text-xs font-bold uppercase tracking-wider text-dark-500 mb-2.5">
+          Level
+        </h4>
+        <div className="space-y-2">
+          {LEVELS.map((lvl) => (
+            <label key={lvl} className="flex items-center gap-2.5 text-sm text-dark-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={selectedLevels.includes(lvl)}
+                onChange={() => toggleItem(selectedLevels, setSelectedLevels, lvl)}
+                className="rounded border-surface-border text-primary-600 focus:ring-primary-500"
+              />
+              <span>{lvl}</span>
+            </label>
+          ))}
+        </div>
+      </div>
+
+      {/* Credential Format */}
+      <div className="pt-4 border-t border-surface-border">
+        <h4 className="text-xs font-bold uppercase tracking-wider text-dark-500 mb-2.5">
+          Credential Format
+        </h4>
+        <div className="space-y-2">
+          {CREDENTIAL_TYPES.map((ct) => (
+            <label key={ct} className="flex items-center gap-2.5 text-sm text-dark-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={selectedCredentials.includes(ct)}
+                onChange={() => toggleItem(selectedCredentials, setSelectedCredentials, ct)}
+                className="rounded border-surface-border text-primary-600 focus:ring-primary-500"
+              />
+              <span>{ct}</span>
+            </label>
+          ))}
+        </div>
+      </div>
+
+      {/* Access & Price */}
+      <div className="pt-4 border-t border-surface-border">
+        <h4 className="text-xs font-bold uppercase tracking-wider text-dark-500 mb-2.5">
+          Access &amp; Pricing
+        </h4>
+        <div className="space-y-2 text-sm text-dark-700">
+          {[
+            { id: 'all', label: 'All Courses' },
+            { id: 'free', label: 'Free Courses Only' },
+            { id: 'audit', label: 'Free Audit Eligible' },
+            { id: 'paid', label: 'Verified Certificate Paid' },
+          ].map((opt) => (
+            <label key={opt.id} className="flex items-center gap-2.5 cursor-pointer">
+              <input
+                type="radio"
+                name="access"
+                checked={access === opt.id}
+                onChange={() => setAccess(opt.id)}
+                className="text-primary-600 focus:ring-primary-500"
+              />
+              <span>{opt.label}</span>
+            </label>
+          ))}
+        </div>
+      </div>
+
+      {/* Minimum Rating */}
+      <div className="pt-4 border-t border-surface-border">
+        <h4 className="text-xs font-bold uppercase tracking-wider text-dark-500 mb-2.5">
+          Learner Rating
+        </h4>
+        <select
+          value={minRating}
+          onChange={(e) => setMinRating(e.target.value)}
+          className="w-full px-3 py-2 bg-surface-canvas border border-surface-border rounded-lg text-sm outline-none"
+        >
+          <option value="">Any rating</option>
+          <option value="4.5">4.5★ and above</option>
+          <option value="4.0">4.0★ and above</option>
+        </select>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-surface-canvas">
+      {/* Institutional Catalog Header */}
+      <div className="bg-primary-900 text-white border-b border-primary-800 py-10 px-4 sm:px-6 lg:px-8">
+        <div className="max-w-7xl mx-auto flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+          <div>
+            <span className="text-xs font-bold uppercase tracking-wider text-gold-300">
+              Academic &amp; Career Catalog
+            </span>
+            <h1 className="font-display text-3xl sm:text-4xl font-semibold mt-1">
+              Explore Courses &amp; Credentials
+            </h1>
+            <p className="text-sm text-slate-300 mt-1.5 max-w-xl">
+              Filter by subject, difficulty level, credential format, and audit availability.
+            </p>
+          </div>
+
+          <Link
+            to="/programs"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/20 text-xs font-bold text-white transition self-start"
+          >
+            <HiOutlineBadgeCheck className="w-4 h-4 text-gold-300" />
+            <span>View Stacked Certificate Programs →</span>
+          </Link>
+        </div>
+      </div>
+
+      {/* Main Catalog Workspace */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {/* Top Search & Sort Strip */}
+        <div className="bg-white p-3.5 rounded-xl border border-surface-border shadow-card mb-6 flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              fetchCourses();
+            }}
+            className="relative flex-1"
+          >
+            <HiOutlineSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-dark-500" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search titles, skills (e.g. RAG, MySQL, React), or faculty..."
+              className="w-full pl-10 pr-24 py-2 bg-surface-canvas border border-surface-border rounded-lg text-sm focus:bg-white focus:border-primary-600 outline-none"
+            />
+            <button
+              type="submit"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 px-3 py-1 rounded-md bg-primary-600 text-white text-xs font-semibold hover:bg-primary-800"
+            >
+              Search
+            </button>
+          </form>
+
+          <div className="flex items-center justify-between md:justify-end gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileFiltersOpen(!mobileFiltersOpen)}
+              className="lg:hidden inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-surface-border text-xs font-bold text-dark-800 bg-surface-canvas"
+            >
+              <HiOutlineAdjustments className="w-4 h-4" />
+              <span>Filters {activeFilterCount > 0 ? `(${activeFilterCount})` : ''}</span>
+            </button>
+
+            <span className="text-xs font-mono text-dark-500 hidden sm:inline">
+              {courses.length} {courses.length === 1 ? 'result' : 'results'}
+            </span>
+
+            <select
+              value={sort}
+              onChange={(e) => setSort(e.target.value)}
+              className="px-3 py-2 border border-surface-border rounded-lg text-xs font-semibold text-dark-800 bg-surface-canvas outline-none"
+            >
+              <option value="popular">Sort: Most Popular</option>
+              <option value="rating">Sort: Highest Rated</option>
+              <option value="newest">Sort: Newest</option>
+              <option value="price-low">Sort: Price Low → High</option>
+              <option value="price-high">Sort: Price High → Low</option>
+            </select>
+          </div>
+        </div>
+
+        {/* Active Filter Chips */}
+        {activeFilterCount > 0 && (
+          <div className="flex flex-wrap items-center gap-2 mb-6">
+            {selectedCategories.map((c) => (
+              <button
+                key={c}
+                onClick={() => toggleItem(selectedCategories, setSelectedCategories, c)}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary-50 text-primary-700 border border-primary-200 text-xs font-semibold"
+              >
+                <span>{c}</span>
+                <HiOutlineX className="w-3.5 h-3.5" />
+              </button>
+            ))}
+            {selectedLevels.map((l) => (
+              <button
+                key={l}
+                onClick={() => toggleItem(selectedLevels, setSelectedLevels, l)}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-secondary-50 text-secondary-700 border border-secondary-200 text-xs font-semibold"
+              >
+                <span>{l}</span>
+                <HiOutlineX className="w-3.5 h-3.5" />
+              </button>
+            ))}
+            {selectedCredentials.map((ct) => (
+              <button
+                key={ct}
+                onClick={() => toggleItem(selectedCredentials, setSelectedCredentials, ct)}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gold-50 text-gold-700 border border-gold-200 text-xs font-semibold"
+              >
+                <span>{ct}</span>
+                <HiOutlineX className="w-3.5 h-3.5" />
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          {/* Desktop Facet Sidebar */}
+          <aside className="hidden lg:block lg:col-span-3 bg-white rounded-xl border border-surface-border p-5 shadow-card sticky top-20">
+            <FilterPanel />
+          </aside>
+
+          {/* Mobile Collapsible Facet Panel */}
+          {mobileFiltersOpen && (
+            <div className="lg:hidden bg-white rounded-xl border border-surface-border p-5 shadow-card mb-4">
+              <FilterPanel />
+            </div>
+          )}
+
+          {/* Results Grid */}
+          <div className="lg:col-span-9">
+            {loading ? (
+              <LoadingSpinner text="Searching course catalog..." />
+            ) : courses.length > 0 ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+                {courses.map((course) => (
+                  <CourseCard
+                    key={course._id}
+                    course={course}
+                    initialBookmarked={bookmarkedIds.has(course._id)}
+                  />
+                ))}
+              </div>
+            ) : (
+              <EmptyState
+                title="No matching courses found"
+                description="Try removing a subject, difficulty, or rating filter to broaden your catalog results."
+                actionText="Reset All Filters"
+                onAction={resetAllFilters}
+              />
+            )}
+          </div>
+        </div>
+      </div>
     </div>
   );
 };

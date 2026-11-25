@@ -109,24 +109,23 @@ const AIChatbot = () => {
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex flex-col h-[calc(100vh-140px)]">
       {/* Header and Course Selector */}
-      <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm mb-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div className="bg-white p-5 rounded-2xl border border-surface-border shadow-card mb-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-amber-500 to-orange-500 text-white flex items-center justify-center shadow-md">
+          <div className="w-10 h-10 rounded-xl bg-ai-600 text-white flex items-center justify-center shadow-sm">
             <HiOutlineSparkles className="w-6 h-6" />
           </div>
           <div>
-            <h1 className="text-lg font-black text-gray-900">SmartLearn AI Course Tutor</h1>
-            <p className="text-xs text-gray-500">Context-aware academic explanations & Q&A</p>
+            <h1 className="font-display text-xl font-semibold text-dark-900">SmartLearn AI Course Tutor</h1>
+            <p className="text-xs text-dark-500">Context-grounded academic explanations &amp; Q&amp;A</p>
           </div>
         </div>
 
-        {/* Selected Course Context */}
         <div className="flex items-center gap-2 w-full sm:w-auto">
-          <HiOutlineBookOpen className="w-5 h-5 text-gray-400" />
+          <HiOutlineBookOpen className="w-5 h-5 text-primary-600" />
           <select
             value={selectedCourseId}
             onChange={(e) => setSelectedCourseId(e.target.value)}
-            className="w-full sm:w-64 px-3 py-2 border border-gray-200 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-blue-500 outline-none bg-white"
+            className="w-full sm:w-64 px-3 py-2 border border-surface-border rounded-lg text-xs font-semibold focus:border-primary-600 outline-none bg-surface-canvas"
           >
             {courses.map((c) => (
               <option key={c._id} value={c._id}>
@@ -137,8 +136,7 @@ const AIChatbot = () => {
         </div>
       </div>
 
-      {/* Messages Stream Box */}
-      <div className="flex-1 bg-white rounded-2xl border border-gray-100 shadow-sm p-6 overflow-y-auto space-y-4 mb-4">
+      <div className="flex-1 bg-white rounded-2xl border border-surface-border shadow-card p-6 overflow-y-auto space-y-4 mb-4">
         {messages.map((m, idx) => (
           <div
             key={idx}
@@ -147,40 +145,38 @@ const AIChatbot = () => {
             <div
               className={`max-w-2xl px-5 py-3.5 rounded-2xl text-sm leading-relaxed ${
                 m.sender === 'user'
-                  ? 'bg-blue-600 text-white rounded-br-none shadow-sm'
-                  : 'bg-gray-50 border border-gray-100 text-gray-800 rounded-bl-none shadow-sm whitespace-pre-wrap'
+                  ? 'bg-primary-900 text-white rounded-br-none shadow-sm'
+                  : 'bg-surface-canvas border border-surface-border text-dark-900 rounded-bl-none whitespace-pre-wrap'
               }`}
             >
               {m.text}
             </div>
-            <span className="text-[10px] text-gray-400 mt-1 px-1">{m.time}</span>
+            <span className="text-[10px] text-dark-400 mt-1 px-1">{m.time}</span>
           </div>
         ))}
 
         {loading && (
-          <div className="flex items-center gap-2 text-xs text-amber-600 font-semibold bg-amber-50 px-4 py-2.5 rounded-2xl w-fit animate-pulse border border-amber-200">
+          <div className="flex items-center gap-2 text-xs text-ai-600 font-semibold bg-ai-50 px-4 py-2.5 rounded-xl w-fit border border-ai-200">
             <HiOutlineSparkles className="w-4 h-4 animate-spin" />
-            <span>AI Tutor is thinking and reviewing course notes...</span>
+            <span>AI Tutor is reviewing course syllabus...</span>
           </div>
         )}
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Quick Prompts Bar */}
       <div className="flex gap-2 overflow-x-auto pb-2 mb-2">
         {quickPrompts.map((qp, i) => (
           <button
             key={i}
             onClick={() => handleSendMessage(qp)}
-            className="flex-shrink-0 text-xs px-3 py-1.5 bg-gray-100 hover:bg-blue-50 hover:text-blue-600 text-gray-600 rounded-lg transition font-medium flex items-center gap-1.5"
+            className="flex-shrink-0 text-xs px-3 py-1.5 bg-white border border-surface-border hover:bg-ai-50 hover:text-ai-600 text-dark-700 rounded-lg transition font-semibold flex items-center gap-1.5"
           >
-            <HiOutlineLightBulb className="w-3.5 h-3.5 text-amber-500" />
+            <HiOutlineLightBulb className="w-3.5 h-3.5 text-ai-600" />
             <span>{qp}</span>
           </button>
         ))}
       </div>
 
-      {/* Input Form */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -193,12 +189,12 @@ const AIChatbot = () => {
           value={inputPrompt}
           onChange={(e) => setInputPrompt(e.target.value)}
           placeholder="Ask a question about this course or topic..."
-          className="flex-1 px-4 py-3 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none shadow-sm"
+          className="flex-1 px-4 py-3 bg-white border border-surface-border rounded-xl text-sm focus:border-ai-600 outline-none shadow-card"
         />
         <button
           type="submit"
           disabled={loading || !inputPrompt.trim()}
-          className="px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold shadow-md transition disabled:opacity-50 flex items-center gap-2"
+          className="px-6 py-3 bg-ai-600 hover:bg-ai-700 text-white rounded-xl font-bold shadow-sm transition disabled:opacity-50 flex items-center gap-2"
         >
           <span>Send</span>
           <HiOutlinePaperAirplane className="w-4 h-4 rotate-90" />

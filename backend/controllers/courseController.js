@@ -1,19 +1,29 @@
 /**
  * ============================================================
- * SmartLearn LMS - Course Controller
+ * SmartLearn Academy - Course Controller
  * ============================================================
- * 
- * Manages courses, nested modules, and lessons.
- * Provides endpoints for instructors to create and organize
- * curriculum, and for students/public to browse courses.
- * 
+ *
+ * Manages courses, nested modules, and lessons with support for
+ * institutional metadata, faceted catalog discovery, and free previews.
+ *
  * @module controllers/courseController
  */
 
 const Course = require('../models/Course');
 const Module = require('../models/Module');
 const Lesson = require('../models/Lesson');
-const Enrollment = require('../models/Enrollment');
+const Review = require('../models/Review');
+
+const normalizeListField = (val) => {
+  if (Array.isArray(val)) return val.map((v) => String(v).trim()).filter(Boolean);
+  if (typeof val === 'string') {
+    return val
+      .split(/\r?\n|,/)
+      .map((v) => v.trim())
+      .filter(Boolean);
+  }
+  return [];
+};
 
 /**
  * Create a new course
@@ -22,7 +32,23 @@ const Enrollment = require('../models/Enrollment');
  */
 const createCourse = async (req, res) => {
   try {
-    const { title, description, category, price, thumbnail, status } = req.body;
+    const {
+      title,
+      description,
+      category,
+      price,
+      thumbnail,
+      status,
+      level,
+      durationWeeks,
+      effortHours,
+      language,
+      institutionName,
+      credentialType,
+      learningOutcomes,
+      skills,
+      auditAvailable,
+    } = req.body;
 
     if (!title || !description || !category) {
       return res.status(400).json({
@@ -39,6 +65,15 @@ const createCourse = async (req, res) => {
       thumbnail: thumbnail || '',
       status: status || 'draft',
       instructor: req.user._id,
+      level: level || 'Introductory',
+      durationWeeks: durationWeeks ? Number(durationWeeks) : 4,
+      effortHours: effortHours ? Number(effortHours) : 5,
+      language: language || 'English',
+      institutionName: institutionName || 'SmartLearn Faculty',
+      credentialType: credentialType || 'Course',
+      learningOutcomes: normalizeListField(learningOutcomes),
+      skills: normalizeListField(skills),
+      auditAvailable: auditAvailable !== undefined ? Boolean(auditAvailable) : true,
     });
 
     res.status(201).json({
@@ -56,36 +91,63 @@ const createCourse = async (req, res) => {
 };
 
 /**
- * Get all published courses (with search, category filter, and sorting)
+ * Get all published courses (with multi-facet filters and sorting)
  * @route GET /api/courses
  * @access Public
  */
 const getAllCourses = async (req, res) => {
   try {
-    const { search, category, sort } = req.query;
+    const { search, category, level, credentialType, access, minRating, sort } = req.query;
 
     const query = { status: 'published' };
 
-    // Search by title or description
     if (search) {
       query.$or = [
         { title: { $regex: search, $options: 'i' } },
         { description: { $regex: search, $options: 'i' } },
+        { category: { $regex: search, $options: 'i' } },
+        { institutionName: { $regex: search, $options: 'i' } },
+        { skills: { $regex: search, $options: 'i' } },
       ];
     }
 
-    // Filter by category
     if (category && category !== 'All') {
-      query.category = category;
+      const cats = category.split(',').map((c) => c.trim()).filter(Boolean);
+      query.category = cats.length > 1 ? { $in: cats } : cats[0];
+    }
+
+    if (level && level !== 'All') {
+      const levels = level.split(',').map((l) => l.trim()).filter(Boolean);
+      query.level = levels.length > 1 ? { $in: levels } : levels[0];
+    }
+
+    if (credentialType && credentialType !== 'All') {
+      const types = credentialType.split(',').map((t) => t.trim()).filter(Boolean);
+      query.credentialType = types.length > 1 ? { $in: types } : types[0];
+    }
+
+    if (access === 'free') {
+      query.price = 0;
+    } else if (access === 'paid') {
+      query.price = { $gt: 0 };
+    } else if (access === 'audit') {
+      query.auditAvailable = true;
+    }
+
+    if (minRating && Number(minRating) > 0) {
+      query.rating = { $gte: Number(minRating) };
     }
 
     let courseQuery = Course.find(query).populate('instructor', 'firstName lastName avatar email');
 
-    // Sorting
     if (sort === 'popular') {
       courseQuery = courseQuery.sort({ enrollmentCount: -1 });
     } else if (sort === 'rating') {
       courseQuery = courseQuery.sort({ rating: -1 });
+    } else if (sort === 'price-low') {
+      courseQuery = courseQuery.sort({ price: 1 });
+    } else if (sort === 'price-high') {
+      courseQuery = courseQuery.sort({ price: -1 });
     } else {
       courseQuery = courseQuery.sort({ createdAt: -1 });
     }
@@ -107,7 +169,7 @@ const getAllCourses = async (req, res) => {
 };
 
 /**
- * Get single course by ID or slug with populated modules and lessons
+ * Get single course by ID or slug with populated modules, lessons & review count
  * @route GET /api/courses/:id
  * @access Public
  */
@@ -115,11 +177,14 @@ const getCourseById = async (req, res) => {
   try {
     const { id } = req.params;
 
-    // Support lookup by either ObjectId or slug
-    const isObjectId = id.match(/^[0-9a-fA-F]{24}$/);
-    const filter = isObjectId ? { _id: id } : { slug: id };
-
-    const course = await Course.findOne(filter).populate('instructor', 'firstName lastName avatar bio email');
+    const looksLikeId = /^[0-9a-fA-F-]{24,36}$/.test(id);
+    let course = null;
+    if (looksLikeId) {
+      course = await Course.findById(id).populate('instructor', 'firstName lastName avatar bio email');
+    }
+    if (!course) {
+      course = await Course.findOne({ slug: id }).populate('instructor', 'firstName lastName avatar bio email');
+    }
 
     if (!course) {
       return res.status(404).json({
@@ -128,24 +193,33 @@ const getCourseById = async (req, res) => {
       });
     }
 
-    // Fetch all modules belonging to this course
     const modules = await Module.find({ course: course._id }).sort({ order: 1 });
-
-    // Fetch lessons for each module
     const moduleIds = modules.map((m) => m._id);
-    const lessons = await Lesson.find({ module: { $in: moduleIds } }).sort({ order: 1 });
+    const lessons =
+      moduleIds.length > 0
+        ? await Lesson.find({ module: { $in: moduleIds } }).sort({ order: 1 })
+        : [];
 
-    // Nest lessons inside their corresponding module
     const modulesWithLessons = modules.map((mod) => {
       const modObj = mod.toObject();
-      modObj.lessons = lessons.filter((l) => l.module.toString() === mod._id.toString());
+      modObj.lessons = lessons
+        .filter((l) => l.module.toString() === mod._id.toString())
+        .map((l) => {
+          const lObj = l.toObject();
+          lObj.contentUrl = lObj.contentUrl || lObj.videoUrl || '';
+          lObj.videoUrl = lObj.videoUrl || lObj.contentUrl || '';
+          return lObj;
+        });
       return modObj;
     });
+
+    const reviewCount = await Review.countDocuments({ course: course._id });
 
     res.status(200).json({
       success: true,
       course: {
         ...course.toObject(),
+        reviewCount,
         modules: modulesWithLessons,
       },
     });
@@ -171,7 +245,6 @@ const updateCourse = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Course not found.' });
     }
 
-    // Ensure only the instructor who created it or an admin can update
     if (course.instructor.toString() !== req.user._id.toString() && req.user.role !== 'admin') {
       return res.status(403).json({
         success: false,
@@ -179,7 +252,23 @@ const updateCourse = async (req, res) => {
       });
     }
 
-    const { title, description, category, price, thumbnail, status } = req.body;
+    const {
+      title,
+      description,
+      category,
+      price,
+      thumbnail,
+      status,
+      level,
+      durationWeeks,
+      effortHours,
+      language,
+      institutionName,
+      credentialType,
+      learningOutcomes,
+      skills,
+      auditAvailable,
+    } = req.body;
 
     if (title) course.title = title;
     if (description) course.description = description;
@@ -187,6 +276,15 @@ const updateCourse = async (req, res) => {
     if (price !== undefined) course.price = Number(price);
     if (thumbnail !== undefined) course.thumbnail = thumbnail;
     if (status) course.status = status;
+    if (level) course.level = level;
+    if (durationWeeks !== undefined) course.durationWeeks = Number(durationWeeks);
+    if (effortHours !== undefined) course.effortHours = Number(effortHours);
+    if (language) course.language = language;
+    if (institutionName) course.institutionName = institutionName;
+    if (credentialType) course.credentialType = credentialType;
+    if (learningOutcomes !== undefined) course.learningOutcomes = normalizeListField(learningOutcomes);
+    if (skills !== undefined) course.skills = normalizeListField(skills);
+    if (auditAvailable !== undefined) course.auditAvailable = Boolean(auditAvailable);
 
     await course.save();
 
@@ -224,11 +322,12 @@ const deleteCourse = async (req, res) => {
       });
     }
 
-    // Cascade delete modules & lessons
     const modules = await Module.find({ course: course._id });
     const moduleIds = modules.map((m) => m._id);
 
-    await Lesson.deleteMany({ module: { $in: moduleIds } });
+    if (moduleIds.length > 0) {
+      await Lesson.deleteMany({ module: { $in: moduleIds } });
+    }
     await Module.deleteMany({ course: course._id });
     await Course.findByIdAndDelete(course._id);
 
@@ -248,7 +347,7 @@ const deleteCourse = async (req, res) => {
 /**
  * Get courses taught by currently logged in instructor
  * @route GET /api/courses/instructor/my-courses
- * @access Private (Instructor)
+ * @access Private (Instructor / Admin)
  */
 const getCoursesByInstructor = async (req, res) => {
   try {
@@ -287,7 +386,6 @@ const addModule = async (req, res) => {
       return res.status(403).json({ success: false, message: 'Not authorized.' });
     }
 
-    // Default order to next index if not provided
     const count = await Module.countDocuments({ course: courseId });
 
     const newModule = await Module.create({
@@ -311,11 +409,6 @@ const addModule = async (req, res) => {
   }
 };
 
-/**
- * Update a module
- * @route PUT /api/courses/modules/:moduleId
- * @access Private (Instructor / Admin)
- */
 const updateModule = async (req, res) => {
   try {
     const { moduleId } = req.params;
@@ -346,11 +439,6 @@ const updateModule = async (req, res) => {
   }
 };
 
-/**
- * Delete a module and its lessons
- * @route DELETE /api/courses/modules/:moduleId
- * @access Private (Instructor / Admin)
- */
 const deleteModule = async (req, res) => {
   try {
     const { moduleId } = req.params;
@@ -375,15 +463,10 @@ const deleteModule = async (req, res) => {
   }
 };
 
-/**
- * Add a lesson to a module
- * @route POST /api/courses/modules/:moduleId/lessons
- * @access Private (Instructor / Admin)
- */
 const addLesson = async (req, res) => {
   try {
     const { moduleId } = req.params;
-    const { title, content, contentType, contentUrl, duration, order } = req.body;
+    const { title, content, contentType, contentUrl, videoUrl, duration, order, isFreePreview } = req.body;
 
     const mod = await Module.findById(moduleId);
     if (!mod) {
@@ -391,15 +474,18 @@ const addLesson = async (req, res) => {
     }
 
     const count = await Lesson.countDocuments({ module: moduleId });
+    const resolvedUrl = contentUrl || videoUrl || '';
 
     const lesson = await Lesson.create({
       module: moduleId,
       title,
       content: content || '',
       contentType: contentType || 'text',
-      contentUrl: contentUrl || '',
+      contentUrl: resolvedUrl,
+      videoUrl: resolvedUrl,
       duration: duration ? Number(duration) : 10,
       order: order !== undefined ? order : count + 1,
+      isFreePreview: Boolean(isFreePreview),
     });
 
     res.status(201).json({
@@ -416,15 +502,10 @@ const addLesson = async (req, res) => {
   }
 };
 
-/**
- * Update a lesson
- * @route PUT /api/courses/lessons/:lessonId
- * @access Private (Instructor / Admin)
- */
 const updateLesson = async (req, res) => {
   try {
     const { lessonId } = req.params;
-    const { title, content, contentType, contentUrl, duration, order } = req.body;
+    const { title, content, contentType, contentUrl, videoUrl, duration, order, isFreePreview } = req.body;
 
     const lesson = await Lesson.findById(lessonId);
     if (!lesson) {
@@ -434,9 +515,14 @@ const updateLesson = async (req, res) => {
     if (title) lesson.title = title;
     if (content !== undefined) lesson.content = content;
     if (contentType) lesson.contentType = contentType;
-    if (contentUrl !== undefined) lesson.contentUrl = contentUrl;
+    if (contentUrl !== undefined || videoUrl !== undefined) {
+      const resolvedUrl = contentUrl ?? videoUrl ?? '';
+      lesson.contentUrl = resolvedUrl;
+      lesson.videoUrl = resolvedUrl;
+    }
     if (duration !== undefined) lesson.duration = Number(duration);
     if (order !== undefined) lesson.order = order;
+    if (isFreePreview !== undefined) lesson.isFreePreview = Boolean(isFreePreview);
 
     await lesson.save();
 
@@ -454,11 +540,6 @@ const updateLesson = async (req, res) => {
   }
 };
 
-/**
- * Delete a lesson
- * @route DELETE /api/courses/lessons/:lessonId
- * @access Private (Instructor / Admin)
- */
 const deleteLesson = async (req, res) => {
   try {
     const { lessonId } = req.params;

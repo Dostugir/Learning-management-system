@@ -44,6 +44,7 @@ const EditCourse = () => {
     content: '',
     contentUrl: '',
     duration: 15,
+    isFreePreview: false,
   });
 
   // AI Quiz Generator modal state
@@ -105,7 +106,7 @@ const EditCourse = () => {
       await API.post(`/courses/modules/${selectedModuleId}/lessons`, lessonForm);
       toast.success('Lesson created!');
       setLessonModalOpen(false);
-      setLessonForm({ title: '', contentType: 'text', content: '', contentUrl: '', duration: 15 });
+      setLessonForm({ title: '', contentType: 'text', content: '', contentUrl: '', duration: 15, isFreePreview: false });
       fetchCourse();
     } catch (err) {
       toast.error('Failed to add lesson.');
@@ -376,9 +377,19 @@ const EditCourse = () => {
             />
           </div>
 
+          <label className="flex items-center gap-2 text-xs font-semibold text-gray-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={lessonForm.isFreePreview}
+              onChange={(e) => setLessonForm({ ...lessonForm, isFreePreview: e.target.checked })}
+              className="rounded border-gray-300 text-primary-600"
+            />
+            <span>Make this unit available as a Free Syllabus Preview</span>
+          </label>
+
           <button
             type="submit"
-            className="w-full py-2.5 bg-blue-600 text-white font-bold rounded-xl text-xs hover:bg-blue-700"
+            className="w-full py-2.5 bg-primary-600 text-white font-bold rounded-xl text-xs hover:bg-primary-800"
           >
             Save Lesson
           </button>

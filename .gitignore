@@ -1,43 +1,67 @@
 # ============================================================
-# SmartLearn LMS - Git Ignore Configuration
+# SmartLearn Academy - Comprehensive Git Ignore Configuration
 # ============================================================
 
 # --- Dependencies ---
 node_modules/
-*/node_modules/
-backend/node_modules/
-frontend/node_modules/
+**/node_modules/
+.npm/
+.pnpm-store/
 .pnp
-.pnp.js
+.pnp.*
+.yarn/cache
+.yarn/unplugged
+.yarn/build-state.yml
+.yarn/install-state.gz
 
-# --- Environment & Sensitive Keys ---
+# --- Environment & Secret Files ---
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env.*
+*.env
 backend/.env
 frontend/.env
-*.env
-# Ensure example environment templates are tracked
+# Track template environment files only
 !.env.example
 !backend/.env.example
 !frontend/.env.example
 
-# --- Production Builds ---
+# --- Production & Build Outputs ---
 dist/
-dist-ssr/
+**/dist/
 frontend/dist/
+dist-ssr/
 build/
+**/build/
+out/
 *.local
 
-# --- User Uploads ---
+# --- Vite / Bundler / Compiler Caches ---
+.vite/
+**/.vite/
+.turbo/
+.parcel-cache/
+.next/
+.nuxt/
+*.tsbuildinfo
+
+# --- User Uploads & Media ---
 backend/uploads/*
 !backend/uploads/.gitkeep
 uploads/*
 !uploads/.gitkeep
+temp_uploads/
 
-# --- Logs ---
+# --- Database Dumps & Local DBs ---
+*.sqlite
+*.sqlite3
+*.db
+*.dump
+*.sql.gz
+local_dump.sql
+dump.sql
+*_backup.sql
+
+# --- Logs & Runtime Files ---
 logs/
 *.log
 npm-debug.log*
@@ -45,17 +69,35 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
+pid
+*.pid
+*.seed
+*.pid.lock
+.nodemon/
 
-# --- IDE & Editor Settings ---
+# --- Testing & Coverage ---
+coverage/
+*.lcov
+.nyc_output/
+.playwright/
+playwright-report/
+blob-report/
+test-results/
+
+# --- IDE & Editor Specific ---
 .vscode/*
 !.vscode/extensions.json
 !.vscode/settings.json
 .idea/
+*.sublime-project
+*.sublime-workspace
 *.suo
 *.ntvs*
 *.njsproj
 *.sln
 *.sw?
+*.swo
+*.swn
 
 # --- Operating System Files ---
 .DS_Store
@@ -65,16 +107,20 @@ lerna-debug.log*
 .Trashes
 ehthumbs.db
 Thumbs.db
+Thumbs.db:encryptable
 Desktop.ini
-
-# --- Testing & Coverage ---
-coverage/
-*.lcov
-.nyc_output
+*.lnk
 
 # --- Cache & Temporary Files ---
 .cache/
 .temp/
 tmp/
+temp/
 .eslintcache
+.stylelintcache
 
+# --- AI & Agent Tooling ---
+.gemini/
+.antigravity/
+.claude/
+.cursor/

@@ -8,8 +8,8 @@
  *    status code alongside the error message.
  * 2. `errorHandler` — Express error-handling middleware that
  *    catches all errors thrown in the app and returns a
- *    consistent JSON response. It handles Mongoose-specific
- *    errors (validation, duplicate key, cast) gracefully.
+ *    consistent JSON response. It handles MySQL-specific
+ *    errors (duplicate key, foreign key, syntax) gracefully.
  * 
  * @module middleware/errorHandler
  */
@@ -94,16 +94,37 @@ const errorHandler = (err, req, res, next) => {
   }
 
   /* -------------------------------------------------------
-   * Handle Mongoose Validation Errors
+   * Handle MySQL Duplicate Key Errors (ER_DUP_ENTRY / 1062)
    * 
-   * These occur when a document fails schema validation
-   * (e.g., required field missing, enum value invalid).
-   * Mongoose wraps individual field errors in err.errors.
+   * These occur when a UNIQUE index constraint is violated
+   * (e.g., registering with an email that already exists).
    * ------------------------------------------------------- */
-  if (err.name === 'ValidationError') {
-    // Extract the message from each field's validation error
-    const messages = Object.values(err.errors).map((val) => val.message);
+  if (err.code === 'ER_DUP_ENTRY' || err.errno === 1062 || err.code === 11000) {
+    const match = err.message ? err.message.match(/Duplicate entry '([^']+)' for key '([^']+)'/) : null;
+    const value = match ? match[1] : 'Value';
+    const key = match ? match[2] : 'field';
 
+    return res.status(400).json({
+      success: false,
+      message: `Duplicate entry '${value}' already exists for ${key}. Please use a different value.`,
+    });
+  }
+
+  /* -------------------------------------------------------
+   * Handle MySQL Foreign Key Constraint Failures (1452)
+   * ------------------------------------------------------- */
+  if (err.code === 'ER_NO_REFERENCED_ROW_2' || err.errno === 1452) {
+    return res.status(400).json({
+      success: false,
+      message: 'Referenced relational record does not exist in the database.',
+    });
+  }
+
+  /* -------------------------------------------------------
+   * Handle Schema / Field Validation Errors
+   * ------------------------------------------------------- */
+  if (err.name === 'ValidationError' && err.errors) {
+    const messages = Object.values(err.errors).map((val) => val.message);
     return res.status(400).json({
       success: false,
       message: 'Validation Error',
@@ -112,32 +133,12 @@ const errorHandler = (err, req, res, next) => {
   }
 
   /* -------------------------------------------------------
-   * Handle Mongoose Duplicate Key Errors (code 11000)
-   * 
-   * These occur when a unique index constraint is violated
-   * (e.g., registering with an email that already exists).
-   * ------------------------------------------------------- */
-  if (err.code === 11000) {
-    // Extract the duplicate field name from the keyValue object
-    const field = Object.keys(err.keyValue)[0];
-    const value = err.keyValue[field];
-
-    return res.status(400).json({
-      success: false,
-      message: `Duplicate value: '${value}' already exists for field '${field}'. Please use a different value.`,
-    });
-  }
-
-  /* -------------------------------------------------------
-   * Handle Mongoose CastError (Invalid ObjectId)
-   * 
-   * These occur when a route parameter is expected to be a
-   * valid MongoDB ObjectId but is not (e.g., /courses/abc).
+   * Handle Invalid ID / Cast Errors
    * ------------------------------------------------------- */
   if (err.name === 'CastError') {
     return res.status(400).json({
       success: false,
-      message: `Invalid ${err.path}: '${err.value}'. Expected a valid ObjectId.`,
+      message: `Invalid identifier: '${err.value}'. Expected a valid record ID.`,
     });
   }
 

@@ -1,12 +1,7 @@
 /**
  * ============================================================
- * SmartLearn LMS - Enrollment Routes
+ * SmartLearn Academy - Enrollment Routes
  * ============================================================
- * 
- * Handles course enrollments, learning progress, student rosters,
- * completion certificates, and gamification leaderboard.
- * 
- * @module routes/enrollmentRoutes
  */
 
 const express = require('express');
@@ -16,6 +11,9 @@ const {
   getMyEnrollments,
   getCourseEnrollments,
   updateProgress,
+  updateStudyGoal,
+  getLessonNote,
+  saveLessonNote,
   dropCourse,
   getMyCertificates,
   verifyCertificate,
@@ -35,6 +33,9 @@ router.get('/my-enrollments', getMyEnrollments);
 router.get('/my-certificates', authorize('student'), getMyCertificates);
 router.get('/course/:courseId', authorize('instructor', 'admin'), getCourseEnrollments);
 router.put('/progress', authorize('student'), updateProgress);
+router.put('/goal', authorize('student'), updateStudyGoal);
+router.get('/notes/:lessonId', getLessonNote);
+router.put('/notes/:lessonId', saveLessonNote);
 router.put('/drop/:courseId', authorize('student'), dropCourse);
 
 module.exports = router;

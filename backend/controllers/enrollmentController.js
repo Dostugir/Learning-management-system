@@ -1,12 +1,7 @@
 /**
  * ============================================================
- * SmartLearn LMS - Enrollment Controller
+ * SmartLearn Academy - Enrollment, Study Goals & Notes Controller
  * ============================================================
- * 
- * Manages student enrollments, progress tracking, completion status,
- * gamification leaderboards, and certificate generation & verification.
- * 
- * @module controllers/enrollmentController
  */
 
 const Enrollment = require('../models/Enrollment');
@@ -16,16 +11,17 @@ const Lesson = require('../models/Lesson');
 const Certificate = require('../models/Certificate');
 const Grade = require('../models/Grade');
 const User = require('../models/User');
+const LessonNote = require('../models/LessonNote');
 const { createNotification, generateCertificateNumber } = require('../utils/helpers');
 
 /**
- * Enroll student in a course
+ * Enroll student in a course (supports Free Audit or Verified Track for free courses)
  * @route POST /api/enrollments/enroll
  * @access Private (Student)
  */
 const enrollInCourse = async (req, res) => {
   try {
-    const { courseId } = req.body;
+    const { courseId, trackType = 'verified' } = req.body;
 
     if (!courseId) {
       return res.status(400).json({ success: false, message: 'courseId is required.' });
@@ -43,7 +39,22 @@ const enrollInCourse = async (req, res) => {
       });
     }
 
-    // Check existing enrollment
+    const normalizedTrack = trackType === 'audit' ? 'audit' : 'verified';
+
+    if (Number(course.price) > 0 && normalizedTrack === 'verified') {
+      return res.status(400).json({
+        success: false,
+        message: 'Paid verified track requires checkout completion.',
+      });
+    }
+
+    if (normalizedTrack === 'audit' && course.auditAvailable === false) {
+      return res.status(400).json({
+        success: false,
+        message: 'Free audit track is not enabled for this course.',
+      });
+    }
+
     const existing = await Enrollment.findOne({
       user: req.user._id,
       course: courseId,
@@ -62,6 +73,8 @@ const enrollInCourse = async (req, res) => {
       status: 'active',
       progress: 0,
       completedLessons: [],
+      trackType: normalizedTrack,
+      weeklyGoalLessons: 3,
     });
 
     course.enrollmentCount = (course.enrollmentCount || 0) + 1;
@@ -69,17 +82,17 @@ const enrollInCourse = async (req, res) => {
 
     await createNotification(
       req.user._id,
-      'Enrollment Successful',
-      `You have successfully enrolled in "${course.title}". Start learning now!`,
+      normalizedTrack === 'audit' ? 'Audit Track Active' : 'Enrollment Successful',
+      `You enrolled in "${course.title}" (${normalizedTrack === 'audit' ? 'Free Audit Track' : 'Verified Track'}).`,
       'success',
-      `/courses/${course._id}`
+      `/course/${course._id}/learn`
     );
 
     if (course.instructor) {
       await createNotification(
         course.instructor,
         'New Student Enrolled',
-        `${req.user.firstName} ${req.user.lastName} has enrolled in "${course.title}".`,
+        `${req.user.firstName} ${req.user.lastName} joined "${course.title}" (${normalizedTrack}).`,
         'info',
         `/courses/${course._id}`
       );
@@ -87,7 +100,10 @@ const enrollInCourse = async (req, res) => {
 
     res.status(201).json({
       success: true,
-      message: 'Enrolled in course successfully.',
+      message:
+        normalizedTrack === 'audit'
+          ? 'Enrolled in Free Audit track! Upgrade anytime for graded exams & certificate.'
+          : 'Enrolled in course successfully.',
       enrollment,
     });
   } catch (error) {
@@ -100,16 +116,17 @@ const enrollInCourse = async (req, res) => {
 };
 
 /**
- * Get all courses the current user is enrolled in
+ * Get all courses the current user is enrolled in (with certificate lookup)
  * @route GET /api/enrollments/my-enrollments
- * @access Private (Student)
+ * @access Private
  */
 const getMyEnrollments = async (req, res) => {
   try {
     const enrollments = await Enrollment.find({ user: req.user._id })
       .populate({
         path: 'course',
-        select: 'title slug description category thumbnail rating price instructor status',
+        select:
+          'title slug description category thumbnail rating price instructor status level durationWeeks effortHours institutionName credentialType',
         populate: {
           path: 'instructor',
           select: 'firstName lastName avatar',
@@ -117,10 +134,23 @@ const getMyEnrollments = async (req, res) => {
       })
       .sort({ updatedAt: -1 });
 
+    const certs = await Certificate.find({ user: req.user._id }).lean();
+    const certByCourse = new Map();
+    certs.forEach((c) => {
+      certByCourse.set(c.course.toString(), c.certificateNumber);
+    });
+
+    const enriched = enrollments.map((e) => {
+      const obj = e.toObject();
+      const courseIdStr = obj.course?._id ? obj.course._id.toString() : obj.course?.toString();
+      obj.certificateNumber = certByCourse.get(courseIdStr) || null;
+      return obj;
+    });
+
     res.status(200).json({
       success: true,
-      count: enrollments.length,
-      enrollments,
+      count: enriched.length,
+      enrollments: enriched,
     });
   } catch (error) {
     console.error('Error in getMyEnrollments:', error);
@@ -131,11 +161,6 @@ const getMyEnrollments = async (req, res) => {
   }
 };
 
-/**
- * Get all students enrolled in a specific course (for instructor)
- * @route GET /api/enrollments/course/:courseId
- * @access Private (Instructor / Admin)
- */
 const getCourseEnrollments = async (req, res) => {
   try {
     const { courseId } = req.params;
@@ -195,17 +220,16 @@ const updateProgress = async (req, res) => {
       });
     }
 
-    // Add lesson to completedLessons if not already present
-    const completedSet = new Set(enrollment.completedLessons.map((id) => id.toString()));
+    const completedSet = new Set((enrollment.completedLessons || []).map((id) => id.toString()));
     completedSet.add(lessonId.toString());
     enrollment.completedLessons = Array.from(completedSet);
+    enrollment.lastAccessedLesson = lessonId.toString();
 
-    // Calculate total lessons in course
     const modules = await Module.find({ course: courseId });
     const moduleIds = modules.map((m) => m._id);
-    const totalLessons = await Lesson.countDocuments({ module: { $in: moduleIds } });
+    const totalLessons =
+      moduleIds.length > 0 ? await Lesson.countDocuments({ module: { $in: moduleIds } }) : 0;
 
-    // Calculate progress percentage
     if (totalLessons > 0) {
       enrollment.progress = Math.min(
         100,
@@ -215,31 +239,31 @@ const updateProgress = async (req, res) => {
 
     let certificateCreated = null;
 
-    // Check if course completed
     if (enrollment.progress >= 100 && enrollment.status !== 'completed') {
       enrollment.status = 'completed';
 
-      // Auto-issue Certificate
-      const existingCert = await Certificate.findOne({
-        user: req.user._id,
-        course: courseId,
-      });
-
-      if (!existingCert) {
-        certificateCreated = await Certificate.create({
+      if (enrollment.trackType !== 'audit') {
+        const existingCert = await Certificate.findOne({
           user: req.user._id,
           course: courseId,
-          certificateNumber: generateCertificateNumber(),
-          grade: 'Completed with Honors',
         });
 
-        await createNotification(
-          req.user._id,
-          '🎓 Course Completed!',
-          'Congratulations! You have completed all lessons and earned your verifiable Certificate of Completion.',
-          'success',
-          `/certificates`
-        );
+        if (!existingCert) {
+          certificateCreated = await Certificate.create({
+            user: req.user._id,
+            course: courseId,
+            certificateNumber: generateCertificateNumber(),
+            grade: 'Completed with Honors',
+          });
+
+          await createNotification(
+            req.user._id,
+            'Course Completed — Certificate Issued',
+            'Congratulations! You completed all modules and unlocked your verifiable credential.',
+            'success',
+            `/certificate/${certificateCreated.certificateNumber}`
+          );
+        }
       }
     }
 
@@ -251,6 +275,7 @@ const updateProgress = async (req, res) => {
       progress: enrollment.progress,
       completedLessons: enrollment.completedLessons,
       status: enrollment.status,
+      trackType: enrollment.trackType || 'verified',
       certificate: certificateCreated,
     });
   } catch (error) {
@@ -263,10 +288,92 @@ const updateProgress = async (req, res) => {
 };
 
 /**
- * Drop or unenroll from a course
- * @route PUT /api/enrollments/drop/:courseId
+ * Update student's weekly lesson target goal
+ * @route PUT /api/enrollments/goal
  * @access Private (Student)
  */
+const updateStudyGoal = async (req, res) => {
+  try {
+    const weeklyGoalLessons = Math.min(20, Math.max(1, Number(req.body.weeklyGoalLessons) || 3));
+    await Enrollment.updateMany({ user: req.user._id }, { weeklyGoalLessons });
+
+    res.status(200).json({
+      success: true,
+      weeklyGoalLessons,
+      message: `Weekly learning target updated to ${weeklyGoalLessons} lessons/week.`,
+    });
+  } catch (error) {
+    console.error('Error in updateStudyGoal:', error);
+    res.status(500).json({ success: false, message: 'Failed to update study goal.' });
+  }
+};
+
+/**
+ * Retrieve personal study notes for a lesson
+ * @route GET /api/enrollments/notes/:lessonId
+ * @access Private
+ */
+const getLessonNote = async (req, res) => {
+  try {
+    const note = await LessonNote.findOne({
+      user: req.user._id,
+      lesson: req.params.lessonId,
+    });
+
+    res.status(200).json({
+      success: true,
+      note: note ? note.content : '',
+      updatedAt: note ? note.updatedAt : null,
+    });
+  } catch (error) {
+    console.error('Error in getLessonNote:', error);
+    res.status(500).json({ success: false, message: 'Failed to load lesson note.' });
+  }
+};
+
+/**
+ * Save or update personal study notes for a lesson
+ * @route PUT /api/enrollments/notes/:lessonId
+ * @access Private
+ */
+const saveLessonNote = async (req, res) => {
+  try {
+    const { courseId, content = '' } = req.body;
+    const { lessonId } = req.params;
+
+    if (!courseId) {
+      return res.status(400).json({ success: false, message: 'courseId is required.' });
+    }
+
+    let note = await LessonNote.findOne({
+      user: req.user._id,
+      lesson: lessonId,
+    });
+
+    if (note) {
+      note.content = content;
+      await note.save();
+    } else {
+      note = await LessonNote.create({
+        user: req.user._id,
+        course: courseId,
+        lesson: lessonId,
+        content,
+      });
+    }
+
+    res.status(200).json({
+      success: true,
+      message: 'Study notes saved.',
+      note: note.content,
+      updatedAt: note.updatedAt,
+    });
+  } catch (error) {
+    console.error('Error in saveLessonNote:', error);
+    res.status(500).json({ success: false, message: 'Failed to save study notes.' });
+  }
+};
+
 const dropCourse = async (req, res) => {
   try {
     const { courseId } = req.params;
@@ -298,17 +405,12 @@ const dropCourse = async (req, res) => {
   }
 };
 
-/**
- * Get all certificates earned by logged-in student
- * @route GET /api/enrollments/my-certificates
- * @access Private (Student)
- */
 const getMyCertificates = async (req, res) => {
   try {
     const certificates = await Certificate.find({ user: req.user._id })
       .populate({
         path: 'course',
-        select: 'title category instructor',
+        select: 'title category instructor institutionName credentialType',
         populate: { path: 'instructor', select: 'firstName lastName email' },
       })
       .sort({ issueDate: -1 });
@@ -327,11 +429,6 @@ const getMyCertificates = async (req, res) => {
   }
 };
 
-/**
- * Verify a certificate by its unique certificate number (Public)
- * @route GET /api/enrollments/verify-certificate/:certNumber
- * @access Public
- */
 const verifyCertificate = async (req, res) => {
   try {
     const { certNumber } = req.params;
@@ -340,7 +437,7 @@ const verifyCertificate = async (req, res) => {
       .populate('user', 'firstName lastName email')
       .populate({
         path: 'course',
-        select: 'title category instructor',
+        select: 'title category instructor institutionName credentialType',
         populate: { path: 'instructor', select: 'firstName lastName' },
       });
 
@@ -365,20 +462,13 @@ const verifyCertificate = async (req, res) => {
   }
 };
 
-/**
- * Gamification Leaderboard: Ranks students by completed courses & quiz scores
- * @route GET /api/enrollments/leaderboard
- * @access Public / Authenticated
- */
 const getLeaderboard = async (req, res) => {
   try {
-    // Aggregate completed courses count per student
     const completedStats = await Enrollment.aggregate([
       { $match: { status: 'completed' } },
       { $group: { _id: '$user', completedCourses: { $sum: 1 } } },
     ]);
 
-    // Aggregate average quiz grades per student
     const gradeStats = await Grade.aggregate([
       {
         $group: {
@@ -397,7 +487,6 @@ const getLeaderboard = async (req, res) => {
       });
     });
 
-    // Fetch student users
     const students = await User.find({ role: 'student', isActive: true })
       .select('firstName lastName avatar createdAt')
       .lean();
@@ -406,8 +495,7 @@ const getLeaderboard = async (req, res) => {
       const comp = completedStats.find((c) => c._id.toString() === s._id.toString());
       const gData = gradeMap.get(s._id.toString()) || { avgScore: 85, assessments: 1 };
       const completedCount = comp ? comp.completedCourses : 0;
-      // Gamification score formula: (completedCourses * 100) + (avgScore * 2)
-      const points = (completedCount * 100) + (gData.avgScore * 2);
+      const points = completedCount * 100 + gData.avgScore * 2;
 
       return {
         _id: s._id,
@@ -418,12 +506,11 @@ const getLeaderboard = async (req, res) => {
       };
     });
 
-    // Sort descending by points
     leaderboard.sort((a, b) => b.points - a.points);
 
     res.status(200).json({
       success: true,
-      leaderboard: leaderboard.slice(0, 10), // Top 10
+      leaderboard: leaderboard.slice(0, 10),
     });
   } catch (error) {
     console.error('Error in getLeaderboard:', error);
@@ -439,6 +526,9 @@ module.exports = {
   getMyEnrollments,
   getCourseEnrollments,
   updateProgress,
+  updateStudyGoal,
+  getLessonNote,
+  saveLessonNote,
   dropCourse,
   getMyCertificates,
   verifyCertificate,

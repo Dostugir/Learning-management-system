@@ -1,13 +1,7 @@
 /**
  * ============================================================
- * SmartLearn LMS - Dashboard Page
+ * SmartLearn Academy - Personalized Learning Dashboard
  * ============================================================
- * 
- * Central hub for logged-in users. Adapts dynamically for
- * Student, Instructor, and Admin personas with KPIs, shortcuts,
- * course activity, and AI Personalized Study Recommendations.
- * 
- * @page
  */
 
 import React, { useState, useEffect } from 'react';
@@ -25,11 +19,11 @@ import {
   HiOutlineBadgeCheck,
   HiOutlineUserGroup,
   HiOutlinePlus,
-  HiOutlineChat,
   HiOutlineArrowRight,
   HiOutlineFire,
   HiOutlineCurrencyDollar,
-  HiOutlineLightBulb,
+  HiOutlineBookmark,
+  HiOutlineCheckCircle,
 } from 'react-icons/hi';
 
 const Dashboard = () => {
@@ -37,10 +31,18 @@ const Dashboard = () => {
 
   const [loading, setLoading] = useState(true);
   const [enrollments, setEnrollments] = useState([]);
+  const [bookmarks, setBookmarks] = useState([]);
+  const [certificates, setCertificates] = useState([]);
   const [instructorCourses, setInstructorCourses] = useState([]);
   const [adminStats, setAdminStats] = useState(null);
+  const [inquiries, setInquiries] = useState([]);
 
-  // AI Personalized Study Recommendations State
+  // Student dashboard tabs & weekly goal
+  const [studentTab, setStudentTab] = useState('active');
+  const [weeklyGoal, setWeeklyGoal] = useState(3);
+  const [savingGoal, setSavingGoal] = useState(false);
+
+  // AI Study Recommendations
   const [aiRecs, setAiRecs] = useState(null);
   const [loadingRecs, setLoadingRecs] = useState(false);
 
@@ -49,14 +51,28 @@ const Dashboard = () => {
       try {
         setLoading(true);
         if (isStudent) {
-          const { data } = await API.get('/enrollments/my-enrollments');
-          setEnrollments(data.enrollments || []);
+          const [enrRes, bmRes, certRes] = await Promise.all([
+            API.get('/enrollments/my-enrollments'),
+            API.get('/bookmarks'),
+            API.get('/enrollments/my-certificates'),
+          ]);
+          const enrList = enrRes.data.enrollments || [];
+          setEnrollments(enrList);
+          setBookmarks(bmRes.data.bookmarks || []);
+          setCertificates(certRes.data.certificates || []);
+          if (enrList[0]?.weeklyGoalLessons) {
+            setWeeklyGoal(enrList[0].weeklyGoalLessons);
+          }
         } else if (isInstructor) {
           const { data } = await API.get('/courses/instructor/my-courses');
           setInstructorCourses(data.courses || []);
         } else if (isAdmin) {
-          const { data } = await API.get('/admin/dashboard');
-          setAdminStats(data.stats || null);
+          const [admRes, inqRes] = await Promise.all([
+            API.get('/admin/dashboard'),
+            API.get('/enterprise/inquiries'),
+          ]);
+          setAdminStats(admRes.data.stats || null);
+          setInquiries(inqRes.data.inquiries || []);
         }
       } catch (err) {
         console.error('Error fetching dashboard data:', err);
@@ -68,58 +84,77 @@ const Dashboard = () => {
     fetchDashboardData();
   }, [isStudent, isInstructor, isAdmin]);
 
+  const handleSaveWeeklyGoal = async (newGoal) => {
+    try {
+      setWeeklyGoal(newGoal);
+      setSavingGoal(true);
+      const { data } = await API.put('/enrollments/goal', { weeklyGoalLessons: newGoal });
+      toast.success(data.message);
+    } catch {
+      toast.error('Could not save weekly study goal.');
+    } finally {
+      setSavingGoal(false);
+    }
+  };
+
   const handleFetchAIRecommendations = async (courseId) => {
     try {
       setLoadingRecs(true);
       const { data } = await API.post('/ai/recommendations', { courseId });
       setAiRecs(data.recommendations);
       toast.success('Personalized study path generated!');
-    } catch (err) {
+    } catch {
       toast.error('Failed to generate AI recommendations.');
     } finally {
       setLoadingRecs(false);
     }
   };
 
-  if (loading) {
-    return <LoadingSpinner text="Loading your dashboard..." />;
-  }
+  if (loading) return <LoadingSpinner text="Loading your workspace..." />;
+
+  const totalCompletedUnits = enrollments.reduce(
+    (sum, e) => sum + (Array.isArray(e.completedLessons) ? e.completedLessons.length : 0),
+    0
+  );
+  const spotlightEnrollment = enrollments.find((e) => e.status === 'active') || enrollments[0];
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-      {/* Welcome Header */}
-      <div className="bg-gradient-to-r from-blue-700 via-indigo-700 to-blue-800 rounded-3xl p-8 text-white shadow-xl mb-8 flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+      {/* Institutional Welcome Header */}
+      <div className="bg-primary-900 rounded-2xl p-7 sm:p-9 text-white shadow-card border border-primary-800 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-6">
         <div>
-          <span className="inline-block px-3 py-1 rounded-full bg-white/20 text-xs font-semibold uppercase tracking-wider mb-2">
+          <span className="inline-block px-3 py-1 rounded bg-white/10 text-gold-300 text-[11px] font-bold uppercase tracking-wider mb-2.5">
             {user?.role?.toUpperCase()} PORTAL
           </span>
-          <h1 className="text-3xl font-black">
-            Welcome, {user?.firstName} {user?.lastName}! 👋
+          <h1 className="font-display text-3xl sm:text-4xl font-semibold">
+            Welcome back, {user?.firstName} {user?.lastName}
           </h1>
-          <p className="text-blue-100 text-sm mt-1 max-w-xl">
-            {isStudent && "Continue your learning journey, inspect your adaptive AI study recommendations, and compete on the academic leaderboard."}
-            {isInstructor && "Track course sales, manage modules, use AI to grade essays, or auto-generate quiz questions."}
-            {isAdmin && "Oversee system operations, user management, and institution-wide learning metrics."}
+          <p className="text-slate-300 text-sm mt-1.5 max-w-xl">
+            {isStudent &&
+              'Track your study goals, resume active courses, manage saved bookmarks, and verify credentials.'}
+            {isInstructor &&
+              'Author structured courses, generate AI assessments, evaluate student essays, and monitor 80% revenue share.'}
+            {isAdmin &&
+              'Oversee platform growth, manage user roles, and review incoming enterprise cohort inquiries.'}
           </p>
         </div>
 
-        {/* Quick Action Buttons */}
         <div className="flex flex-wrap gap-3">
           {isStudent && (
             <>
               <Link
                 to="/ai-chat"
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white text-blue-700 font-bold hover:bg-blue-50 shadow-md transition"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-ai-600 hover:bg-ai-700 text-white font-bold text-xs shadow-sm transition"
               >
-                <HiOutlineSparkles className="w-5 h-5 text-amber-500" />
+                <HiOutlineSparkles className="w-4 h-4" />
                 <span>AI Course Tutor</span>
               </Link>
               <Link
-                to="/leaderboard"
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-900/60 text-white font-bold hover:bg-blue-900 border border-white/20 shadow-md transition"
+                to="/programs"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/20 text-white font-bold text-xs transition"
               >
-                <HiOutlineFire className="w-5 h-5 text-amber-400" />
-                <span>Leaderboard</span>
+                <HiOutlineBadgeCheck className="w-4 h-4 text-gold-300" />
+                <span>Certificate Programs</span>
               </Link>
             </>
           )}
@@ -128,17 +163,17 @@ const Dashboard = () => {
             <>
               <Link
                 to="/create-course"
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white text-blue-700 font-bold hover:bg-blue-50 shadow-md transition"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-accent-600 hover:bg-accent-700 text-white font-bold text-xs shadow-sm transition"
               >
-                <HiOutlinePlus className="w-5 h-5" />
+                <HiOutlinePlus className="w-4 h-4" />
                 <span>Create Course</span>
               </Link>
               <Link
                 to="/instructor/earnings"
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 text-white font-bold hover:bg-emerald-700 shadow-md transition"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/20 text-white font-bold text-xs transition"
               >
-                <HiOutlineCurrencyDollar className="w-5 h-5" />
-                <span>Sales Revenue</span>
+                <HiOutlineCurrencyDollar className="w-4 h-4 text-secondary-300" />
+                <span>Earnings Ledger</span>
               </Link>
             </>
           )}
@@ -146,133 +181,222 @@ const Dashboard = () => {
           {isAdmin && (
             <Link
               to="/admin/users"
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white text-blue-700 font-bold hover:bg-blue-50 shadow-md transition"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-accent-600 hover:bg-accent-700 text-white font-bold text-xs shadow-sm transition"
             >
-              <HiOutlineUserGroup className="w-5 h-5" />
+              <HiOutlineUserGroup className="w-4 h-4" />
               <span>Manage Users</span>
             </Link>
           )}
         </div>
       </div>
 
-      {/* ── Student Dashboard View ────────────────────────────── */}
+      {/* ── STUDENT WORKSPACE ── */}
       {isStudent && (
         <>
-          {/* Metrics */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
             <StatCard
               title="Enrolled Courses"
               value={enrollments.length}
               icon={HiOutlineBookOpen}
-              color="blue"
+              color="teal"
             />
             <StatCard
-              title="Completed Courses"
-              value={enrollments.filter((e) => e.status === 'completed').length}
-              icon={HiOutlineBadgeCheck}
+              title="Units Completed"
+              value={totalCompletedUnits}
+              icon={HiOutlineCheckCircle}
               color="emerald"
             />
             <StatCard
-              title="In Progress"
-              value={enrollments.filter((e) => e.status === 'active').length}
-              icon={HiOutlineAcademicCap}
-              color="amber"
+              title="Earned Credentials"
+              value={certificates.length}
+              icon={HiOutlineBadgeCheck}
+              color="gold"
             />
             <StatCard
-              title="AI Assistant"
-              value="24/7 Ready"
-              icon={HiOutlineSparkles}
-              color="indigo"
+              title="Saved Courses"
+              value={bookmarks.length}
+              icon={HiOutlineBookmark}
+              color="accent"
             />
           </div>
 
-          {/* AI Adaptive Learning Path Generator */}
-          {enrollments.length > 0 && (
-            <div className="bg-gradient-to-r from-purple-900 to-indigo-900 text-white rounded-3xl p-6 sm:p-8 mb-10 shadow-xl">
-              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-4">
-                <div>
-                  <span className="text-xs font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
-                    <HiOutlineSparkles className="w-4 h-4" />
-                    Adaptive Learning Intelligence
-                  </span>
-                  <h3 className="text-xl font-black mt-1">Personalized AI Study Path & Focus Areas</h3>
-                </div>
-                <button
-                  onClick={() => handleFetchAIRecommendations(enrollments[0]?.course?._id)}
-                  disabled={loadingRecs}
-                  className="px-5 py-2.5 rounded-xl bg-white text-purple-900 font-bold text-xs hover:bg-purple-50 transition shadow-md disabled:opacity-50"
-                >
-                  {loadingRecs ? 'Analyzing Performance...' : 'Generate AI Study Path →'}
-                </button>
-              </div>
-
-              {aiRecs ? (
-                <div className="mt-4 pt-4 border-t border-white/10 space-y-3">
-                  <p className="text-sm text-purple-100 leading-relaxed font-medium">
-                    {aiRecs.recommendation}
-                  </p>
-                  {aiRecs.focusAreas && (
-                    <div className="flex flex-wrap gap-2 pt-2">
-                      {aiRecs.focusAreas.map((fa, idx) => (
-                        <span key={idx} className="px-3 py-1 bg-white/10 rounded-lg text-xs font-semibold text-amber-200">
-                          🎯 {fa}
-                        </span>
-                      ))}
+          {/* Spotlight Resume + Weekly Goal Row */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Resume Spotlight */}
+            <div className="lg:col-span-8 bg-white rounded-2xl border border-surface-border p-6 shadow-card flex flex-col justify-between">
+              {spotlightEnrollment ? (
+                <>
+                  <div>
+                    <div className="flex items-center justify-between gap-3 mb-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-primary-600">
+                        Continue Where You Left Off
+                      </span>
+                      <span className="px-2.5 py-0.5 rounded bg-surface-sand text-dark-800 text-[10px] font-bold uppercase">
+                        {spotlightEnrollment.trackType === 'audit' ? 'Audit Track' : 'Verified Track'}
+                      </span>
                     </div>
-                  )}
-                  {aiRecs.encouragement && (
-                    <p className="text-xs text-purple-300 italic pt-2">"{aiRecs.encouragement}"</p>
-                  )}
-                </div>
+                    <h2 className="font-display text-2xl font-semibold text-dark-900">
+                      {spotlightEnrollment.course?.title}
+                    </h2>
+                    <p className="text-xs text-dark-500 mt-1">
+                      {spotlightEnrollment.course?.institutionName || 'SmartLearn Faculty'} •{' '}
+                      {spotlightEnrollment.course?.category}
+                    </p>
+                  </div>
+
+                  <div className="mt-5">
+                    <div className="flex justify-between text-xs font-semibold mb-1.5">
+                      <span className="text-dark-600">Course Completion</span>
+                      <span className="font-mono text-primary-700">
+                        {spotlightEnrollment.progress}%
+                      </span>
+                    </div>
+                    <div className="w-full h-2.5 rounded-full bg-surface-sand overflow-hidden mb-4">
+                      <div
+                        className="h-full bg-primary-600 rounded-full transition-all"
+                        style={{ width: `${spotlightEnrollment.progress}%` }}
+                      />
+                    </div>
+                    <Link
+                      to={`/course/${spotlightEnrollment.course?._id}/learn`}
+                      className="btn-accent text-xs"
+                    >
+                      <span>Resume Classroom</span>
+                      <HiOutlineArrowRight className="w-4 h-4" />
+                    </Link>
+                  </div>
+                </>
               ) : (
-                <p className="text-xs text-purple-200">
-                  Click the button to have Google Gemini analyze your quiz scores, completion speed, and lesson engagement to recommend your next learning milestones.
-                </p>
+                <div className="text-center py-8">
+                  <h3 className="font-display text-xl font-semibold text-dark-900 mb-2">
+                    Start Your First Course Today
+                  </h3>
+                  <p className="text-sm text-dark-500 mb-4">
+                    Audit open lectures or enroll in a stackable Professional Certificate program.
+                  </p>
+                  <Link to="/courses" className="btn-primary text-xs">
+                    Browse Catalog →
+                  </Link>
+                </div>
               )}
             </div>
-          )}
 
-          {/* Enrolled Courses Grid */}
-          <div className="mb-10">
-            <div className="flex justify-between items-center mb-6">
-              <h2 className="text-xl font-bold text-gray-900">My Active Courses</h2>
-              <Link to="/courses" className="text-sm font-semibold text-blue-600 hover:text-blue-700 flex items-center gap-1">
-                Browse catalog <HiOutlineArrowRight className="w-4 h-4" />
-              </Link>
+            {/* Weekly Study Goal Widget */}
+            <div className="lg:col-span-4 bg-white rounded-2xl border border-surface-border p-6 shadow-card flex flex-col justify-between">
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-gold-700 flex items-center gap-1">
+                    <HiOutlineFire className="w-4 h-4 text-gold-500" />
+                    Weekly Study Goal
+                  </span>
+                  <span className="font-mono text-xs font-bold text-dark-900">
+                    {Math.min(totalCompletedUnits, weeklyGoal)}/{weeklyGoal} units
+                  </span>
+                </div>
+                <h3 className="text-base font-bold text-dark-900">
+                  Stay on Pace This Week
+                </h3>
+                <p className="text-xs text-dark-500 mt-1">
+                  Learners who set a weekly target complete credentials 2.4x faster.
+                </p>
+
+                <div className="w-full h-2.5 rounded-full bg-gold-50 overflow-hidden my-4 border border-gold-200">
+                  <div
+                    className="h-full bg-gold-500 rounded-full transition-all"
+                    style={{
+                      width: `${Math.min(100, Math.round((totalCompletedUnits / Math.max(1, weeklyGoal)) * 100))}%`,
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <p className="text-[11px] font-bold text-dark-500 uppercase mb-2">
+                  Target Units / Week
+                </p>
+                <div className="grid grid-cols-4 gap-2">
+                  {[2, 3, 5, 7].map((goalOpt) => (
+                    <button
+                      key={goalOpt}
+                      type="button"
+                      disabled={savingGoal}
+                      onClick={() => handleSaveWeeklyGoal(goalOpt)}
+                      className={`py-1.5 rounded-lg font-mono text-xs font-bold border transition ${
+                        weeklyGoal === goalOpt
+                          ? 'bg-primary-900 text-white border-primary-900'
+                          : 'bg-surface-canvas text-dark-700 border-surface-border hover:bg-surface-sand'
+                      }`}
+                    >
+                      {goalOpt}/wk
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
+          </div>
 
-            {enrollments.length > 0 ? (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          {/* Student Tab Navigation */}
+          <div className="flex border-b border-surface-border gap-6 overflow-x-auto">
+            {[
+              { id: 'active', label: `My Courses (${enrollments.length})` },
+              { id: 'saved', label: `Saved Library (${bookmarks.length})` },
+              { id: 'certificates', label: `Certificates (${certificates.length})` },
+              { id: 'ai', label: 'Adaptive AI Study Path' },
+            ].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setStudentTab(t.id)}
+                className={`pb-3 text-sm font-bold border-b-2 whitespace-nowrap transition ${
+                  studentTab === t.id
+                    ? 'border-primary-600 text-primary-700'
+                    : 'border-transparent text-dark-500 hover:text-dark-900'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Tab: My Active Courses */}
+          {studentTab === 'active' && (
+            enrollments.length > 0 ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                 {enrollments.map((enr) => (
-                  <div key={enr._id} className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 flex flex-col justify-between">
+                  <div
+                    key={enr._id}
+                    className="bg-white rounded-xl border border-surface-border shadow-card p-5 flex flex-col justify-between"
+                  >
                     <div>
-                      <div className="flex items-center justify-between text-xs text-gray-500 mb-2">
-                        <span className="font-semibold text-blue-600 uppercase">{enr.course?.category || 'General'}</span>
-                        <span className="font-bold text-gray-700">{enr.progress}% Done</span>
+                      <div className="flex items-center justify-between text-xs mb-2">
+                        <span className="font-bold text-primary-600 uppercase">
+                          {enr.course?.category || 'General'}
+                        </span>
+                        <span className="font-mono font-bold text-dark-800">{enr.progress}%</span>
                       </div>
-                      <h3 className="text-base font-bold text-gray-800 line-clamp-2 mb-3">
+                      <h3 className="text-base font-bold text-dark-900 line-clamp-2 mb-3">
                         {enr.course?.title}
                       </h3>
-                      {/* Progress Bar */}
-                      <div className="w-full bg-gray-100 rounded-full h-2 mb-4">
+                      <div className="w-full bg-surface-sand rounded-full h-2 mb-4">
                         <div
-                          className="bg-blue-600 h-2 rounded-full transition-all duration-500"
+                          className="bg-primary-600 h-2 rounded-full transition-all"
                           style={{ width: `${enr.progress}%` }}
                         />
                       </div>
                     </div>
+
                     <div className="flex gap-2">
                       <Link
                         to={`/course/${enr.course?._id}/learn`}
-                        className="flex-1 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-xs text-center transition block"
+                        className="flex-1 py-2.5 rounded-lg bg-primary-50 hover:bg-primary-100 text-primary-700 font-bold text-xs text-center transition"
                       >
-                        Continue Classroom →
+                        Continue Learning →
                       </Link>
-                      {enr.status === 'completed' && (
+                      {enr.certificateNumber && (
                         <Link
-                          to="/certificate/CERT-2026-IUBAT-1001"
-                          className="p-2.5 rounded-xl bg-amber-50 text-amber-700 hover:bg-amber-100 transition"
-                          title="View Certificate"
+                          to={`/certificate/${enr.certificateNumber}`}
+                          className="p-2.5 rounded-lg bg-gold-50 text-gold-700 hover:bg-gold-100 border border-gold-200 transition"
+                          title="View Verified Certificate"
                         >
                           <HiOutlineBadgeCheck className="w-5 h-5" />
                         </Link>
@@ -282,53 +406,176 @@ const Dashboard = () => {
                 ))}
               </div>
             ) : (
-              <div className="bg-white rounded-2xl p-10 text-center border border-gray-100">
-                <p className="text-gray-500 text-sm mb-4">You have not enrolled in any courses yet.</p>
-                <Link
-                  to="/courses"
-                  className="px-6 py-2.5 bg-blue-600 text-white font-bold rounded-xl text-sm hover:bg-blue-700 transition"
-                >
+              <div className="bg-white rounded-xl p-10 text-center border border-surface-border">
+                <p className="text-sm text-dark-500 mb-4">You have not enrolled in any courses yet.</p>
+                <Link to="/courses" className="btn-primary text-xs">
                   Explore Course Catalog
                 </Link>
               </div>
-            )}
-          </div>
+            )
+          )}
+
+          {/* Tab: Saved Bookmarks */}
+          {studentTab === 'saved' && (
+            bookmarks.length > 0 ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                {bookmarks
+                  .filter((b) => b.course)
+                  .map((b) => (
+                    <CourseCard
+                      key={b._id}
+                      course={b.course}
+                      initialBookmarked={true}
+                      onBookmarkChange={(cid, kept) => {
+                        if (!kept) {
+                          setBookmarks((prev) => prev.filter((item) => (item.course?._id || item.course) !== cid));
+                        }
+                      }}
+                    />
+                  ))}
+              </div>
+            ) : (
+              <div className="bg-white rounded-xl p-10 text-center border border-surface-border">
+                <p className="text-sm text-dark-500 mb-4">
+                  Click the bookmark icon on any course card to save courses here for later.
+                </p>
+                <Link to="/courses" className="btn-primary text-xs">
+                  Discover Courses
+                </Link>
+              </div>
+            )
+          )}
+
+          {/* Tab: Certificates */}
+          {studentTab === 'certificates' && (
+            certificates.length > 0 ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                {certificates.map((cert) => (
+                  <div
+                    key={cert._id}
+                    className="bg-white rounded-xl border border-surface-border p-6 shadow-card flex items-center justify-between gap-4"
+                  >
+                    <div>
+                      <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-gold-50 text-gold-700 border border-gold-200">
+                        Verified Credential
+                      </span>
+                      <h4 className="font-display text-xl font-semibold text-dark-900 mt-2">
+                        {cert.course?.title}
+                      </h4>
+                      <p className="text-xs font-mono text-dark-500 mt-1">
+                        ID: {cert.certificateNumber}
+                      </p>
+                    </div>
+                    <Link
+                      to={`/certificate/${cert.certificateNumber}`}
+                      className="btn-primary text-xs flex-shrink-0"
+                    >
+                      View Diploma →
+                    </Link>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="bg-white rounded-xl p-10 text-center border border-surface-border">
+                <p className="text-sm text-dark-500">
+                  Complete 100% of a Verified Track course to earn your official verifiable certificate.
+                </p>
+              </div>
+            )
+          )}
+
+          {/* Tab: AI Adaptive Study Path */}
+          {studentTab === 'ai' && (
+            <div className="bg-ai-900 text-white rounded-2xl p-7 shadow-card">
+              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-4">
+                <div>
+                  <span className="text-xs font-bold uppercase tracking-wider text-gold-300 flex items-center gap-1.5">
+                    <HiOutlineSparkles className="w-4 h-4" />
+                    Adaptive Learning Intelligence
+                  </span>
+                  <h3 className="font-display text-2xl font-semibold mt-1">
+                    Personalized AI Study Path &amp; Focus Areas
+                  </h3>
+                </div>
+                {enrollments.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleFetchAIRecommendations(enrollments[0]?.course?._id)}
+                    disabled={loadingRecs}
+                    className="px-5 py-2.5 rounded-lg bg-white text-ai-900 font-bold text-xs hover:bg-ai-50 transition disabled:opacity-50"
+                  >
+                    {loadingRecs ? 'Analyzing Progress...' : 'Generate AI Study Path →'}
+                  </button>
+                )}
+              </div>
+
+              {aiRecs ? (
+                <div className="mt-4 pt-4 border-t border-white/15 space-y-3">
+                  <p className="text-sm text-indigo-100 leading-relaxed">{aiRecs.recommendation}</p>
+                  {aiRecs.focusAreas && (
+                    <div className="flex flex-wrap gap-2">
+                      {aiRecs.focusAreas.map((fa, idx) => (
+                        <span
+                          key={idx}
+                          className="px-3 py-1 bg-white/10 rounded-lg text-xs font-semibold text-gold-200"
+                        >
+                          {fa}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {aiRecs.encouragement && (
+                    <p className="text-xs text-indigo-200 italic">"{aiRecs.encouragement}"</p>
+                  )}
+                </div>
+              ) : (
+                <p className="text-xs text-indigo-200">
+                  Have Gemini analyze your assessment performance and unit progress to recommend focused revision modules.
+                </p>
+              )}
+            </div>
+          )}
         </>
       )}
 
-      {/* ── Instructor Dashboard View ─────────────────────────── */}
+      {/* ── INSTRUCTOR WORKSPACE ── */}
       {isInstructor && (
         <>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 mb-10">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
             <StatCard
-              title="Total Courses Created"
+              title="Courses Authored"
               value={instructorCourses.length}
               icon={HiOutlineBookOpen}
-              color="blue"
+              color="teal"
             />
             <StatCard
-              title="Active Students"
+              title="Enrolled Learners"
               value={instructorCourses.reduce((sum, c) => sum + (c.enrollmentCount || 0), 0)}
               icon={HiOutlineUserGroup}
               color="emerald"
             />
             <StatCard
-              title="Published Courses"
+              title="Published Catalog"
               value={instructorCourses.filter((c) => c.status === 'published').length}
               icon={HiOutlineBadgeCheck}
-              color="indigo"
+              color="gold"
             />
           </div>
 
-          <div className="mb-10">
-            <div className="flex justify-between items-center mb-6">
-              <h2 className="text-xl font-bold text-gray-900">Your Managed Courses</h2>
-              <div className="flex gap-3">
-                <Link to="/ai-grader" className="text-xs font-bold text-purple-600 hover:text-purple-700 bg-purple-50 px-3 py-1.5 rounded-lg border border-purple-200">
-                  AI Essay Grader 🤖
+          <div>
+            <div className="flex flex-wrap justify-between items-center gap-3 mb-5">
+              <h2 className="font-display text-2xl font-semibold text-dark-900">
+                Faculty Course Studio
+              </h2>
+              <div className="flex gap-2.5">
+                <Link
+                  to="/ai-grader"
+                  className="px-3.5 py-2 rounded-lg bg-ai-50 text-ai-600 border border-ai-200 text-xs font-bold hover:bg-ai-100"
+                >
+                  AI Essay Grader
                 </Link>
-                <Link to="/create-course" className="text-xs font-bold text-blue-600 hover:text-blue-700 bg-blue-50 px-3 py-1.5 rounded-lg border border-blue-200">
-                  + Create New Course
+                <Link to="/create-course" className="btn-accent text-xs py-2">
+                  + New Course
                 </Link>
               </div>
             </div>
@@ -336,32 +583,40 @@ const Dashboard = () => {
             {instructorCourses.length > 0 ? (
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                 {instructorCourses.map((c) => (
-                  <div key={c._id} className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 flex flex-col justify-between">
+                  <div
+                    key={c._id}
+                    className="bg-white rounded-xl border border-surface-border shadow-card p-5 flex flex-col justify-between"
+                  >
                     <div>
-                      <span className={`px-2 py-0.5 text-xs font-bold rounded-md uppercase ${c.status === 'published' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                      <span
+                        className={`px-2 py-0.5 text-[10px] font-bold rounded uppercase ${
+                          c.status === 'published'
+                            ? 'bg-secondary-50 text-secondary-700'
+                            : 'bg-gold-50 text-gold-700'
+                        }`}
+                      >
                         {c.status}
                       </span>
-                      <h3 className="text-base font-bold text-gray-800 line-clamp-2 mt-2 mb-2">
+                      <h3 className="text-base font-bold text-dark-900 line-clamp-2 mt-2 mb-1.5">
                         {c.title}
                       </h3>
-                      <p className="text-xs text-gray-500 mb-4">{c.enrollmentCount || 0} Students Enrolled | ${c.price || 0}</p>
+                      <p className="text-xs font-mono text-dark-500 mb-4">
+                        {c.enrollmentCount || 0} learners • ${c.price || 0}
+                      </p>
                     </div>
                     <Link
                       to={`/edit-course/${c._id}`}
-                      className="w-full py-2 bg-gray-50 hover:bg-gray-100 text-gray-700 font-semibold rounded-xl text-xs text-center border transition"
+                      className="w-full py-2 bg-surface-canvas hover:bg-surface-sand text-dark-800 font-semibold rounded-lg text-xs text-center border border-surface-border transition"
                     >
-                      Manage Modules & AI Quizzes
+                      Edit Syllabus &amp; AI Quizzes
                     </Link>
                   </div>
                 ))}
               </div>
             ) : (
-              <div className="bg-white rounded-2xl p-10 text-center border border-gray-100">
-                <p className="text-gray-500 text-sm mb-4">You have not created any courses yet.</p>
-                <Link
-                  to="/create-course"
-                  className="px-6 py-2.5 bg-blue-600 text-white font-bold rounded-xl text-sm hover:bg-blue-700 transition"
-                >
+              <div className="bg-white rounded-xl p-10 text-center border border-surface-border">
+                <p className="text-dark-500 text-sm mb-4">You have not created any courses yet.</p>
+                <Link to="/create-course" className="btn-primary text-xs">
                   Create Your First Course
                 </Link>
               </div>
@@ -370,51 +625,55 @@ const Dashboard = () => {
         </>
       )}
 
-      {/* ── Admin Dashboard View ─────────────────────────────── */}
+      {/* ── ADMIN WORKSPACE ── */}
       {isAdmin && adminStats && (
         <>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-10">
-            <StatCard
-              title="Total Users"
-              value={adminStats.totalUsers}
-              icon={HiOutlineUserGroup}
-              color="blue"
-            />
-            <StatCard
-              title="Total Courses"
-              value={adminStats.totalCourses}
-              icon={HiOutlineBookOpen}
-              color="indigo"
-            />
-            <StatCard
-              title="Total Enrollments"
-              value={adminStats.totalEnrollments}
-              icon={HiOutlineAcademicCap}
-              color="emerald"
-            />
-            <StatCard
-              title="Total Quizzes & Exams"
-              value={adminStats.totalAssessments}
-              icon={HiOutlineBadgeCheck}
-              color="amber"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+            <StatCard title="Total Users" value={adminStats.totalUsers} icon={HiOutlineUserGroup} color="teal" />
+            <StatCard title="Total Courses" value={adminStats.totalCourses} icon={HiOutlineBookOpen} color="ai" />
+            <StatCard title="Enrollments" value={adminStats.totalEnrollments} icon={HiOutlineAcademicCap} color="emerald" />
+            <StatCard title="Team Inquiries" value={inquiries.length} icon={HiOutlineBadgeCheck} color="gold" />
           </div>
 
-          <div className="bg-white rounded-2xl p-6 border border-gray-100 shadow-sm">
-            <h3 className="text-lg font-bold text-gray-800 mb-4">Quick Admin Controls</h3>
-            <div className="flex gap-4 flex-wrap">
-              <Link
-                to="/admin/users"
-                className="px-5 py-2.5 rounded-xl bg-blue-600 text-white font-semibold text-sm hover:bg-blue-700 transition"
-              >
-                Manage All Users
-              </Link>
-              <Link
-                to="/courses"
-                className="px-5 py-2.5 rounded-xl border border-gray-200 text-gray-700 font-semibold text-sm hover:bg-gray-50 transition"
-              >
-                Inspect All Courses
-              </Link>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="bg-white rounded-xl p-6 border border-surface-border shadow-card">
+              <h3 className="text-base font-bold text-dark-900 mb-4">Quick Admin Controls</h3>
+              <div className="flex gap-3 flex-wrap">
+                <Link to="/admin/users" className="btn-primary text-xs">
+                  Manage All Users
+                </Link>
+                <Link to="/admin" className="btn-outline text-xs">
+                  Full Analytics Panel
+                </Link>
+                <Link to="/courses" className="btn-outline text-xs">
+                  Inspect Public Catalog
+                </Link>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-xl p-6 border border-surface-border shadow-card">
+              <h3 className="text-base font-bold text-dark-900 mb-3">
+                Recent Enterprise Cohort Inquiries
+              </h3>
+              {inquiries.length > 0 ? (
+                <div className="divide-y divide-surface-border">
+                  {inquiries.slice(0, 3).map((inq) => (
+                    <div key={inq._id} className="py-2.5 flex justify-between items-center text-xs">
+                      <div>
+                        <p className="font-bold text-dark-900">{inq.organization}</p>
+                        <p className="text-dark-500">
+                          {inq.fullName} ({inq.workEmail}) • {inq.teamSize}
+                        </p>
+                      </div>
+                      <span className="px-2 py-0.5 rounded bg-primary-50 text-primary-700 font-bold uppercase text-[10px]">
+                        {inq.status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-dark-500">No enterprise inquiries submitted yet.</p>
+              )}
             </div>
           </div>
         </>

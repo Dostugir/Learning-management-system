@@ -1,11 +1,7 @@
 /**
  * ============================================================
- * SmartLearn LMS - Login Page
+ * SmartLearn Academy - Login Page
  * ============================================================
- * 
- * User authentication page with demo one-click autofill for testing.
- * 
- * @page
  */
 
 import React, { useState } from 'react';
@@ -43,27 +39,30 @@ const Login = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
-      <div className="sm:mx-auto sm:w-full sm:max-w-md text-center">
+    <div className="min-h-screen bg-surface-canvas flex flex-col justify-center py-12 sm:px-6 lg:px-8">
+      <div className="sm:mx-auto sm:w-full sm:max-w-md text-center px-4">
         <Link to="/" className="inline-flex items-center gap-2 mb-4">
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white shadow-lg shadow-blue-500/30">
-            <HiOutlineAcademicCap className="w-7 h-7" />
+          <div className="w-12 h-12 rounded-xl bg-primary-900 flex items-center justify-center text-white shadow-card">
+            <HiOutlineAcademicCap className="w-7 h-7 text-gold-300" />
           </div>
         </Link>
-        <h2 className="text-3xl font-extrabold text-gray-900 tracking-tight">Welcome Back</h2>
-        <p className="mt-2 text-sm text-gray-500">Sign in to access your courses and AI learning assistant</p>
+        <h2 className="font-display text-3xl font-semibold text-dark-900 tracking-tight">
+          Sign In to SmartLearn
+        </h2>
+        <p className="mt-2 text-sm text-dark-500">
+          Access your courses, verified credentials, and inline AI Tutor
+        </p>
       </div>
 
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md px-4">
-        <div className="bg-white py-8 px-6 shadow-xl shadow-gray-200/50 rounded-2xl border border-gray-100 sm:px-10">
+        <div className="bg-white py-8 px-6 shadow-card rounded-2xl border border-surface-border sm:px-10">
           <form className="space-y-5" onSubmit={handleSubmit}>
-            {/* Email Field */}
             <div>
-              <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
+              <label className="block text-xs font-bold text-dark-700 uppercase tracking-wider mb-1.5">
                 Email Address
               </label>
-              <div className="relative rounded-xl shadow-sm">
-                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400">
+              <div className="relative">
+                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-dark-400">
                   <HiOutlineMail className="w-5 h-5" />
                 </div>
                 <input
@@ -72,18 +71,17 @@ const Login = () => {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@smartlearn.com"
-                  className="block w-full pl-10 pr-3.5 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition"
+                  className="block w-full pl-10 pr-3.5 py-2.5 border border-surface-border rounded-lg text-sm focus:ring-2 focus:ring-primary-100 focus:border-primary-600 outline-none transition"
                 />
               </div>
             </div>
 
-            {/* Password Field */}
             <div>
-              <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
+              <label className="block text-xs font-bold text-dark-700 uppercase tracking-wider mb-1.5">
                 Password
               </label>
-              <div className="relative rounded-xl shadow-sm">
-                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400">
+              <div className="relative">
+                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-dark-400">
                   <HiOutlineLockClosed className="w-5 h-5" />
                 </div>
                 <input
@@ -92,7 +90,7 @@ const Login = () => {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="block w-full pl-10 pr-3.5 py-2.5 border border-gray-200 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition"
+                  className="block w-full pl-10 pr-3.5 py-2.5 border border-surface-border rounded-lg text-sm focus:ring-2 focus:ring-primary-100 focus:border-primary-600 outline-none transition"
                 />
               </div>
             </div>
@@ -100,46 +98,46 @@ const Login = () => {
             <button
               type="submit"
               disabled={isSubmitting}
-              className="w-full flex justify-center py-3 px-4 border border-transparent rounded-xl shadow-md text-sm font-bold text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition disabled:opacity-60"
+              className="btn-accent w-full py-3"
             >
-              {isSubmitting ? 'Signing in...' : 'Sign In'}
+              {isSubmitting ? 'Signing in...' : 'Sign In →'}
             </button>
           </form>
 
-          {/* Demo Autofill Section for Practicum Evaluators */}
-          <div className="mt-8 pt-6 border-t border-gray-100">
-            <p className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-3 text-center">
-              Quick Autofill (Demo Testing)
+          {/* Demo Role Switcher */}
+          <div className="mt-8 pt-6 border-t border-surface-border">
+            <p className="text-[11px] font-bold text-dark-500 uppercase tracking-wider mb-3 text-center">
+              Quick Demo Role Autofill
             </p>
-            <div className="grid grid-cols-3 gap-2 text-xs font-medium">
+            <div className="grid grid-cols-3 gap-2 text-xs font-bold">
               <button
                 type="button"
                 onClick={() => handleAutofill('student1@smartlearn.com', 'student123')}
-                className="p-2 border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg text-center transition"
+                className="p-2 border border-primary-200 bg-primary-50 hover:bg-primary-100 text-primary-700 rounded-lg text-center transition"
               >
-                Student
+                Learner
               </button>
               <button
                 type="button"
                 onClick={() => handleAutofill('instructor1@smartlearn.com', 'instructor123')}
-                className="p-2 border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg text-center transition"
+                className="p-2 border border-secondary-200 bg-secondary-50 hover:bg-secondary-100 text-secondary-700 rounded-lg text-center transition"
               >
-                Instructor
+                Faculty
               </button>
               <button
                 type="button"
                 onClick={() => handleAutofill('admin@smartlearn.com', 'admin123')}
-                className="p-2 border border-purple-200 bg-purple-50 hover:bg-purple-100 text-purple-700 rounded-lg text-center transition"
+                className="p-2 border border-gold-200 bg-gold-50 hover:bg-gold-100 text-gold-700 rounded-lg text-center transition"
               >
                 Admin
               </button>
             </div>
           </div>
 
-          <div className="mt-6 text-center text-sm text-gray-500">
-            Don't have an account?{' '}
-            <Link to="/register" className="font-semibold text-blue-600 hover:text-blue-500">
-              Create one here
+          <div className="mt-6 text-center text-sm text-dark-500">
+            New to SmartLearn Academy?{' '}
+            <Link to="/register" className="font-bold text-primary-600 hover:underline">
+              Create a free account
             </Link>
           </div>
         </div>

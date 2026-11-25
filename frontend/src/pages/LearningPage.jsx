@@ -1,265 +1,655 @@
 /**
  * ============================================================
- * SmartLearn LMS - Learning Classroom Page
+ * SmartLearn Academy - Distraction-Free Courseware Classroom
  * ============================================================
- * 
- * Interactive classroom where enrolled students watch lecture videos,
- * read materials, mark lessons complete, and request AI summaries.
- * 
- * @page
+ *
+ * Features:
+ * - Paper Reading Mode (#F7F6F2) / Dark Cinema Focus Mode (#0D1518) toggle
+ * - Unit-by-unit outline sidebar with completion checkmarks & assessments
+ * - Embedded ReactMarkdown content & fixed YouTube/MP4 video embedding
+ * - Tabbed Workspace Dock:
+ *   1. Overview & AI 1-Click Lesson Summary
+ *   2. Inline Lesson AI Tutor Drawer (RAG grounded)
+ *   3. Persistent Personal Study Notes (saved to MySQL)
+ *   4. Unit Q&A Discussions link
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, Link } from 'react-router-dom';
+import ReactMarkdown from 'react-markdown';
 import API from '../api/axios';
 import LoadingSpinner from '../components/LoadingSpinner';
-import Modal from '../components/Modal';
 import toast from 'react-hot-toast';
 import {
   HiOutlineCheckCircle,
-  HiOutlineChevronRight,
-  HiOutlineChevronLeft,
   HiOutlineSparkles,
-  HiOutlineDocumentText,
-  HiOutlinePlay,
   HiOutlineArrowLeft,
+  HiOutlineArrowRight,
+  HiOutlineSun,
+  HiOutlineMoon,
+  HiOutlineDocumentText,
+  HiOutlineChatAlt2,
+  HiOutlinePencilAlt,
+  HiOutlinePaperAirplane,
+  HiOutlineBadgeCheck,
+  HiOutlineClipboardCheck,
 } from 'react-icons/hi';
+
+const getEmbedVideoUrl = (url = '') => {
+  if (!url) return '';
+  if (url.includes('youtube.com/watch?v=')) {
+    const vid = url.split('watch?v=')[1]?.split('&')[0];
+    return `https://www.youtube.com/embed/${vid}`;
+  }
+  if (url.includes('youtu.be/')) {
+    const vid = url.split('youtu.be/')[1]?.split('?')[0];
+    return `https://www.youtube.com/embed/${vid}`;
+  }
+  return url;
+};
 
 const LearningPage = () => {
   const { courseId } = useParams();
 
   const [course, setCourse] = useState(null);
+  const [assessments, setAssessments] = useState([]);
   const [currentLesson, setCurrentLesson] = useState(null);
   const [completedLessonIds, setCompletedLessonIds] = useState(new Set());
   const [progress, setProgress] = useState(0);
+  const [trackType, setTrackType] = useState('verified');
+  const [earnedCertNumber, setEarnedCertNumber] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  // AI Summarization Modal state
-  const [summaryModalOpen, setSummaryModalOpen] = useState(false);
+  // Focus Theme: 'paper' (light editorial) or 'dark' (cinema focus)
+  const [focusTheme, setFocusTheme] = useState('paper');
+  const [activeDockTab, setActiveDockTab] = useState('summary');
+
+  // AI Lesson Summary
   const [aiSummary, setAiSummary] = useState('');
   const [summarizing, setSummarizing] = useState(false);
 
+  // Inline Lesson AI Tutor
+  const [tutorInput, setTutorInput] = useState('');
+  const [tutorMessages, setTutorMessages] = useState([
+    {
+      sender: 'ai',
+      text: 'Ask any question about this lecture unit—I will ground my answer in your course material.',
+    },
+  ]);
+  const [tutorLoading, setTutorLoading] = useState(false);
+
+  // Persistent Personal Study Notes
+  const [noteContent, setNoteContent] = useState('');
+  const [savingNote, setSavingNote] = useState(false);
+
   useEffect(() => {
-    const fetchCourseAndProgress = async () => {
+    const fetchClassroomData = async () => {
       try {
         setLoading(true);
-        // Fetch course structure
-        const courseRes = await API.get(`/courses/${courseId}`);
+        const [courseRes, enrRes] = await Promise.all([
+          API.get(`/courses/${courseId}`),
+          API.get('/enrollments/my-enrollments'),
+        ]);
+
         const courseData = courseRes.data.course;
         setCourse(courseData);
 
-        // Fetch student's enrollment progress
-        const enrRes = await API.get('/enrollments/my-enrollments');
+        try {
+          const assessRes = await API.get(`/assessments/course/${courseData._id}`);
+          setAssessments(assessRes.data.assessments || []);
+        } catch {}
+
         const myEnr = (enrRes.data.enrollments || []).find(
-          (e) => e.course?._id === courseData._id
+          (e) => (e.course?._id || e.course) === courseData._id
         );
 
         if (myEnr) {
           setProgress(myEnr.progress || 0);
-          setCompletedLessonIds(new Set(myEnr.completedLessons || []));
+          setTrackType(myEnr.trackType || 'verified');
+          setEarnedCertNumber(myEnr.certificateNumber || null);
+          setCompletedLessonIds(new Set((myEnr.completedLessons || []).map(String)));
         }
 
-        // Set initial active lesson to the first available lesson
-        if (courseData.modules?.[0]?.lessons?.[0]) {
-          setCurrentLesson(courseData.modules[0].lessons[0]);
-        }
+        // Flatten lessons to pick last accessed or first lesson
+        const allLessons = (courseData.modules || []).flatMap((m) => m.lessons || []);
+        const resumed = myEnr?.lastAccessedLesson
+          ? allLessons.find((l) => l._id === myEnr.lastAccessedLesson)
+          : null;
+        if (resumed) setCurrentLesson(resumed);
+        else if (allLessons[0]) setCurrentLesson(allLessons[0]);
       } catch (err) {
-        console.error('Failed to load learning page:', err);
+        console.error('Failed to load classroom:', err);
         toast.error('Failed to load course lessons.');
       } finally {
         setLoading(false);
       }
     };
 
-    fetchCourseAndProgress();
+    fetchClassroomData();
   }, [courseId]);
+
+  // Load personal note whenever current lesson changes
+  useEffect(() => {
+    setAiSummary('');
+    if (!currentLesson?._id) return;
+    const loadNote = async () => {
+      try {
+        const { data } = await API.get(`/enrollments/notes/${currentLesson._id}`);
+        setNoteContent(data.note || '');
+      } catch {
+        setNoteContent('');
+      }
+    };
+    loadNote();
+  }, [currentLesson?._id]);
+
+  const flatLessons = useMemo(() => {
+    return (course?.modules || []).flatMap((m) => m.lessons || []);
+  }, [course]);
+
+  const currentIdx = flatLessons.findIndex((l) => l._id === currentLesson?._id);
+  const prevLesson = currentIdx > 0 ? flatLessons[currentIdx - 1] : null;
+  const nextLesson =
+    currentIdx >= 0 && currentIdx < flatLessons.length - 1 ? flatLessons[currentIdx + 1] : null;
 
   const handleMarkComplete = async () => {
     if (!currentLesson) return;
-
     try {
       const { data } = await API.put('/enrollments/progress', {
         courseId,
         lessonId: currentLesson._id,
       });
-
       setProgress(data.progress);
-      setCompletedLessonIds(new Set(data.completedLessons));
-      toast.success('Lesson marked as completed! 🎉');
-    } catch (err) {
+      setCompletedLessonIds(new Set((data.completedLessons || []).map(String)));
+      if (data.certificate?.certificateNumber) {
+        setEarnedCertNumber(data.certificate.certificateNumber);
+        toast.success('Course completed! Your verifiable certificate has been issued.');
+      } else {
+        toast.success('Unit marked complete!');
+      }
+    } catch {
       toast.error('Failed to update progress.');
     }
   };
 
-  const handleRequestSummary = async () => {
+  const handleGenerateSummary = async () => {
     if (!currentLesson) return;
-
     try {
       setSummarizing(true);
-      setSummaryModalOpen(true);
+      setActiveDockTab('summary');
       const { data } = await API.post('/ai/summarize', {
         lessonId: currentLesson._id,
         text: currentLesson.content,
       });
       setAiSummary(data.summary);
-    } catch (err) {
-      toast.error('Failed to generate summary.');
+    } catch {
+      toast.error('Failed to synthesize AI summary.');
     } finally {
       setSummarizing(false);
     }
   };
 
-  if (loading) {
-    return <LoadingSpinner text="Entering classroom..." />;
-  }
+  const handleSendTutorMessage = async (e) => {
+    e.preventDefault();
+    if (!tutorInput.trim() || tutorLoading) return;
+    const prompt = tutorInput.trim();
+    setTutorMessages((prev) => [...prev, { sender: 'user', text: prompt }]);
+    setTutorInput('');
+    setTutorLoading(true);
+    try {
+      const contextualPrompt = currentLesson
+        ? `[Current Lesson: ${currentLesson.title}] ${prompt}`
+        : prompt;
+      const { data } = await API.post('/ai/chat', {
+        courseId,
+        message: contextualPrompt,
+      });
+      setTutorMessages((prev) => [...prev, { sender: 'ai', text: data.reply }]);
+    } catch {
+      toast.error('AI Tutor unavailable right now.');
+    } finally {
+      setTutorLoading(false);
+    }
+  };
+
+  const handleSaveNote = async () => {
+    if (!currentLesson) return;
+    try {
+      setSavingNote(true);
+      await API.put(`/enrollments/notes/${currentLesson._id}`, {
+        courseId,
+        content: noteContent,
+      });
+      toast.success('Personal study note saved.');
+    } catch {
+      toast.error('Failed to save note.');
+    } finally {
+      setSavingNote(false);
+    }
+  };
+
+  if (loading) return <LoadingSpinner text="Entering courseware workspace..." />;
 
   if (!course) {
     return (
       <div className="text-center py-20">
-        <h2 className="text-xl font-bold">Course content not found.</h2>
-        <Link to="/courses" className="text-blue-600">Back to courses</Link>
+        <h2 className="font-display text-2xl font-semibold text-dark-900">
+          Course content not found.
+        </h2>
+        <Link to="/courses" className="text-primary-600 font-bold text-sm mt-2 inline-block">
+          Back to Catalog
+        </Link>
       </div>
     );
   }
 
+  const isDark = focusTheme === 'dark';
+  const mediaUrl = currentLesson?.contentUrl || currentLesson?.videoUrl || '';
+
   return (
-    <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col">
-      {/* Top Bar */}
-      <div className="bg-slate-950 border-b border-slate-800 px-6 py-4 flex items-center justify-between">
-        <div className="flex items-center gap-4">
+    <div
+      className={`min-h-screen flex flex-col transition-colors ${
+        isDark ? 'bg-[#0D1518] text-slate-100' : 'bg-surface-canvas text-dark-900'
+      }`}
+    >
+      {/* Classroom Top Bar */}
+      <div
+        className={`border-b px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-4 ${
+          isDark ? 'bg-[#081012] border-slate-800' : 'bg-primary-900 text-white border-primary-800'
+        }`}
+      >
+        <div className="flex items-center gap-3 min-w-0">
           <Link
             to={`/courses/${course._id}`}
-            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 transition"
+            className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white transition flex-shrink-0"
+            title="Course Syllabus"
           >
-            <HiOutlineArrowLeft className="w-5 h-5" />
+            <HiOutlineArrowLeft className="w-4 h-4" />
           </Link>
-          <div>
-            <h1 className="text-sm font-bold text-white line-clamp-1">{course.title}</h1>
-            <p className="text-xs text-slate-400">Lesson: {currentLesson?.title || 'Select a lesson'}</p>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h1 className="text-sm font-bold text-white truncate">{course.title}</h1>
+              <span className="hidden sm:inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-white/15 text-gold-200">
+                {trackType === 'audit' ? 'Audit Track' : 'Verified Track'}
+              </span>
+            </div>
+            <p className="text-xs text-slate-300 truncate">
+              {currentLesson?.title || 'Select a unit from outline'}
+            </p>
           </div>
         </div>
 
-        {/* Course Progress Bar */}
         <div className="flex items-center gap-3">
-          <div className="w-32 bg-slate-800 rounded-full h-2 hidden sm:block">
-            <div
-              className="bg-emerald-500 h-2 rounded-full transition-all duration-300"
-              style={{ width: `${progress}%` }}
-            />
+          {/* Progress Meter */}
+          <div className="flex items-center gap-2.5">
+            <div className="w-28 sm:w-36 bg-white/15 rounded-full h-2 overflow-hidden hidden sm:block">
+              <div
+                className="bg-secondary-400 h-2 rounded-full transition-all duration-300"
+                style={{ width: `${progress}%` }}
+              />
+            </div>
+            <span className="text-xs font-mono font-bold text-secondary-300">
+              {progress}% Done
+            </span>
           </div>
-          <span className="text-xs font-bold text-emerald-400">{progress}% Done</span>
+
+          {earnedCertNumber && (
+            <Link
+              to={`/certificate/${earnedCertNumber}`}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gold-500 text-dark-900 font-bold text-xs hover:bg-gold-400 transition"
+            >
+              <HiOutlineBadgeCheck className="w-4 h-4" />
+              <span className="hidden md:inline">View Certificate</span>
+            </Link>
+          )}
+
+          {/* Paper / Cinema Theme Toggle */}
+          <button
+            type="button"
+            onClick={() => setFocusTheme(isDark ? 'paper' : 'dark')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold transition"
+            title="Toggle Paper / Focus Reading Mode"
+          >
+            {isDark ? <HiOutlineSun className="w-4 h-4 text-gold-300" /> : <HiOutlineMoon className="w-4 h-4" />}
+            <span className="hidden sm:inline">{isDark ? 'Paper Mode' : 'Cinema Mode'}</span>
+          </button>
         </div>
       </div>
 
-      {/* Main Split Layout */}
-      <div className="flex-1 flex flex-col lg:flex-row overflow-hidden">
-        {/* Main Content Area */}
-        <div className="flex-1 p-6 lg:p-10 overflow-y-auto">
+      {/* Main Split Workspace */}
+      <div className="flex-1 flex flex-col lg:flex-row">
+        {/* Left/Center Content Column */}
+        <div className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto">
           {currentLesson ? (
-            <div className="max-w-4xl mx-auto bg-slate-800/80 rounded-2xl border border-slate-700 p-8 shadow-xl">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-6 border-b border-slate-700 gap-4 mb-6">
-                <div>
-                  <span className="text-xs font-bold uppercase tracking-wider text-blue-400 px-2 py-0.5 rounded bg-blue-500/10">
-                    {currentLesson.contentType} Lesson
-                  </span>
-                  <h2 className="text-2xl font-black text-white mt-2">{currentLesson.title}</h2>
+            <div className="max-w-4xl mx-auto space-y-6">
+              {/* Lesson Card */}
+              <div
+                className={`rounded-2xl border p-6 sm:p-8 shadow-card ${
+                  isDark
+                    ? 'bg-[#142025] border-slate-800 text-slate-100'
+                    : 'bg-white border-surface-border text-dark-900'
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-5 border-b border-current/10 gap-4 mb-6">
+                  <div>
+                    <span className="text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded bg-primary-50 text-primary-700">
+                      {currentLesson.contentType} Unit • {currentLesson.duration || 15} mins
+                    </span>
+                    <h2 className="font-display text-2xl sm:text-3xl font-semibold mt-2">
+                      {currentLesson.title}
+                    </h2>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleGenerateSummary}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-ai-600 hover:bg-ai-700 text-white font-bold text-xs shadow-sm transition flex-shrink-0"
+                  >
+                    <HiOutlineSparkles className="w-4 h-4" />
+                    <span>{summarizing ? 'Summarizing...' : 'AI Summarize Unit'}</span>
+                  </button>
                 </div>
 
-                {/* AI Assistant Quick Summary Trigger */}
-                <button
-                  onClick={handleRequestSummary}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-bold text-xs shadow-md transition"
-                >
-                  <HiOutlineSparkles className="w-4 h-4" />
-                  <span>AI Summarize Lesson</span>
-                </button>
-              </div>
+                {/* Video Player */}
+                {currentLesson.contentType === 'video' && mediaUrl && (
+                  <div className="aspect-video w-full rounded-xl overflow-hidden bg-black mb-6 border border-surface-border">
+                    {mediaUrl.includes('youtube.com') || mediaUrl.includes('youtu.be') ? (
+                      <iframe
+                        src={getEmbedVideoUrl(mediaUrl)}
+                        title={currentLesson.title}
+                        className="w-full h-full border-0"
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                        allowFullScreen
+                      />
+                    ) : (
+                      <video controls src={mediaUrl} className="w-full h-full" />
+                    )}
+                  </div>
+                )}
 
-              {/* Render by content type */}
-              {currentLesson.contentType === 'video' && currentLesson.contentUrl && (
-                <div className="aspect-video w-full rounded-xl overflow-hidden bg-black mb-6">
-                  {currentLesson.contentUrl.includes('youtube.com') || currentLesson.contentUrl.includes('youtu.be') ? (
-                    <iframe
-                      src={currentLesson.contentUrl.replace('watch?v=', 'embed/')}
-                      title={currentLesson.title}
-                      className="w-full h-full border-0"
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                      allowFullScreen
-                    />
-                  ) : (
-                    <video
-                      controls
-                      src={currentLesson.contentUrl}
-                      className="w-full h-full"
-                    />
-                  )}
-                </div>
-              )}
-
-              {/* Text / Markdown Body */}
-              <div className="prose prose-invert max-w-none text-slate-200 text-sm leading-relaxed whitespace-pre-wrap">
-                {currentLesson.content || 'No text content available for this lesson.'}
-              </div>
-
-              {/* Completion Action */}
-              <div className="mt-10 pt-6 border-t border-slate-700 flex justify-between items-center">
-                <span className="text-xs text-slate-400">Duration: ~{currentLesson.duration || 15} minutes</span>
-                <button
-                  onClick={handleMarkComplete}
-                  className={`px-6 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 transition ${
-                    completedLessonIds.has(currentLesson._id)
-                      ? 'bg-emerald-600 text-white cursor-default'
-                      : 'bg-blue-600 hover:bg-blue-700 text-white shadow-lg'
+                {/* Markdown Lecture Body */}
+                <div
+                  className={`prose max-w-none text-sm sm:text-base leading-relaxed ${
+                    isDark ? 'prose-invert text-slate-200' : 'text-dark-700'
                   }`}
                 >
-                  <HiOutlineCheckCircle className="w-5 h-5" />
-                  {completedLessonIds.has(currentLesson._id) ? 'Completed ✓' : 'Mark Lesson as Complete'}
-                </button>
+                  <ReactMarkdown>
+                    {currentLesson.content || 'No text notes provided for this unit.'}
+                  </ReactMarkdown>
+                </div>
+
+                {/* Prev / Complete / Next Footer */}
+                <div className="mt-8 pt-6 border-t border-current/10 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!prevLesson}
+                      onClick={() => prevLesson && setCurrentLesson(prevLesson)}
+                      className={`px-3.5 py-2 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-40 transition ${
+                        isDark
+                          ? 'border-slate-700 hover:bg-slate-800 text-slate-200'
+                          : 'border-surface-border hover:bg-surface-sand text-dark-800'
+                      }`}
+                    >
+                      <HiOutlineArrowLeft className="w-4 h-4" />
+                      <span>Previous</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!nextLesson}
+                      onClick={() => nextLesson && setCurrentLesson(nextLesson)}
+                      className={`px-3.5 py-2 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-40 transition ${
+                        isDark
+                          ? 'border-slate-700 hover:bg-slate-800 text-slate-200'
+                          : 'border-surface-border hover:bg-surface-sand text-dark-800'
+                      }`}
+                    >
+                      <span>Next</span>
+                      <HiOutlineArrowRight className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleMarkComplete}
+                    className={`px-5 py-2.5 rounded-lg font-bold text-xs flex items-center gap-2 transition ${
+                      completedLessonIds.has(currentLesson._id)
+                        ? 'bg-secondary-600 text-white'
+                        : 'bg-accent-600 hover:bg-accent-700 text-white shadow-sm'
+                    }`}
+                  >
+                    <HiOutlineCheckCircle className="w-4 h-4" />
+                    <span>
+                      {completedLessonIds.has(currentLesson._id)
+                        ? 'Unit Completed'
+                        : 'Mark Unit Complete'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Tabbed Classroom Utility Dock */}
+              <div
+                className={`rounded-2xl border shadow-card overflow-hidden ${
+                  isDark ? 'bg-[#142025] border-slate-800' : 'bg-white border-surface-border'
+                }`}
+              >
+                <div className="flex border-b border-current/10 overflow-x-auto px-4 pt-2 gap-4">
+                  {[
+                    { id: 'summary', label: 'AI Summary', icon: HiOutlineDocumentText },
+                    { id: 'tutor', label: 'Inline AI Tutor', icon: HiOutlineSparkles },
+                    { id: 'notes', label: 'My Study Notes', icon: HiOutlinePencilAlt },
+                    { id: 'discussions', label: 'Course Q&A', icon: HiOutlineChatAlt2 },
+                  ].map((tab) => {
+                    const Icon = tab.icon;
+                    const active = activeDockTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setActiveDockTab(tab.id)}
+                        className={`inline-flex items-center gap-1.5 py-3 text-xs font-bold border-b-2 whitespace-nowrap transition ${
+                          active
+                            ? 'border-primary-500 text-primary-500'
+                            : 'border-transparent opacity-70 hover:opacity-100'
+                        }`}
+                      >
+                        <Icon className="w-4 h-4" />
+                        <span>{tab.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="p-6">
+                  {/* Tab 1: AI Summary */}
+                  {activeDockTab === 'summary' && (
+                    <div>
+                      {summarizing ? (
+                        <LoadingSpinner text="Synthesizing concise revision summary..." />
+                      ) : aiSummary ? (
+                        <div className="prose prose-sm max-w-none whitespace-pre-wrap leading-relaxed">
+                          {aiSummary}
+                        </div>
+                      ) : (
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                          <p className="text-xs opacity-80">
+                            Generate bulleted revision takeaways and study checkpoints for{' '}
+                            <strong>{currentLesson.title}</strong>.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={handleGenerateSummary}
+                            className="px-4 py-2 rounded-lg bg-ai-600 text-white text-xs font-bold hover:bg-ai-700 flex-shrink-0"
+                          >
+                            Generate Summary
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Tab 2: Inline AI Tutor */}
+                  {activeDockTab === 'tutor' && (
+                    <div className="space-y-4">
+                      <div className="max-h-64 overflow-y-auto space-y-3 pr-1">
+                        {tutorMessages.map((m, i) => (
+                          <div
+                            key={i}
+                            className={`flex ${m.sender === 'user' ? 'justify-end' : 'justify-start'}`}
+                          >
+                            <div
+                              className={`max-w-xl rounded-xl px-4 py-2.5 text-xs leading-relaxed whitespace-pre-wrap ${
+                                m.sender === 'user'
+                                  ? 'bg-primary-600 text-white'
+                                  : isDark
+                                  ? 'bg-slate-800 text-slate-100'
+                                  : 'bg-surface-canvas text-dark-800 border border-surface-border'
+                              }`}
+                            >
+                              {m.text}
+                            </div>
+                          </div>
+                        ))}
+                        {tutorLoading && (
+                          <div className="text-xs text-ai-500 font-semibold">
+                            AI Tutor is thinking...
+                          </div>
+                        )}
+                      </div>
+
+                      <form onSubmit={handleSendTutorMessage} className="flex gap-2">
+                        <input
+                          type="text"
+                          value={tutorInput}
+                          onChange={(e) => setTutorInput(e.target.value)}
+                          placeholder={`Ask a question about "${currentLesson.title}"...`}
+                          className={`flex-1 px-3.5 py-2 rounded-lg border text-xs outline-none ${
+                            isDark
+                              ? 'bg-slate-900 border-slate-700 text-white'
+                              : 'bg-surface-canvas border-surface-border text-dark-900'
+                          }`}
+                        />
+                        <button
+                          type="submit"
+                          disabled={tutorLoading}
+                          className="px-4 py-2 rounded-lg bg-ai-600 hover:bg-ai-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                        >
+                          <HiOutlinePaperAirplane className="w-4 h-4 rotate-90" />
+                          <span>Ask</span>
+                        </button>
+                      </form>
+                    </div>
+                  )}
+
+                  {/* Tab 3: Persistent Study Notes */}
+                  {activeDockTab === 'notes' && (
+                    <div className="space-y-3">
+                      <textarea
+                        rows={5}
+                        value={noteContent}
+                        onChange={(e) => setNoteContent(e.target.value)}
+                        placeholder="Write personal study notes or key formulas for this unit..."
+                        className={`w-full p-3.5 rounded-xl border text-xs leading-relaxed outline-none ${
+                          isDark
+                            ? 'bg-slate-900 border-slate-700 text-slate-100'
+                            : 'bg-surface-canvas border-surface-border text-dark-900'
+                        }`}
+                      />
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={handleSaveNote}
+                          disabled={savingNote}
+                          className="btn-primary text-xs py-2"
+                        >
+                          {savingNote ? 'Saving...' : 'Save Personal Notes'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Tab 4: Course Discussions */}
+                  {activeDockTab === 'discussions' && (
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div>
+                        <h4 className="text-sm font-bold">Peer &amp; Faculty Q&amp;A Forum</h4>
+                        <p className="text-xs opacity-75 mt-1">
+                          Discuss concepts, ask debugging questions, and collaborate with classmates.
+                        </p>
+                      </div>
+                      <Link
+                        to={`/course/${course._id}/discussions`}
+                        className="btn-primary text-xs flex-shrink-0"
+                      >
+                        Open Discussion Forum →
+                      </Link>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           ) : (
-            <div className="text-center py-20 text-slate-400">
-              Please select a lesson from the curriculum sidebar to begin.
+            <div className="text-center py-20 opacity-60">
+              Select a lesson unit from the course outline to begin.
             </div>
           )}
         </div>
 
-        {/* Sidebar Curriculum Drawer */}
-        <div className="w-full lg:w-96 bg-slate-950 border-t lg:border-t-0 lg:border-l border-slate-800 p-6 overflow-y-auto">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-4">
-            Course Syllabus
+        {/* Right Courseware Outline Sidebar */}
+        <aside
+          className={`w-full lg:w-80 xl:w-96 border-t lg:border-t-0 lg:border-l p-5 overflow-y-auto ${
+            isDark ? 'bg-[#081012] border-slate-800' : 'bg-white border-surface-border'
+          }`}
+        >
+          <h3 className="text-xs font-bold uppercase tracking-wider opacity-70 mb-4">
+            Courseware Outline
           </h3>
 
-          <div className="space-y-4">
+          <div className="space-y-3">
             {course.modules?.map((mod, modIdx) => (
-              <div key={mod._id} className="bg-slate-900 rounded-xl border border-slate-800 overflow-hidden">
-                <div className="p-3 bg-slate-850 text-xs font-bold text-slate-300">
+              <div
+                key={mod._id}
+                className={`rounded-xl border overflow-hidden ${
+                  isDark ? 'bg-[#142025] border-slate-800' : 'bg-surface-canvas border-surface-border'
+                }`}
+              >
+                <div className="px-3.5 py-2.5 text-xs font-bold border-b border-current/10">
                   Module {modIdx + 1}: {mod.title}
                 </div>
-                <div className="divide-y divide-slate-800">
+                <div className="divide-y divide-current/10">
                   {mod.lessons?.map((les) => {
                     const isActive = currentLesson?._id === les._id;
                     const isDone = completedLessonIds.has(les._id);
-
                     return (
                       <button
                         key={les._id}
+                        type="button"
                         onClick={() => setCurrentLesson(les)}
-                        className={`w-full text-left p-3 text-xs flex items-center justify-between transition ${
+                        className={`w-full text-left px-3.5 py-2.5 text-xs flex items-center justify-between gap-2 transition ${
                           isActive
-                            ? 'bg-blue-600/20 text-blue-300 border-l-4 border-blue-500 font-bold'
-                            : 'hover:bg-slate-800 text-slate-300'
+                            ? 'bg-primary-600 text-white font-bold'
+                            : isDark
+                            ? 'hover:bg-slate-800 text-slate-300'
+                            : 'hover:bg-white text-dark-800'
                         }`}
                       >
-                        <div className="flex items-center gap-2 line-clamp-1">
+                        <div className="flex items-center gap-2 min-w-0">
                           {isDone ? (
-                            <HiOutlineCheckCircle className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                            <HiOutlineCheckCircle
+                              className={`w-4 h-4 flex-shrink-0 ${
+                                isActive ? 'text-white' : 'text-secondary-500'
+                              }`}
+                            />
                           ) : (
-                            <span className="w-2 h-2 rounded-full bg-slate-600 flex-shrink-0" />
+                            <span className="w-2 h-2 rounded-full bg-current opacity-40 flex-shrink-0" />
                           )}
-                          <span className="line-clamp-1">{les.title}</span>
+                          <span className="truncate">{les.title}</span>
                         </div>
-                        <span className="text-[10px] text-slate-500 flex-shrink-0 ml-2">{les.duration}m</span>
+                        <span className="text-[10px] font-mono opacity-70 flex-shrink-0">
+                          {les.duration || 15}m
+                        </span>
                       </button>
                     );
                   })}
@@ -267,25 +657,36 @@ const LearningPage = () => {
               </div>
             ))}
           </div>
-        </div>
-      </div>
 
-      {/* AI Summary Modal */}
-      <Modal
-        isOpen={summaryModalOpen}
-        onClose={() => setSummaryModalOpen(false)}
-        title="🤖 AI Lesson Summary"
-      >
-        {summarizing ? (
-          <div className="py-10 text-center">
-            <LoadingSpinner text="AI is synthesizing key points..." />
-          </div>
-        ) : (
-          <div className="prose max-w-none text-gray-800 text-sm whitespace-pre-wrap">
-            {aiSummary}
-          </div>
-        )}
-      </Modal>
+          {/* Course Assessments Shortcut */}
+          {assessments.length > 0 && (
+            <div className="mt-6 pt-5 border-t border-current/10">
+              <h4 className="text-xs font-bold uppercase tracking-wider opacity-70 mb-3 flex items-center gap-1.5">
+                <HiOutlineClipboardCheck className="w-4 h-4 text-gold-500" />
+                <span>Assessments &amp; Quizzes</span>
+              </h4>
+              <div className="space-y-2">
+                {assessments.map((a) => (
+                  <Link
+                    key={a._id}
+                    to={`/course/${course._id}/quiz/${a._id}`}
+                    className={`block p-3 rounded-xl border text-xs font-semibold transition ${
+                      isDark
+                        ? 'bg-[#142025] border-slate-700 hover:border-primary-500'
+                        : 'bg-surface-canvas border-surface-border hover:border-primary-500'
+                    }`}
+                  >
+                    <div className="font-bold">{a.title}</div>
+                    <div className="text-[11px] opacity-70 font-mono mt-0.5">
+                      {a.duration} mins • {a.totalMarks} pts
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
+        </aside>
+      </div>
     </div>
   );
 };
