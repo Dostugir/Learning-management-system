@@ -233,6 +233,19 @@ const updateProgress = async (req, res) => {
         message: 'Enrollment record not found for this course.',
       });
     }
+    if (enrollment.status === 'dropped') {
+      return res.status(403).json({ success: false, message: 'Re-enroll in this course to continue.' });
+    }
+
+    // The lesson must belong to this course and already be released
+    const progressLesson = await Lesson.findById(lessonId);
+    const progressModule = progressLesson ? await Module.findById(progressLesson.module) : null;
+    if (!progressModule || String(progressModule.course) !== String(courseId)) {
+      return res.status(400).json({ success: false, message: 'Lesson does not belong to this course.' });
+    }
+    if (progressLesson.releaseAt && new Date(progressLesson.releaseAt) > new Date()) {
+      return res.status(403).json({ success: false, message: 'This lecture has not been released yet.' });
+    }
 
     const completedSet = new Set((enrollment.completedLessons || []).map((id) => id.toString()));
     completedSet.add(lessonId.toString());

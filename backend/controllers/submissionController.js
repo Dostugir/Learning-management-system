@@ -1,12 +1,12 @@
 /**
  * ============================================================
- * SmartLearn LMS - Submission & Grading Controller
+ * SmartLearn LMS - Submission Controller
  * ============================================================
- * 
- * Manages student submissions for quizzes, assignments, and exams.
- * Includes automated grading logic for MCQs and True/False tests,
- * and manual grading endpoints with feedback for instructors.
- * 
+ *
+ * Student submissions, automatic grading of objective questions,
+ * the instructor review queue and manual grading (with letter grades
+ * on the Bangladesh UGC scale and an optional "returned" hand-back).
+ *
  * @module controllers/submissionController
  */
 
@@ -14,10 +14,22 @@ const Submission = require('../models/Submission');
 const Assessment = require('../models/Assessment');
 const Question = require('../models/Question');
 const Grade = require('../models/Grade');
-const { createNotification, calculatePercentage } = require('../utils/helpers');
+const Course = require('../models/Course');
+const Enrollment = require('../models/Enrollment');
+const { createNotification, calculatePercentage, computeLetterGrade } = require('../utils/helpers');
+const { recordAudit } = require('../utils/audit');
+
+const OBJECTIVE_TYPES = new Set(['mcq', 'truefalse']);
+
+/** Instructor must own the course (admins may act on any course). */
+const canManageCourse = async (user, courseId) => {
+  if (user.role === 'admin') return true;
+  const course = await Course.findById(courseId);
+  return Boolean(course && String(course.instructor) === String(user._id));
+};
 
 /**
- * Submit assessment answers (Auto-grades MCQ and True/False)
+ * Submit assessment answers (auto-grades MCQ and True/False)
  * @route POST /api/submissions
  * @access Private (Student)
  */
@@ -33,31 +45,39 @@ const submitAssessment = async (req, res) => {
     if (!assessment) {
       return res.status(404).json({ success: false, message: 'Assessment not found.' });
     }
+    if (!assessment.isPublished) {
+      return res.status(403).json({ success: false, message: 'This assessment is not open for submissions yet.' });
+    }
+    if (assessment.dueDate && new Date(assessment.dueDate) < new Date()) {
+      return res.status(400).json({ success: false, message: 'The due date for this assessment has passed.' });
+    }
+    const enrollment = await Enrollment.findOne({ user: req.user._id, course: assessment.course });
+    if (!enrollment || enrollment.status === 'dropped') {
+      return res.status(403).json({ success: false, message: 'Enroll in this course before submitting assessments.' });
+    }
 
-    // Retrieve all questions with correct answers for grading
     const questions = await Question.find({ assessment: assessmentId });
 
     let calculatedScore = 0;
     let totalMarksAvailable = 0;
-    let isFullyAutoGraded = true;
+    // Manual review is needed whenever the assessment contains any written question,
+    // even if the student left it blank.
+    const needsManualReview = questions.some((q) => !OBJECTIVE_TYPES.has(q.type));
 
-    // Build question map for instant lookup
     const questionMap = new Map();
     questions.forEach((q) => {
       questionMap.set(q._id.toString(), q);
       totalMarksAvailable += q.marks || 5;
     });
 
-    // Check each submitted answer
     if (Array.isArray(answers)) {
       answers.forEach((ans) => {
         const questionDoc = questionMap.get(ans.question?.toString());
         if (!questionDoc) return;
 
         if (questionDoc.type === 'mcq') {
-          // Compare chosen option index with isCorrect option in questionDoc
-          const correctIndex = questionDoc.options.findIndex((opt) => opt.isCorrect);
-          if (correctIndex !== -1 && ans.selectedOption === correctIndex) {
+          const correctIndex = (questionDoc.options || []).findIndex((opt) => opt.isCorrect);
+          if (correctIndex !== -1 && Number(ans.selectedOption) === correctIndex) {
             calculatedScore += questionDoc.marks || 5;
           }
         } else if (questionDoc.type === 'truefalse') {
@@ -66,14 +86,13 @@ const submitAssessment = async (req, res) => {
           if (expected && expected === submitted) {
             calculatedScore += questionDoc.marks || 5;
           }
-        } else {
-          // Short answer / essay requires manual instructor review
-          isFullyAutoGraded = false;
         }
       });
     }
 
+    const isFullyAutoGraded = !needsManualReview;
     const status = isFullyAutoGraded ? 'graded' : 'submitted';
+    const totalMarks = totalMarksAvailable || assessment.totalMarks || 100;
 
     const submission = await Submission.create({
       assessment: assessmentId,
@@ -81,30 +100,29 @@ const submitAssessment = async (req, res) => {
       answers: answers || [],
       fileUrl: fileUrl || '',
       score: calculatedScore,
-      totalMarks: totalMarksAvailable || assessment.totalMarks || 100,
+      totalMarks,
       status,
       submittedAt: new Date(),
       gradedAt: isFullyAutoGraded ? new Date() : null,
     });
 
-    // If auto-graded, create a formal Grade record immediately
     if (isFullyAutoGraded) {
-      const percentage = calculatePercentage(calculatedScore, totalMarksAvailable || 100);
-
+      const percentage = calculatePercentage(calculatedScore, totalMarks);
       await Grade.create({
         submission: submission._id,
         user: req.user._id,
         course: assessment.course,
         score: calculatedScore,
-        totalMarks: totalMarksAvailable || 100,
+        totalMarks,
         percentage,
-        feedback: `Auto-graded. You scored ${calculatedScore}/${totalMarksAvailable} (${percentage}%).`,
+        letterGrade: computeLetterGrade(percentage),
+        feedback: `Auto-graded. You scored ${calculatedScore}/${totalMarks} (${percentage}%).`,
       });
 
       await createNotification(
         req.user._id,
         'Quiz Graded',
-        `Your submission for "${assessment.title}" has been graded: ${percentage}%.`,
+        `Your submission for "${assessment.title}" has been graded: ${percentage}% (${computeLetterGrade(percentage)}).`,
         percentage >= (assessment.passingMarks || 40) ? 'success' : 'warning',
         `/grades`
       );
@@ -116,6 +134,17 @@ const submitAssessment = async (req, res) => {
         'info',
         `/grades`
       );
+      // Tell the course instructor there is something to review
+      const course = await Course.findById(assessment.course);
+      if (course?.instructor) {
+        await createNotification(
+          course.instructor,
+          'Submission Awaiting Review',
+          `${req.user.firstName} ${req.user.lastName} submitted "${assessment.title}" in "${course.title}".`,
+          'warning',
+          '/instructor/grading'
+        );
+      }
     }
 
     res.status(201).json({
@@ -125,7 +154,7 @@ const submitAssessment = async (req, res) => {
         : 'Assignment submitted successfully. Pending instructor review.',
       submission,
       score: calculatedScore,
-      totalMarks: totalMarksAvailable,
+      totalMarks,
       status,
     });
   } catch (error) {
@@ -155,10 +184,21 @@ const getMySubmissions = async (req, res) => {
       })
       .sort({ submittedAt: -1 });
 
+    const grades = await Grade.find({ submission: { $in: submissions.map((s) => s._id) } });
+    const gradeBySubmission = new Map(grades.map((g) => [String(g.submission), g]));
+    const enriched = submissions.map((s) => {
+      const obj = s.toObject();
+      const g = gradeBySubmission.get(String(s._id));
+      obj.letterGrade = g?.letterGrade || '';
+      obj.percentage = g?.percentage ?? null;
+      obj.feedback = g?.feedback || '';
+      return obj;
+    });
+
     res.status(200).json({
       success: true,
-      count: submissions.length,
-      submissions,
+      count: enriched.length,
+      submissions: enriched,
     });
   } catch (error) {
     console.error('Error in getMySubmissions:', error);
@@ -172,11 +212,18 @@ const getMySubmissions = async (req, res) => {
 /**
  * Get all submissions for an assessment (Instructor view)
  * @route GET /api/submissions/assessment/:assessmentId
- * @access Private (Instructor / Admin)
+ * @access Private (Course instructor / Admin)
  */
 const getSubmissionsForAssessment = async (req, res) => {
   try {
     const { assessmentId } = req.params;
+    const assessment = await Assessment.findById(assessmentId);
+    if (!assessment) {
+      return res.status(404).json({ success: false, message: 'Assessment not found.' });
+    }
+    if (!(await canManageCourse(req.user, assessment.course))) {
+      return res.status(403).json({ success: false, message: 'You can only review submissions for your own courses.' });
+    }
 
     const submissions = await Submission.find({ assessment: assessmentId })
       .populate('user', 'firstName lastName email avatar')
@@ -197,32 +244,105 @@ const getSubmissionsForAssessment = async (req, res) => {
 };
 
 /**
- * Grade a submission and give feedback (Instructor)
- * @route PUT /api/submissions/grade/:submissionId
+ * Review queue for the signed-in instructor (all their courses) or admin (all courses)
+ * @route GET /api/submissions/instructor/queue?status=submitted|graded|returned|all
  * @access Private (Instructor / Admin)
+ */
+const getInstructorSubmissionQueue = async (req, res) => {
+  try {
+    const status = String(req.query.status || 'submitted');
+    const courseFilter = req.user.role === 'admin' ? {} : { instructor: req.user._id };
+    const courses = await Course.find(courseFilter);
+    const courseIds = courses.map((c) => c._id);
+    if (courseIds.length === 0) {
+      return res.status(200).json({ success: true, count: 0, submissions: [] });
+    }
+    const assessments = await Assessment.find({ course: { $in: courseIds } });
+    if (assessments.length === 0) {
+      return res.status(200).json({ success: true, count: 0, submissions: [] });
+    }
+    const assessmentIds = assessments.map((a) => a._id);
+    const assessMap = new Map(assessments.map((a) => [String(a._id), a]));
+    const courseMap = new Map(courses.map((c) => [String(c._id), c.title]));
+
+    const filter = { assessment: { $in: assessmentIds } };
+    if (status !== 'all') filter.status = status;
+    const submissions = await Submission.find(filter)
+      .populate('user', 'firstName lastName email')
+      .sort({ submittedAt: -1 })
+      .limit(300);
+
+    const questions = await Question.find({ assessment: { $in: assessmentIds } });
+    const qByAssessment = new Map();
+    questions.forEach((q) => {
+      const key = String(q.assessment);
+      if (!qByAssessment.has(key)) qByAssessment.set(key, []);
+      qByAssessment.get(key).push(q.toObject());
+    });
+    const grades = await Grade.find({ submission: { $in: submissions.map((s) => s._id) } });
+    const gradeBySubmission = new Map(grades.map((g) => [String(g.submission), g]));
+
+    const enriched = submissions.map((s) => {
+      const obj = s.toObject();
+      const a = assessMap.get(String(obj.assessment));
+      const g = gradeBySubmission.get(String(obj._id));
+      obj.assessmentTitle = a?.title || 'Assessment';
+      obj.assessmentType = a?.type || 'quiz';
+      obj.courseTitle = courseMap.get(String(a?.course)) || '';
+      obj.feedback = g?.feedback || '';
+      obj.letterGrade = g?.letterGrade || '';
+      obj.questions = (qByAssessment.get(String(obj.assessment)) || []).sort(
+        (x, y) => (x.order || 0) - (y.order || 0)
+      );
+      return obj;
+    });
+
+    res.status(200).json({ success: true, count: enriched.length, submissions: enriched });
+  } catch (error) {
+    console.error('Error in getInstructorSubmissionQueue:', error);
+    res.status(500).json({ success: false, message: 'Failed to load the review queue.' });
+  }
+};
+
+/**
+ * Grade a submission and give feedback
+ * @route PUT /api/submissions/grade/:submissionId
+ * @body { score, feedback, returnToStudent? }
+ * @access Private (Course instructor / Admin)
  */
 const gradeSubmission = async (req, res) => {
   try {
     const { submissionId } = req.params;
-    const { score, feedback } = req.body;
+    const { score, feedback, returnToStudent = false } = req.body;
 
     const submission = await Submission.findById(submissionId).populate('assessment');
     if (!submission) {
       return res.status(404).json({ success: false, message: 'Submission not found.' });
     }
+    if (!submission.assessment || !(await canManageCourse(req.user, submission.assessment.course))) {
+      return res.status(403).json({ success: false, message: 'You can only grade submissions for your own courses.' });
+    }
 
-    submission.score = Number(score);
-    submission.status = 'graded';
+    const maxMarks = Number(submission.totalMarks || 100);
+    const numericScore = Number(score);
+    if (!Number.isFinite(numericScore) || numericScore < 0 || numericScore > maxMarks) {
+      return res.status(400).json({ success: false, message: `Score must be between 0 and ${maxMarks}.` });
+    }
+
+    submission.score = numericScore;
+    // "returned" = graded and handed back with feedback for the student to act on
+    submission.status = returnToStudent ? 'returned' : 'graded';
     submission.gradedAt = new Date();
     await submission.save();
 
-    const percentage = calculatePercentage(submission.score, submission.totalMarks);
+    const percentage = calculatePercentage(submission.score, maxMarks);
+    const letterGrade = computeLetterGrade(percentage);
 
-    // Upsert Grade document
     let grade = await Grade.findOne({ submission: submission._id });
     if (grade) {
       grade.score = submission.score;
       grade.percentage = percentage;
+      grade.letterGrade = letterGrade;
       grade.feedback = feedback || grade.feedback;
       grade.gradedBy = req.user._id;
       grade.gradedAt = new Date();
@@ -233,26 +353,33 @@ const gradeSubmission = async (req, res) => {
         user: submission.user,
         course: submission.assessment.course,
         score: submission.score,
-        totalMarks: submission.totalMarks,
+        totalMarks: maxMarks,
         percentage,
+        letterGrade,
         feedback: feedback || '',
         gradedBy: req.user._id,
         gradedAt: new Date(),
       });
     }
 
-    // Send notification to student
+    await recordAudit(req, 'submission.graded', {
+      entityType: 'submission',
+      entityId: submission._id,
+      summary: `Graded "${submission.assessment.title}": ${submission.score}/${maxMarks} (${letterGrade})`,
+      metadata: { returned: Boolean(returnToStudent), percentage },
+    });
+
     await createNotification(
       submission.user,
-      'Grade Published',
-      `Your submission for "${submission.assessment.title}" has been graded: ${percentage}%.`,
-      'info',
+      returnToStudent ? 'Submission Returned with Feedback' : 'Grade Published',
+      `Your submission for "${submission.assessment.title}" has been graded: ${percentage}% (${letterGrade}).`,
+      returnToStudent ? 'warning' : 'info',
       `/grades`
     );
 
     res.status(200).json({
       success: true,
-      message: 'Submission graded successfully.',
+      message: returnToStudent ? 'Submission graded and returned to the student.' : 'Submission graded successfully.',
       submission,
       grade,
     });
@@ -269,5 +396,6 @@ module.exports = {
   submitAssessment,
   getMySubmissions,
   getSubmissionsForAssessment,
+  getInstructorSubmissionQueue,
   gradeSubmission,
 };

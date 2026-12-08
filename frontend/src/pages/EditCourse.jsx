@@ -18,6 +18,7 @@ import LoadingSpinner from '../components/LoadingSpinner';
 import Modal from '../components/Modal';
 import LessonEditorModal from '../components/LessonEditorModal';
 import VideoTranscriptPlayer from '../components/VideoTranscriptPlayer';
+import QuestionBankModal from '../components/QuestionBankModal';
 import toast from 'react-hot-toast';
 import {
   HiOutlinePlus,
@@ -94,6 +95,33 @@ const EditCourse = () => {
 
   // Edit Assessment modal state
   const [editingAssessment, setEditingAssessment] = useState(null);
+  const [questionBankFor, setQuestionBankFor] = useState(null);
+  const [creatingBlank, setCreatingBlank] = useState(false);
+
+  const handleCreateBlankAssessment = async () => {
+    const title = window.prompt('Assessment title:', 'Module quiz');
+    if (!title) return;
+    const type = (window.prompt('Type — quiz, assignment or exam:', 'quiz') || 'quiz').toLowerCase();
+    try {
+      setCreatingBlank(true);
+      const { data } = await API.post('/assessments', {
+        course: id,
+        title,
+        type: ['quiz', 'assignment', 'exam'].includes(type) ? type : 'quiz',
+        duration: 30,
+        totalMarks: 20,
+        passingMarks: 8,
+        isPublished: false,
+      });
+      setAssessments((prev) => [data.assessment, ...prev]);
+      setQuestionBankFor(data.assessment);
+      toast.success('Assessment created (hidden until you publish it). Add questions now.');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Could not create the assessment.');
+    } finally {
+      setCreatingBlank(false);
+    }
+  };
   const [assessForm, setAssessForm] = useState({
     title: '',
     duration: 20,
@@ -652,6 +680,14 @@ const EditCourse = () => {
               Review, edit marks/duration, publish/unpublish, or remove assessments.
             </p>
           </div>
+          <button
+            type="button"
+            onClick={handleCreateBlankAssessment}
+            disabled={creatingBlank}
+            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold"
+          >
+            + Blank assessment
+          </button>
         </div>
 
         {assessments.length > 0 ? (
@@ -681,6 +717,13 @@ const EditCourse = () => {
                   >
                     Preview Quiz
                   </Link>
+                  <button
+                    type="button"
+                    onClick={() => setQuestionBankFor(a)}
+                    className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold"
+                  >
+                    Questions
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -990,6 +1033,8 @@ const EditCourse = () => {
           </div>
         )}
       </Modal>
+
+      <QuestionBankModal assessment={questionBankFor} onClose={() => setQuestionBankFor(null)} />
 
       {/* Edit Assessment Modal */}
       <Modal

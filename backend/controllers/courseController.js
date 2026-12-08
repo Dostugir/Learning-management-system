@@ -18,6 +18,7 @@ const Review = require('../models/Review');
 const { getPlatformSettings, notifyAdmins } = require('../utils/settingsHelper');
 const { createNotification } = require('../utils/helpers');
 const { parseTranscript } = require('../utils/transcriptParser');
+const Enrollment = require('../models/Enrollment');
 
 const normalizeListField = (val) => {
   if (Array.isArray(val)) return val.map((v) => String(v).trim()).filter(Boolean);
@@ -34,6 +35,46 @@ const normalizeListField = (val) => {
  * Shared permission and approval guard for adding, editing, or deleting
  * course modules and lessons.
  */
+/** Parses an optional ISO date for lesson scheduling; '' / null clear it. */
+const parseOptionalDate = (value) => {
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return null;
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? undefined : d;
+};
+
+const LESSON_PRIVATE_FIELDS = ['content', 'lessonInfo', 'transcriptText', 'transcriptCues', 'videoUrl', 'contentUrl', 'attachments'];
+
+/**
+ * Removes lecture material the viewer may not see yet and hides raw local
+ * video paths (students fetch a signed stream URL from /api/media instead).
+ */
+const shapeLessonForViewer = (lessonObj, { isManager, isEnrolled, protectVideos, now }) => {
+  const l = { ...lessonObj };
+  const isLocalVideo = String(l.videoUrl || l.contentUrl || '').startsWith('/media/');
+  if (isManager) return l;
+
+  let lockReason = '';
+  if (l.releaseAt && new Date(l.releaseAt) > now) lockReason = 'scheduled';
+  else if (l.availableUntil && new Date(l.availableUntil) < now) lockReason = 'expired';
+  else if (!isEnrolled && !l.isFreePreview) lockReason = 'enrollment';
+
+  if (lockReason) {
+    LESSON_PRIVATE_FIELDS.forEach((f) => {
+      l[f] = Array.isArray(l[f]) ? [] : '';
+    });
+    l.locked = true;
+    l.lockReason = lockReason;
+    return l;
+  }
+  if (isLocalVideo && protectVideos) {
+    l.videoUrl = '';
+    l.contentUrl = '';
+    l.protectedVideo = true;
+  }
+  return l;
+};
+
 const verifyModuleUploadAccess = async (req, courseId) => {
   const course = await Course.findById(courseId);
   if (!course) {
@@ -300,6 +341,17 @@ const getCourseById = async (req, res) => {
         ? await Lesson.find({ module: { $in: moduleIds } }).sort({ order: 1 })
         : [];
 
+    const viewer = req.user || null;
+    const ownerId = String(course.instructor?._id || course.instructor);
+    const isManager = Boolean(viewer && (viewer.role === 'admin' || String(viewer._id) === ownerId));
+    let isEnrolled = false;
+    if (viewer && !isManager) {
+      const enr = await Enrollment.findOne({ user: viewer._id, course: course._id });
+      isEnrolled = Boolean(enr && enr.status !== 'dropped');
+    }
+    const settings = await getPlatformSettings();
+    const shapeOpts = { isManager, isEnrolled, protectVideos: settings.enableVideoProtection, now: new Date() };
+
     const modulesWithLessons = modules.map((mod) => {
       const modObj = mod.toObject();
       modObj.lessons = lessons
@@ -308,7 +360,7 @@ const getCourseById = async (req, res) => {
           const lObj = l.toObject();
           lObj.contentUrl = lObj.contentUrl || lObj.videoUrl || '';
           lObj.videoUrl = lObj.videoUrl || lObj.contentUrl || '';
-          return lObj;
+          return shapeLessonForViewer(lObj, shapeOpts);
         });
       return modObj;
     });
@@ -690,6 +742,8 @@ const addLesson = async (req, res) => {
       duration,
       order,
       isFreePreview,
+      releaseAt,
+      availableUntil,
     } = req.body;
 
     const mod = await Module.findById(moduleId);
@@ -724,6 +778,8 @@ const addLesson = async (req, res) => {
       duration: durMins,
       order: order !== undefined ? order : count + 1,
       isFreePreview: Boolean(isFreePreview),
+      releaseAt: parseOptionalDate(releaseAt) || null,
+      availableUntil: parseOptionalDate(availableUntil) || null,
     });
 
     res.status(201).json({
@@ -756,6 +812,8 @@ const updateLesson = async (req, res) => {
       duration,
       order,
       isFreePreview,
+      releaseAt,
+      availableUntil,
     } = req.body;
 
     const lesson = await Lesson.findById(lessonId);
@@ -785,6 +843,16 @@ const updateLesson = async (req, res) => {
     if (duration !== undefined) lesson.duration = Number(duration);
     if (order !== undefined) lesson.order = order;
     if (isFreePreview !== undefined) lesson.isFreePreview = Boolean(isFreePreview);
+    const parsedRelease = parseOptionalDate(releaseAt);
+    if (parsedRelease !== undefined) {
+      const before = lesson.releaseAt ? new Date(lesson.releaseAt).getTime() : null;
+      const after = parsedRelease ? parsedRelease.getTime() : null;
+      lesson.releaseAt = parsedRelease;
+      // Re-arm the "lecture released" notification when the release time moves
+      if (before !== after) lesson.releaseNotifiedAt = null;
+    }
+    const parsedUntil = parseOptionalDate(availableUntil);
+    if (parsedUntil !== undefined) lesson.availableUntil = parsedUntil;
 
     if (transcriptText !== undefined) {
       lesson.transcriptText = transcriptText;

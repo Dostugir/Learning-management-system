@@ -48,7 +48,7 @@ const parseTranscript = (rawText = '', options = {}) => {
       .filter((c) => c.text.length > 0);
   }
 
-  const trimmed = String(rawText || '').replace(/\r\n/g, '\n').trim();
+  const trimmed = String(rawText || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim();
   if (!trimmed) return [];
 
   const lines = trimmed.split('\n');
@@ -56,6 +56,11 @@ const parseTranscript = (rawText = '', options = {}) => {
   // 1. Check SRT / VTT cue blocks (`00:00:01.000 --> 00:00:04.500`)
   const rangeCues = [];
   for (let i = 0; i < lines.length; i++) {
+    // Skip WebVTT NOTE / STYLE / REGION blocks entirely
+    if (/^(NOTE|STYLE|REGION)\b/.test(lines[i].trim())) {
+      while (i < lines.length && lines[i].trim() !== '') i++;
+      continue;
+    }
     const match = lines[i].trim().match(RANGE_LINE_RE);
     if (match) {
       const start = parseTimestampToSeconds(match[1]);
@@ -68,7 +73,8 @@ const parseTranscript = (rawText = '', options = {}) => {
         }
         j++;
       }
-      const cueText = textParts.join(' ').trim();
+      // Keep intentional line breaks; speaker tags / emphasis are formatted by the player
+      const cueText = textParts.join('\n').trim();
       if (start !== null && end !== null && cueText) {
         rangeCues.push({
           index: rangeCues.length,

@@ -22,6 +22,7 @@ import { useAuth } from '../context/AuthContext';
 import LoadingSpinner from '../components/LoadingSpinner';
 import VideoTranscriptPlayer from '../components/VideoTranscriptPlayer';
 import LessonEditorModal from '../components/LessonEditorModal';
+import LockedLectureCard from '../components/LockedLectureCard';
 import toast from 'react-hot-toast';
 import {
   HiOutlineCheckCircle,
@@ -385,7 +386,15 @@ const LearningPage = () => {
                 </div>
 
                 {/* Video & Synchronized Line-by-Line Transcript Player */}
-                <VideoTranscriptPlayer lesson={currentLesson} isDark={isDark} />
+                {currentLesson.locked ? (
+                  <LockedLectureCard
+                    lesson={currentLesson}
+                    isDark={isDark}
+                    onReleased={() => fetchClassroomData(currentLesson._id)}
+                  />
+                ) : (
+                  <VideoTranscriptPlayer lesson={currentLesson} isDark={isDark} />
+                )}
 
                 {/* Lesson Info Card */}
                 {currentLesson.lessonInfo && (
@@ -705,7 +714,11 @@ const LearningPage = () => {
                           <span className="truncate">{les.title}</span>
                         </div>
                         <span className="text-[10px] font-mono opacity-70 flex-shrink-0">
-                          {les.duration || 15}m
+                          {les.locked && les.lockReason === 'scheduled' && les.releaseAt
+                            ? `🔒 ${new Date(les.releaseAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`
+                            : les.locked
+                            ? '🔒'
+                            : `${les.duration || 15}m`}
                         </span>
                       </button>
                     );

@@ -26,7 +26,7 @@ const {
   guardVideoUpload,
   uploadLessonMediaVideo,
 } = require('../controllers/courseController');
-const { protect, authorize } = require('../middleware/auth');
+const { protect, authorize, optionalProtect } = require('../middleware/auth');
 const upload = require('../middleware/upload');
 
 const handleVideoMulter = (req, res, next) => {
@@ -43,7 +43,7 @@ const handleVideoMulter = (req, res, next) => {
 
 // Public endpoints
 router.get('/', getAllCourses);
-router.get('/:id', getCourseById);
+router.get('/:id', optionalProtect, getCourseById);
 
 // Media upload endpoint (saves raw video inside `backend/media/`)
 router.post(

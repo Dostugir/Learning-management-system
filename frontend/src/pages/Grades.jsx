@@ -84,14 +84,25 @@ const Grades = () => {
                       {sub.score} / {sub.totalMarks}
                     </td>
                     <td className="px-6 py-4">
-                      <span className={`px-2.5 py-1 text-xs font-bold rounded-lg ${
-                        isPassed ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
-                      }`}>
-                        {percentage}% {isPassed ? 'Passed' : 'Needs Review'}
-                      </span>
+                      {sub.status === 'submitted' ? (
+                        <span className="px-2.5 py-1 text-xs font-bold rounded-lg bg-amber-100 text-amber-800">
+                          Awaiting instructor review
+                        </span>
+                      ) : (
+                        <span className={`px-2.5 py-1 text-xs font-bold rounded-lg ${
+                          isPassed ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
+                        }`}>
+                          {percentage}% {sub.letterGrade ? `· ${sub.letterGrade} ` : ''}{isPassed ? 'Passed' : 'Below pass mark'}
+                        </span>
+                      )}
+                      {sub.feedback && sub.status !== 'submitted' && (
+                        <p className="text-[11px] text-gray-500 mt-1.5 max-w-xs" title={sub.feedback}>
+                          “{sub.feedback.length > 140 ? `${sub.feedback.slice(0, 140)}…` : sub.feedback}”
+                        </p>
+                      )}
                     </td>
                     <td className="px-6 py-4 uppercase text-xs font-semibold text-gray-500">
-                      {sub.status}
+                      {sub.status === 'returned' ? <span className="text-amber-700">Returned with feedback</span> : sub.status}
                     </td>
                     <td className="px-6 py-4 text-xs text-gray-400">
                       {new Date(sub.submittedAt).toLocaleDateString()}

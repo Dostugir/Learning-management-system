@@ -20,6 +20,7 @@
 import React, { createContext, useState, useEffect, useContext, useCallback } from 'react';
 import API from '../api/axios';
 import toast from 'react-hot-toast';
+import { disconnectSocket } from '../utils/socket';
 
 /* ── Create the context ────────────────────────────────────── */
 const AuthContext = createContext(null);
@@ -124,6 +125,7 @@ export const AuthProvider = ({ children }) => {
   const logout = useCallback(() => {
     localStorage.removeItem('smartlearn_token');
     localStorage.removeItem('smartlearn_user');
+    disconnectSocket();
     setToken(null);
     setUser(null);
     toast.success('Logged out successfully');

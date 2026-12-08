@@ -40,6 +40,10 @@ import AIAssignmentGrader from './pages/AIAssignmentGrader';
 
 import AdminPanel from './pages/AdminPanel';
 import AdminUsers from './pages/AdminUsers';
+import ForgotPassword from './pages/ForgotPassword';
+import ResetPassword from './pages/ResetPassword';
+import Schedule from './pages/Schedule';
+import InstructorGrading from './pages/InstructorGrading';
 
 const App = () => {
   return (
@@ -65,6 +69,8 @@ const App = () => {
           <Route path="/" element={<Home />} />
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route path="/reset-password/:token" element={<ResetPassword />} />
           <Route path="/courses" element={<CourseList />} />
           <Route path="/courses/:id" element={<CourseDetail />} />
           <Route path="/programs" element={<Programs />} />
@@ -87,6 +93,22 @@ const App = () => {
             element={
               <ProtectedRoute>
                 <Profile />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/schedule"
+            element={
+              <ProtectedRoute>
+                <Schedule />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/instructor/grading"
+            element={
+              <ProtectedRoute allowedRoles={['instructor', 'admin']}>
+                <InstructorGrading />
               </ProtectedRoute>
             }
           />

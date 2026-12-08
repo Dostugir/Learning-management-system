@@ -17,7 +17,14 @@ const Submission = require('../models/Submission');
 const Order = require('../models/Order');
 const WithdrawalRequest = require('../models/WithdrawalRequest');
 const PlatformSetting = require('../models/PlatformSetting');
-const { getPlatformSettings, SETTING_KEYS } = require('../utils/settingsHelper');
+const {
+  getPlatformSettings,
+  SETTING_KEYS,
+  NUMERIC_SETTING_KEYS,
+  TEXT_SETTING_KEYS,
+  invalidateSettingsCache,
+} = require('../utils/settingsHelper');
+const { recordAudit } = require('../utils/audit');
 const { createNotification } = require('../utils/helpers');
 
 /**
@@ -273,15 +280,43 @@ const updateAdminSettings = async (req, res) => {
     await getPlatformSettings();
     const doc = await PlatformSetting.findOne({ settingKey: 'global' });
 
+    const changed = {};
     for (const key of SETTING_KEYS) {
       if (req.body[key] !== undefined) {
         doc[key] = Boolean(req.body[key]);
+        changed[key] = doc[key];
+      }
+    }
+    for (const [key, bounds] of Object.entries(NUMERIC_SETTING_KEYS)) {
+      if (req.body[key] !== undefined) {
+        const v = Number(req.body[key]);
+        if (!Number.isFinite(v) || v < bounds.min || v > bounds.max) {
+          return res.status(400).json({
+            success: false,
+            message: `${key} must be between ${bounds.min} and ${bounds.max}.`,
+          });
+        }
+        doc[key] = v;
+        changed[key] = v;
+      }
+    }
+    for (const key of TEXT_SETTING_KEYS) {
+      if (req.body[key] !== undefined) {
+        doc[key] = String(req.body[key]).slice(0, 255);
+        changed[key] = doc[key];
       }
     }
     doc.updatedBy = req.user._id;
     await doc.save();
+    invalidateSettingsCache();
+    await recordAudit(req, 'settings.updated', {
+      entityType: 'platform_settings',
+      entityId: doc._id,
+      summary: `Changed ${Object.keys(changed).join(', ') || 'nothing'}`,
+      metadata: changed,
+    });
 
-    const updated = await getPlatformSettings();
+    const updated = await getPlatformSettings({ fresh: true });
     res.status(200).json({
       success: true,
       message: 'Platform permission toggles updated successfully.',

@@ -500,6 +500,16 @@ class BaseModel {
         return;
       }
 
+      // SQL needs IS NULL / IS NOT NULL — "= NULL" never matches
+      if (val === null) {
+        clauses.push(`\`${key}\` IS NULL`);
+        return;
+      }
+      if (val && typeof val === 'object' && Object.prototype.hasOwnProperty.call(val, '$ne') && val.$ne === null) {
+        clauses.push(`\`${key}\` IS NOT NULL`);
+        return;
+      }
+
       if (val && typeof val === 'object' && val.$in && Array.isArray(val.$in)) {
         if (val.$in.length === 0) {
           clauses.push('1 = 0');

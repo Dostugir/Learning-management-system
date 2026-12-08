@@ -12,6 +12,7 @@
 const express = require('express');
 const router = express.Router();
 const {
+  getInstructorSubmissionQueue,
   submitAssessment,
   getMySubmissions,
   getSubmissionsForAssessment,
@@ -23,6 +24,7 @@ router.use(protect);
 
 router.post('/', authorize('student'), submitAssessment);
 router.get('/my-submissions', getMySubmissions);
+router.get('/instructor/queue', authorize('instructor', 'admin'), getInstructorSubmissionQueue);
 router.get('/assessment/:assessmentId', authorize('instructor', 'admin'), getSubmissionsForAssessment);
 router.put('/grade/:submissionId', authorize('instructor', 'admin'), gradeSubmission);
 

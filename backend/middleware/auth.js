@@ -14,6 +14,8 @@
 
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const { runWithContext } = require('../utils/requestContext');
+const { getPlatformSettings } = require('../utils/settingsHelper');
 
 /**
  * Authentication middleware that protects routes by verifying
@@ -94,8 +96,26 @@ const protect = async (req, res, next) => {
      * Step 6: Attach the user to the request object so
      * downstream handlers can access the authenticated user.
      * ------------------------------------------------------- */
+    /* -------------------------------------------------------
+     * Step 6: Maintenance mode — only admins keep access
+     * ------------------------------------------------------- */
+    if (user.role !== 'admin') {
+      const settings = await getPlatformSettings();
+      if (settings.maintenanceMode) {
+        return res.status(503).json({
+          success: false,
+          maintenance: true,
+          message: settings.maintenanceMessage || 'SmartLearn is under scheduled maintenance. Please try again soon.',
+        });
+      }
+    }
+
+    /* -------------------------------------------------------
+     * Step 7: Attach the user to the request (and to the async
+     * request context used by audit / AI usage logging).
+     * ------------------------------------------------------- */
     req.user = user;
-    next();
+    return runWithContext({ user }, () => next());
   } catch (error) {
     /* -------------------------------------------------------
      * Handle specific JWT errors with user-friendly messages
@@ -176,6 +196,7 @@ const optionalProtect = async (req, res, next) => {
   } catch {
     // Public fallback when token is missing/expired
   }
+  if (req.user) return runWithContext({ user: req.user }, () => next());
   next();
 };
 

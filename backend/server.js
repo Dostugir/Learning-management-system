@@ -17,6 +17,7 @@ const helmet = require('helmet');
 const morgan = require('morgan');
 const dotenv = require('dotenv');
 const { Server } = require('socket.io');
+const jwt = require('jsonwebtoken');
 
 // Load environment variables
 dotenv.config();
@@ -25,6 +26,10 @@ dotenv.config();
 const connectDB = require('./config/db');
 connectDB();
 
+// CORS: any localhost origin in development; only CLIENT_URL(s) in production
+const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173').split(',').map((o) => o.trim());
+const corsOrigin = process.env.NODE_ENV === 'production' ? allowedOrigins : true;
+
 // Initialize Express App and HTTP Server
 const app = express();
 const server = http.createServer(app);
@@ -32,27 +37,36 @@ const server = http.createServer(app);
 // Initialize Socket.io for Real-time Notifications
 const io = new Server(server, {
   cors: {
-    origin: true,
+    origin: corsOrigin,
     methods: ['GET', 'POST'],
     credentials: true,
   },
 });
 
-// Socket.io connection handling
+// Socket.io: every socket must present a valid JWT; it is then placed in its
+// own private room (user:<id>) and a role room (role:<role>) automatically.
+const User = require('./models/User');
+const { setIO } = require('./utils/realtime');
+setIO(io);
+
+io.use(async (socket, next) => {
+  try {
+    const token = socket.handshake.auth?.token;
+    if (!token) return next(new Error('unauthorized'));
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const user = await User.findById(decoded.id);
+    if (!user || !user.isActive) return next(new Error('unauthorized'));
+    socket.data.userId = String(user._id);
+    socket.data.role = user.role;
+    return next();
+  } catch {
+    return next(new Error('unauthorized'));
+  }
+});
+
 io.on('connection', (socket) => {
-  console.log(`🔌 Client connected to Socket.io: ${socket.id}`);
-
-  // Join user room for targeted notifications
-  socket.on('join_user_room', (userId) => {
-    if (userId) {
-      socket.join(userId);
-      console.log(`User ${userId} joined their personal notification room.`);
-    }
-  });
-
-  socket.on('disconnect', () => {
-    console.log(`🔌 Client disconnected from Socket.io: ${socket.id}`);
-  });
+  socket.join(`user:${socket.data.userId}`);
+  socket.join(`role:${socket.data.role}`);
 });
 
 // Expose io instance to Express request object so controllers can emit real-time events
@@ -67,10 +81,11 @@ app.use((req, res, next) => {
 app.use(helmet({ crossOriginResourcePolicy: false })); // Allow serving uploaded assets
 app.use(
   cors({
-    origin: true, // Allow all origins (localhost:5173, 5174, etc.) in development
+    origin: corsOrigin,
     credentials: true,
   })
 );
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
@@ -78,9 +93,15 @@ if (process.env.NODE_ENV === 'development') {
   app.use(morgan('dev'));
 }
 
-// Serve uploaded static files & raw media videos (with byte-range seeking)
+// Serve uploaded static files. Lecture videos in /media are guarded: when video
+// protection is on, every byte-range request needs a short-lived signed token.
+const { mediaGuard } = require('./controllers/mediaController');
+const { apiLimiter, aiLimiter } = require('./middleware/rateLimiters');
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
-app.use('/media', express.static(path.join(__dirname, 'media'), { acceptRanges: true }));
+app.use('/media', mediaGuard, express.static(path.join(__dirname, 'media'), { acceptRanges: true }));
+
+// Global API rate limit
+app.use('/api', apiLimiter);
 
 /* ------------------------------------------------------------
  * Root & API Health Routes
@@ -114,12 +135,16 @@ app.use('/api/admin/ai', require('./ai/routes/aiAdminRoutes'));
 app.use('/api/admin', require('./routes/adminRoutes'));
 app.use('/api/settings', require('./routes/settingsRoutes'));
 app.use('/api/withdrawals', require('./routes/withdrawalRoutes'));
-app.use('/api/ai', require('./ai/routes/aiRoutes'));
+app.use('/api/ai', aiLimiter, require('./ai/routes/aiRoutes'));
 app.use('/api/orders', require('./routes/orderRoutes'));
 app.use('/api/programs', require('./routes/programRoutes'));
 app.use('/api/reviews', require('./routes/reviewRoutes'));
 app.use('/api/bookmarks', require('./routes/bookmarkRoutes'));
 app.use('/api/enterprise', require('./routes/enterpriseRoutes'));
+app.use('/api/payouts', require('./routes/payoutRoutes'));
+app.use('/api/schedule', require('./routes/scheduleRoutes'));
+app.use('/api/media', require('./routes/mediaRoutes'));
+app.use('/api/announcements', require('./routes/announcementRoutes'));
 
 /* ------------------------------------------------------------
  * 404 Handler for Undefined Routes
@@ -142,6 +167,7 @@ app.use(errorHandler);
  * ------------------------------------------------------------ */
 const PORT = process.env.PORT || 5000;
 server.listen(PORT, () => {
+  require('./utils/scheduler').startScheduler();
   console.log(`
   ==============================================================
   🚀 SmartLearn LMS Server running in ${process.env.NODE_ENV || 'development'} mode

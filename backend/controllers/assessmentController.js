@@ -13,6 +13,30 @@ const Assessment = require('../models/Assessment');
 const Question = require('../models/Question');
 const Course = require('../models/Course');
 
+const DENY = { success: false, message: 'You can only manage assessments for your own courses.' };
+
+/** True when the user is admin or the instructor who owns the course. */
+const ownsCourse = async (user, courseId) => {
+  if (user.role === 'admin') return true;
+  const course = await Course.findById(courseId);
+  return Boolean(course && String(course.instructor) === String(user._id));
+};
+
+/** Validates a question payload; returns an error message or null. */
+const validateQuestion = ({ questionText, type = 'mcq', options = [], correctAnswer = '' }) => {
+  if (!questionText || !String(questionText).trim()) return 'Question text is required.';
+  if (!['mcq', 'truefalse', 'shortanswer', 'essay'].includes(type)) return 'Unknown question type.';
+  if (type === 'mcq') {
+    const opts = Array.isArray(options) ? options.filter((o) => String(o?.text || '').trim()) : [];
+    if (opts.length < 2) return 'Multiple-choice questions need at least two options.';
+    if (opts.filter((o) => o.isCorrect).length !== 1) return 'Mark exactly one option as correct.';
+  }
+  if (type === 'truefalse' && !['true', 'false'].includes(String(correctAnswer).toLowerCase())) {
+    return 'True / false questions need the correct answer set to true or false.';
+  }
+  return null;
+};
+
 /**
  * Create a new assessment
  * @route POST /api/assessments
@@ -27,6 +51,10 @@ const createAssessment = async (req, res) => {
         success: false,
         message: 'Course ID and Assessment title are required.',
       });
+    }
+
+    if (!(await ownsCourse(req.user, course))) {
+      return res.status(403).json(DENY);
     }
 
     const assessment = await Assessment.create({
@@ -143,6 +171,10 @@ const updateAssessment = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Assessment not found.' });
     }
 
+    if (!(await ownsCourse(req.user, assessment.course))) {
+      return res.status(403).json(DENY);
+    }
+
     const { title, description, type, totalMarks, passingMarks, duration, dueDate, isPublished } = req.body;
 
     if (title) assessment.title = title;
@@ -177,10 +209,14 @@ const updateAssessment = async (req, res) => {
  */
 const deleteAssessment = async (req, res) => {
   try {
-    const assessment = await Assessment.findByIdAndDelete(req.params.id);
-    if (!assessment) {
+    const existing = await Assessment.findById(req.params.id);
+    if (!existing) {
       return res.status(404).json({ success: false, message: 'Assessment not found.' });
     }
+    if (!(await ownsCourse(req.user, existing.course))) {
+      return res.status(403).json(DENY);
+    }
+    await Assessment.findByIdAndDelete(req.params.id);
 
     await Question.deleteMany({ assessment: req.params.id });
 
@@ -210,6 +246,13 @@ const addQuestion = async (req, res) => {
     const assessment = await Assessment.findById(assessmentId);
     if (!assessment) {
       return res.status(404).json({ success: false, message: 'Assessment not found.' });
+    }
+    if (!(await ownsCourse(req.user, assessment.course))) {
+      return res.status(403).json(DENY);
+    }
+    const invalid = validateQuestion(req.body);
+    if (invalid) {
+      return res.status(400).json({ success: false, message: invalid });
     }
 
     const count = await Question.countDocuments({ assessment: assessmentId });
@@ -252,8 +295,21 @@ const updateQuestion = async (req, res) => {
     if (!question) {
       return res.status(404).json({ success: false, message: 'Question not found.' });
     }
+    const parent = await Assessment.findById(question.assessment);
+    if (!parent || !(await ownsCourse(req.user, parent.course))) {
+      return res.status(403).json(DENY);
+    }
 
     const { questionText, type, options, correctAnswer, marks, explanation, order } = req.body;
+    const invalid = validateQuestion({
+      questionText: questionText ?? question.questionText,
+      type: type ?? question.type,
+      options: options ?? question.options,
+      correctAnswer: correctAnswer ?? question.correctAnswer,
+    });
+    if (invalid) {
+      return res.status(400).json({ success: false, message: invalid });
+    }
 
     if (questionText) question.questionText = questionText;
     if (type) question.type = type;
@@ -286,10 +342,15 @@ const updateQuestion = async (req, res) => {
  */
 const deleteQuestion = async (req, res) => {
   try {
-    const question = await Question.findByIdAndDelete(req.params.questionId);
+    const question = await Question.findById(req.params.questionId);
     if (!question) {
       return res.status(404).json({ success: false, message: 'Question not found.' });
     }
+    const parent = await Assessment.findById(question.assessment);
+    if (!parent || !(await ownsCourse(req.user, parent.course))) {
+      return res.status(403).json(DENY);
+    }
+    await Question.findByIdAndDelete(req.params.questionId);
 
     res.status(200).json({
       success: true,

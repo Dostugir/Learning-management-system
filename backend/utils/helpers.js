@@ -11,6 +11,7 @@
  */
 
 const Notification = require('../models/Notification');
+const { emitToUser } = require('./realtime');
 
 /**
  * Creates a new notification record in the database.
@@ -43,6 +44,17 @@ const createNotification = async (userId, title, message, type = 'info', link = 
       message,
       type,
       link,
+    });
+
+    // Live push to the user's private Socket.io room (no-op when offline)
+    emitToUser(userId, 'notification:new', {
+      _id: notification._id,
+      title,
+      message,
+      type,
+      link,
+      isRead: false,
+      createdAt: notification.createdAt || new Date(),
     });
 
     return notification;
@@ -158,7 +170,27 @@ const paginateResults = async (query, page = 1, limit = 10) => {
   };
 };
 
+/**
+ * Letter grade on the Bangladesh UGC uniform grading scale.
+ * @param {number} percentage 0–100
+ * @returns {string}
+ */
+const computeLetterGrade = (percentage) => {
+  const p = Number(percentage) || 0;
+  if (p >= 80) return 'A+';
+  if (p >= 75) return 'A';
+  if (p >= 70) return 'A-';
+  if (p >= 65) return 'B+';
+  if (p >= 60) return 'B';
+  if (p >= 55) return 'B-';
+  if (p >= 50) return 'C+';
+  if (p >= 45) return 'C';
+  if (p >= 40) return 'D';
+  return 'F';
+};
+
 module.exports = {
+  computeLetterGrade,
   createNotification,
   calculatePercentage,
   generateCertificateNumber,

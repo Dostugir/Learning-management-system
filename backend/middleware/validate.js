@@ -1,0 +1,79 @@
+/**
+ * SmartLearn LMS - Request validation rules (express-validator)
+ */
+const { body, param, validationResult } = require('express-validator');
+
+const handleValidation = (req, res, next) => {
+  const result = validationResult(req);
+  if (result.isEmpty()) return next();
+  const errors = result.array().map((e) => ({ field: e.path, message: e.msg }));
+  return res.status(400).json({ success: false, message: errors[0].message, errors });
+};
+
+const strongPassword = (field = 'password') =>
+  body(field)
+    .isString()
+    .isLength({ min: 8, max: 128 })
+    .withMessage('Password must be 8–128 characters.')
+    .matches(/[A-Za-z]/)
+    .withMessage('Password must contain at least one letter.')
+    .matches(/\d/)
+    .withMessage('Password must contain at least one number.');
+
+const rules = {
+  register: [
+    body('firstName').trim().isLength({ min: 1, max: 100 }).withMessage('First name is required.'),
+    body('lastName').trim().isLength({ min: 1, max: 100 }).withMessage('Last name is required.'),
+    body('email').trim().isEmail().withMessage('A valid email address is required.').normalizeEmail({ gmail_remove_dots: false }),
+    strongPassword(),
+    body('role').optional().isIn(['student', 'instructor']).withMessage('Role must be student or instructor.'),
+    handleValidation,
+  ],
+  login: [
+    body('email').trim().isEmail().withMessage('A valid email address is required.').normalizeEmail({ gmail_remove_dots: false }),
+    body('password').isString().isLength({ min: 1, max: 128 }).withMessage('Password is required.'),
+    handleValidation,
+  ],
+  forgotPassword: [
+    body('email').trim().isEmail().withMessage('A valid email address is required.').normalizeEmail({ gmail_remove_dots: false }),
+    handleValidation,
+  ],
+  resetPassword: [
+    param('token').isHexadecimal().isLength({ min: 64, max: 64 }).withMessage('Invalid reset link.'),
+    strongPassword(),
+    handleValidation,
+  ],
+  changePassword: [
+    body('currentPassword').isString().isLength({ min: 1 }).withMessage('Current password is required.'),
+    strongPassword('newPassword'),
+    handleValidation,
+  ],
+  lectureSession: [
+    body('courseId').optional().isString().isLength({ min: 10, max: 36 }),
+    body('title').trim().isLength({ min: 3, max: 255 }).withMessage('Session title must be 3–255 characters.'),
+    body('startAt').isISO8601().withMessage('Start time must be a valid date/time.'),
+    body('durationMinutes').optional().isInt({ min: 10, max: 480 }).withMessage('Duration must be 10–480 minutes.'),
+    body('sessionType').optional().isIn(['live', 'premiere', 'office_hours']),
+    body('meetingUrl')
+      .optional({ checkFalsy: true })
+      .isURL({ protocols: ['http', 'https'], require_protocol: true })
+      .withMessage('Meeting link must be a full http(s) URL.'),
+    body('repeatWeeks').optional().isInt({ min: 1, max: 16 }).withMessage('Repeat must be 1–16 weeks.'),
+    handleValidation,
+  ],
+  payoutRequest: [
+    body('amount').isFloat({ gt: 0, max: 1000000 }).withMessage('Enter a valid payout amount.'),
+    body('method').isIn(['bkash', 'nagad', 'bank']).withMessage('Choose bKash, Nagad or bank transfer.'),
+    body('accountRef').trim().isLength({ min: 5, max: 120 }).withMessage('Account number / reference is required.'),
+    handleValidation,
+  ],
+  announcement: [
+    body('title').trim().isLength({ min: 3, max: 255 }).withMessage('Title must be 3–255 characters.'),
+    body('message').trim().isLength({ min: 3, max: 4000 }).withMessage('Message must be 3–4000 characters.'),
+    body('audience').optional().isIn(['all', 'student', 'instructor', 'admin', 'course']),
+    body('priority').optional().isIn(['info', 'success', 'warning', 'error']),
+    handleValidation,
+  ],
+};
+
+module.exports = { rules, handleValidation };

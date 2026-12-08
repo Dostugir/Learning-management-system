@@ -9,7 +9,16 @@
  * @module controllers/authController
  */
 
+const crypto = require('crypto');
 const User = require('../models/User');
+const PasswordResetToken = require('../models/PasswordResetToken');
+const { getPlatformSettings } = require('../utils/settingsHelper');
+const { sendMail, isMailConfigured } = require('../utils/mailer');
+const { recordAudit, clientIp } = require('../utils/audit');
+
+const LOCK_MINUTES = 15;
+const RESET_TOKEN_MINUTES = 30;
+const hashToken = (raw) => crypto.createHash('sha256').update(String(raw)).digest('hex');
 
 /**
  * Register a new user
@@ -28,6 +37,14 @@ const register = async (req, res) => {
     }
 
     // Check if user already exists
+    const settings = await getPlatformSettings();
+    if (!settings.allowRegistration) {
+      return res.status(403).json({
+        success: false,
+        message: 'New registrations are currently closed by the Admin.',
+      });
+    }
+
     const existingUser = await User.findOne({ email: email.toLowerCase() });
     if (existingUser) {
       return res.status(400).json({
@@ -110,14 +127,54 @@ const login = async (req, res) => {
       });
     }
 
-    // Compare password using model instance method
-    const isMatch = await user.comparePassword(password);
-    if (!isMatch) {
-      return res.status(401).json({
+    // Temporary lockout after repeated failed attempts (brute-force protection)
+    if (user.lockedUntil && new Date(user.lockedUntil) > new Date()) {
+      const mins = Math.ceil((new Date(user.lockedUntil) - new Date()) / 60000);
+      return res.status(423).json({
         success: false,
-        message: 'Invalid email or password credentials.',
+        message: `Too many failed attempts. Account locked for ${mins} more minute(s).`,
       });
     }
+
+    const settings = await getPlatformSettings();
+    if (settings.maintenanceMode && user.role !== 'admin') {
+      return res.status(503).json({
+        success: false,
+        maintenance: true,
+        message: settings.maintenanceMessage || 'SmartLearn is under scheduled maintenance. Please try again soon.',
+      });
+    }
+
+    const isMatch = await user.comparePassword(password);
+    if (!isMatch) {
+      const attempts = Number(user.failedLoginAttempts || 0) + 1;
+      user.failedLoginAttempts = attempts;
+      const maxAttempts = settings.maxLoginAttempts || 5;
+      if (attempts >= maxAttempts) {
+        user.lockedUntil = new Date(Date.now() + LOCK_MINUTES * 60000);
+        user.failedLoginAttempts = 0;
+        await user.save();
+        await recordAudit({ headers: req.headers, ip: req.ip, user }, 'auth.lockout', {
+          entityType: 'user',
+          entityId: user._id,
+          summary: `${user.email} locked for ${LOCK_MINUTES} min after ${maxAttempts} failed logins`,
+        });
+        return res.status(423).json({
+          success: false,
+          message: `Too many failed attempts. Account locked for ${LOCK_MINUTES} minutes.`,
+        });
+      }
+      await user.save();
+      return res.status(401).json({
+        success: false,
+        message: `Invalid email or password credentials. ${maxAttempts - attempts} attempt(s) left.`,
+      });
+    }
+
+    user.failedLoginAttempts = 0;
+    user.lockedUntil = null;
+    user.lastLoginAt = new Date();
+    await user.save();
 
     const token = user.generateAuthToken();
 
@@ -281,7 +338,98 @@ const changePassword = async (req, res) => {
   }
 };
 
+/**
+ * Request a password reset link
+ * @route POST /api/auth/forgot-password
+ * @access Public
+ * Always answers 200 so the endpoint cannot be used to discover accounts.
+ */
+const forgotPassword = async (req, res) => {
+  try {
+    const email = String(req.body.email || '').toLowerCase().trim();
+    const generic = {
+      success: true,
+      message: 'If an account exists for that email, a password reset link has been sent.',
+    };
+    const user = email ? await User.findOne({ email }) : null;
+    if (!user || !user.isActive) {
+      return res.status(200).json(generic);
+    }
+
+    // Invalidate older unused tokens for this user
+    const older = await PasswordResetToken.find({ user: user._id, usedAt: null });
+    await Promise.all(
+      older.map((t) => {
+        t.usedAt = new Date();
+        return t.save();
+      })
+    );
+
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    await PasswordResetToken.create({
+      user: user._id,
+      tokenHash: hashToken(rawToken),
+      expiresAt: new Date(Date.now() + RESET_TOKEN_MINUTES * 60000),
+      requestIp: clientIp(req),
+    });
+
+    const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
+    const resetUrl = `${clientUrl}/reset-password/${rawToken}`;
+    await sendMail({
+      to: user.email,
+      subject: 'Reset your SmartLearn password',
+      text: `Hi ${user.firstName},\n\nUse this link within ${RESET_TOKEN_MINUTES} minutes to set a new password:\n${resetUrl}\n\nIf you did not request this, ignore this email.`,
+      html: `<p>Hi ${user.firstName},</p><p>Use the button below within ${RESET_TOKEN_MINUTES} minutes to set a new password.</p><p><a href="${resetUrl}" style="background:#0f766e;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none">Reset password</a></p><p>If you did not request this, you can ignore this email.</p>`,
+    });
+
+    // In local development without SMTP, hand the link back so the flow can be tested.
+    if (process.env.NODE_ENV !== 'production' && !isMailConfigured()) {
+      return res.status(200).json({ ...generic, devResetUrl: resetUrl });
+    }
+    return res.status(200).json(generic);
+  } catch (error) {
+    console.error('Error in forgotPassword:', error);
+    res.status(500).json({ success: false, message: 'Could not start password reset.' });
+  }
+};
+
+/**
+ * Set a new password with a reset token
+ * @route POST /api/auth/reset-password/:token
+ * @access Public
+ */
+const resetPassword = async (req, res) => {
+  try {
+    const { password } = req.body;
+    const record = await PasswordResetToken.findOne({ tokenHash: hashToken(req.params.token) });
+    if (!record || record.usedAt || new Date(record.expiresAt) < new Date()) {
+      return res.status(400).json({ success: false, message: 'This reset link is invalid or has expired.' });
+    }
+    const user = await User.findById(record.user).select('+password');
+    if (!user) {
+      return res.status(400).json({ success: false, message: 'This reset link is invalid or has expired.' });
+    }
+    user.password = password;
+    user.failedLoginAttempts = 0;
+    user.lockedUntil = null;
+    await user.save();
+    record.usedAt = new Date();
+    await record.save();
+    await recordAudit({ headers: req.headers, ip: req.ip, user }, 'auth.password_reset', {
+      entityType: 'user',
+      entityId: user._id,
+      summary: `Password reset via email link for ${user.email}`,
+    });
+    res.status(200).json({ success: true, message: 'Password updated. You can now sign in.' });
+  } catch (error) {
+    console.error('Error in resetPassword:', error);
+    res.status(500).json({ success: false, message: 'Could not reset password.' });
+  }
+};
+
 module.exports = {
+  forgotPassword,
+  resetPassword,
   register,
   login,
   getMe,

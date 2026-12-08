@@ -486,9 +486,166 @@ const tableSchemas = [
     CONSTRAINT fk_ai_cap_provider FOREIGN KEY (preferredProviderId) REFERENCES ai_providers(_id) ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT fk_ai_cap_updater FOREIGN KEY (updatedBy) REFERENCES users(_id) ON DELETE SET NULL ON UPDATE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  // ───────────────────────── 25. INSTRUCTOR_PAYOUTS ─────────────────────────
+  `CREATE TABLE IF NOT EXISTS instructor_payouts (
+    _id VARCHAR(36) PRIMARY KEY,
+    instructor VARCHAR(36) NOT NULL,
+    amount DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+    method ENUM('bkash', 'nagad', 'bank') DEFAULT 'bkash',
+    accountRef VARCHAR(120) NOT NULL,
+    status ENUM('requested', 'approved', 'paid', 'rejected') DEFAULT 'requested',
+    adminNote TEXT,
+    payoutReference VARCHAR(120) DEFAULT '',
+    processedBy VARCHAR(36) NULL,
+    processedAt DATETIME NULL,
+    paidAt DATETIME NULL,
+    createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_payout_instructor (instructor),
+    INDEX idx_payout_status (status),
+    CONSTRAINT fk_payout_instructor FOREIGN KEY (instructor) REFERENCES users(_id) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT fk_payout_processor FOREIGN KEY (processedBy) REFERENCES users(_id) ON DELETE SET NULL ON UPDATE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  // ───────────────────────── 26. PASSWORD_RESET_TOKENS ─────────────────────────
+  `CREATE TABLE IF NOT EXISTS password_reset_tokens (
+    _id VARCHAR(36) PRIMARY KEY,
+    \`user\` VARCHAR(36) NOT NULL,
+    tokenHash VARCHAR(255) NOT NULL UNIQUE,
+    expiresAt DATETIME NOT NULL,
+    usedAt DATETIME NULL,
+    requestIp VARCHAR(45) DEFAULT '',
+    createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_prt_user (\`user\`),
+    CONSTRAINT fk_prt_user FOREIGN KEY (\`user\`) REFERENCES users(_id) ON DELETE CASCADE ON UPDATE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  // ───────────────────────── 27. AUDIT_LOGS ─────────────────────────
+  `CREATE TABLE IF NOT EXISTS audit_logs (
+    _id VARCHAR(36) PRIMARY KEY,
+    actor VARCHAR(36) NULL,
+    action VARCHAR(80) NOT NULL,
+    entityType VARCHAR(60) DEFAULT '',
+    entityId VARCHAR(36) DEFAULT '',
+    summary VARCHAR(255) DEFAULT '',
+    metadata LONGTEXT,
+    ipAddress VARCHAR(45) DEFAULT '',
+    createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_audit_actor (actor),
+    INDEX idx_audit_action (action),
+    INDEX idx_audit_created (createdAt),
+    CONSTRAINT fk_audit_actor FOREIGN KEY (actor) REFERENCES users(_id) ON DELETE SET NULL ON UPDATE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  // ───────────────────────── 28. AI_USAGE_LOGS ─────────────────────────
+  `CREATE TABLE IF NOT EXISTS ai_usage_logs (
+    _id VARCHAR(36) PRIMARY KEY,
+    \`user\` VARCHAR(36) NULL,
+    capabilityKey VARCHAR(80) NOT NULL,
+    provider VARCHAR(36) NULL,
+    providerName VARCHAR(120) DEFAULT '',
+    modelName VARCHAR(120) DEFAULT '',
+    promptChars INT DEFAULT 0,
+    responseChars INT DEFAULT 0,
+    latencyMs INT DEFAULT 0,
+    usedFallback TINYINT(1) DEFAULT 0,
+    status VARCHAR(20) DEFAULT 'ok',
+    errorMessage TEXT,
+    createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_aiu_user (\`user\`),
+    INDEX idx_aiu_cap (capabilityKey),
+    INDEX idx_aiu_created (createdAt),
+    CONSTRAINT fk_aiu_user FOREIGN KEY (\`user\`) REFERENCES users(_id) ON DELETE SET NULL ON UPDATE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  // ───────────────────────── 29. LECTURE_SESSIONS (scheduled live / premiere lectures) ─────────────────────────
+  `CREATE TABLE IF NOT EXISTS lecture_sessions (
+    _id VARCHAR(36) PRIMARY KEY,
+    course VARCHAR(36) NOT NULL,
+    lesson VARCHAR(36) NULL,
+    instructor VARCHAR(36) NOT NULL,
+    title VARCHAR(255) NOT NULL,
+    description TEXT,
+    sessionType ENUM('live', 'premiere', 'office_hours') DEFAULT 'live',
+    startAt DATETIME NOT NULL,
+    durationMinutes INT DEFAULT 60,
+    meetingUrl VARCHAR(500) DEFAULT '',
+    status ENUM('scheduled', 'live', 'completed', 'cancelled') DEFAULT 'scheduled',
+    seriesId VARCHAR(36) NULL,
+    recordingLesson VARCHAR(36) NULL,
+    reminderSentAt DATETIME NULL,
+    createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_ls_course (course),
+    INDEX idx_ls_start (startAt),
+    INDEX idx_ls_instructor (instructor),
+    CONSTRAINT fk_ls_course FOREIGN KEY (course) REFERENCES courses(_id) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT fk_ls_lesson FOREIGN KEY (lesson) REFERENCES lessons(_id) ON DELETE SET NULL ON UPDATE CASCADE,
+    CONSTRAINT fk_ls_instructor FOREIGN KEY (instructor) REFERENCES users(_id) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT fk_ls_recording FOREIGN KEY (recordingLesson) REFERENCES lessons(_id) ON DELETE SET NULL ON UPDATE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  // ───────────────────────── 30. ANNOUNCEMENTS (admin / instructor broadcasts) ─────────────────────────
+  `CREATE TABLE IF NOT EXISTS announcements (
+    _id VARCHAR(36) PRIMARY KEY,
+    author VARCHAR(36) NULL,
+    course VARCHAR(36) NULL,
+    audience ENUM('all', 'student', 'instructor', 'admin', 'course') DEFAULT 'all',
+    title VARCHAR(255) NOT NULL,
+    message TEXT NOT NULL,
+    priority ENUM('info', 'success', 'warning', 'error') DEFAULT 'info',
+    recipientCount INT DEFAULT 0,
+    createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_ann_created (createdAt),
+    CONSTRAINT fk_ann_author FOREIGN KEY (author) REFERENCES users(_id) ON DELETE SET NULL ON UPDATE CASCADE,
+    CONSTRAINT fk_ann_course FOREIGN KEY (course) REFERENCES courses(_id) ON DELETE CASCADE ON UPDATE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  // ───────────────────────── 31. MEDIA_ACCESS_LOGS (video protection telemetry) ─────────────────────────
+  `CREATE TABLE IF NOT EXISTS media_access_logs (
+    _id VARCHAR(36) PRIMARY KEY,
+    \`user\` VARCHAR(36) NULL,
+    lesson VARCHAR(36) NULL,
+    event VARCHAR(40) NOT NULL DEFAULT 'token_issued',
+    ipAddress VARCHAR(45) DEFAULT '',
+    userAgent VARCHAR(255) DEFAULT '',
+    detail VARCHAR(255) DEFAULT '',
+    createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_mal_user (\`user\`),
+    INDEX idx_mal_lesson (lesson),
+    INDEX idx_mal_event (event),
+    INDEX idx_mal_created (createdAt),
+    CONSTRAINT fk_mal_user FOREIGN KEY (\`user\`) REFERENCES users(_id) ON DELETE SET NULL ON UPDATE CASCADE,
+    CONSTRAINT fk_mal_lesson FOREIGN KEY (lesson) REFERENCES lessons(_id) ON DELETE SET NULL ON UPDATE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
 ];
 
 const columnPatches = [
+  // v2: lecture release scheduling
+  { table: 'lessons', column: 'releaseAt', sql: 'ALTER TABLE `lessons` ADD COLUMN `releaseAt` DATETIME NULL;' },
+  { table: 'lessons', column: 'availableUntil', sql: 'ALTER TABLE `lessons` ADD COLUMN `availableUntil` DATETIME NULL;' },
+  { table: 'lessons', column: 'releaseNotifiedAt', sql: 'ALTER TABLE `lessons` ADD COLUMN `releaseNotifiedAt` DATETIME NULL;' },
+  // v2: account security
+  { table: 'users', column: 'failedLoginAttempts', sql: 'ALTER TABLE `users` ADD COLUMN `failedLoginAttempts` INT DEFAULT 0;' },
+  { table: 'users', column: 'lockedUntil', sql: 'ALTER TABLE `users` ADD COLUMN `lockedUntil` DATETIME NULL;' },
+  { table: 'users', column: 'lastLoginAt', sql: 'ALTER TABLE `users` ADD COLUMN `lastLoginAt` DATETIME NULL;' },
+  // v2: admin controls
+  { table: 'platform_settings', column: 'allowRegistration', sql: 'ALTER TABLE `platform_settings` ADD COLUMN `allowRegistration` TINYINT(1) DEFAULT 1;' },
+  { table: 'platform_settings', column: 'maintenanceMode', sql: 'ALTER TABLE `platform_settings` ADD COLUMN `maintenanceMode` TINYINT(1) DEFAULT 0;' },
+  { table: 'platform_settings', column: 'maintenanceMessage', sql: 'ALTER TABLE `platform_settings` ADD COLUMN `maintenanceMessage` VARCHAR(255) DEFAULT \'\';' },
+  { table: 'platform_settings', column: 'enableVideoProtection', sql: 'ALTER TABLE `platform_settings` ADD COLUMN `enableVideoProtection` TINYINT(1) DEFAULT 1;' },
+  { table: 'platform_settings', column: 'enableVideoWatermark', sql: 'ALTER TABLE `platform_settings` ADD COLUMN `enableVideoWatermark` TINYINT(1) DEFAULT 1;' },
+  { table: 'platform_settings', column: 'pauseVideoOnTabSwitch', sql: 'ALTER TABLE `platform_settings` ADD COLUMN `pauseVideoOnTabSwitch` TINYINT(1) DEFAULT 1;' },
+  { table: 'platform_settings', column: 'streamTokenMinutes', sql: 'ALTER TABLE `platform_settings` ADD COLUMN `streamTokenMinutes` INT DEFAULT 15;' },
+  { table: 'platform_settings', column: 'maxLoginAttempts', sql: 'ALTER TABLE `platform_settings` ADD COLUMN `maxLoginAttempts` INT DEFAULT 5;' },
+  { table: 'platform_settings', column: 'minPayoutAmount', sql: 'ALTER TABLE `platform_settings` ADD COLUMN `minPayoutAmount` DECIMAL(10,2) DEFAULT 10.00;' },
+  { table: 'platform_settings', column: 'allowLectureScheduling', sql: 'ALTER TABLE `platform_settings` ADD COLUMN `allowLectureScheduling` TINYINT(1) DEFAULT 1;' },
   { table: 'modules', column: 'description', sql: 'ALTER TABLE \`modules\` ADD COLUMN \`description\` TEXT;' },
   { table: 'users', column: 'walletBalance', sql: 'ALTER TABLE \`users\` ADD COLUMN \`walletBalance\` DECIMAL(10,2) DEFAULT 0.00;' },
   { table: 'users', column: 'canCreateCourse', sql: 'ALTER TABLE \`users\` ADD COLUMN \`canCreateCourse\` TINYINT(1) DEFAULT 1;' },
@@ -586,6 +743,14 @@ const initMySQL = async () => {
       connectionLimit: 15,
       queueLimit: 0,
       decimalNumbers: true,
+      // Store and read every DATETIME as UTC so scheduled lectures, token expiry
+      // and release times compare correctly regardless of the server's local zone.
+      timezone: 'Z',
+    });
+
+    // Make CURRENT_TIMESTAMP defaults UTC as well (matches the ORM's UTC writes).
+    pool.pool.on('connection', (rawConn) => {
+      rawConn.query("SET time_zone = '+00:00'");
     });
 
     const conn = await pool.getConnection();
@@ -649,7 +814,7 @@ const initMySQL = async () => {
       }
     }
 
-    console.log('📗 All 24 MySQL tables with FK/PK constraints verified/initialized.');
+    console.log(`📗 All ${tableSchemas.length} MySQL tables with FK/PK constraints verified/initialized.`);
 
     return pool;
   } catch (error) {

@@ -74,8 +74,40 @@ body {
   }
 
   .btn-outline {
-    @apply inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg border border-surface-border bg-white hover:bg-surface-sand text-dark-900 font-semibold text-sm transition-colors;
+    @apply inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg border border-surface-border bg-white hover:bg-surface-sand text-dark-900 font-semibold text-sm transition-colors disabled:opacity-50;
   }
+
+  .input-field {
+    @apply block w-full rounded-lg border border-surface-border bg-white px-3 py-2 text-dark-900 placeholder:text-dark-400 focus:outline-none focus:ring-2 focus:ring-primary-500/30 focus:border-primary-500 disabled:bg-surface-canvas;
+  }
+}
+
+/* ── Protected lecture player ─────────────────────────────── */
+.protected-media {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.protected-media video::-internal-media-controls-download-button {
+  display: none;
+}
+.protected-media video::-webkit-media-controls-enclosure {
+  overflow: hidden;
+}
+@media print {
+  .protected-media {
+    display: none !important;
+  }
+}
+@keyframes watermark-drift {
+  0% { transform: translate(4%, 6%); }
+  25% { transform: translate(52%, 18%); }
+  50% { transform: translate(38%, 72%); }
+  75% { transform: translate(6%, 58%); }
+  100% { transform: translate(4%, 6%); }
+}
+.watermark-drift {
+  animation: watermark-drift 38s linear infinite;
 }
 
 .scrollbar-hide::-webkit-scrollbar {

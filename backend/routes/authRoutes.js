@@ -12,6 +12,8 @@
 const express = require('express');
 const router = express.Router();
 const {
+  forgotPassword,
+  resetPassword,
   register,
   login,
   getMe,
@@ -19,15 +21,19 @@ const {
   changePassword,
 } = require('../controllers/authController');
 const { protect } = require('../middleware/auth');
+const { rules } = require('../middleware/validate');
+const { authLimiter, passwordResetLimiter } = require('../middleware/rateLimiters');
 
-// Public routes
-router.post('/register', register);
-router.post('/login', login);
+// Public routes (rate limited + validated)
+router.post('/register', authLimiter, rules.register, register);
+router.post('/login', authLimiter, rules.login, login);
+router.post('/forgot-password', passwordResetLimiter, rules.forgotPassword, forgotPassword);
+router.post('/reset-password/:token', passwordResetLimiter, rules.resetPassword, resetPassword);
 
 // Protected routes (requires valid JWT token)
 router.get('/me', protect, getMe);
 router.get('/profile', protect, getMe);
 router.put('/profile', protect, updateProfile);
-router.put('/change-password', protect, changePassword);
+router.put('/change-password', protect, rules.changePassword, changePassword);
 
 module.exports = router;

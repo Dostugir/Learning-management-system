@@ -14,7 +14,9 @@
  *   4. Notifications Popover & User Account Dropdown
  */
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
+import toast from 'react-hot-toast';
+import { useLiveEvent } from '../utils/socket';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import API from '../api/axios';
@@ -40,6 +42,8 @@ import {
   HiOutlineArrowRight,
   HiOutlineBookmark,
   HiOutlinePlusCircle,
+  HiOutlineCalendar,
+  HiOutlineClipboardCheck,
 } from 'react-icons/hi';
 
 const EXPLORE_SUBJECTS = [
@@ -230,6 +234,15 @@ const Navbar = () => {
     fetchNotifs();
   }, [isAuthenticated, location.pathname]);
 
+  // Live push: new notifications arrive over Socket.io without a page refresh
+  const onLiveNotification = useCallback((n) => {
+    setNotifications((prev) => [n, ...prev.filter((p) => p._id !== n._id)].slice(0, 5));
+    setUnreadCount((c) => c + 1);
+    const show = n.type === 'error' ? toast.error : n.type === 'success' ? toast.success : toast;
+    show(`${n.title}: ${n.message}`, { duration: 5000, id: n._id });
+  }, []);
+  useLiveEvent(isAuthenticated, 'notification:new', onLiveNotification);
+
   const handleMarkAllRead = async () => {
     try {
       await API.put('/notifications/read-all');
@@ -301,6 +314,12 @@ const Navbar = () => {
           label: 'Grades & Credentials',
           desc: 'Quiz results & earned certificates',
           icon: HiOutlineBadgeCheck,
+        },
+        {
+          to: '/schedule',
+          label: 'Lecture Schedule',
+          desc: 'Live classes, premieres & releases',
+          icon: HiOutlineCalendar,
         }
       );
     }
@@ -327,9 +346,21 @@ const Navbar = () => {
         },
         {
           to: '/instructor/earnings',
-          label: 'Earnings Ledger',
-          desc: '80% revenue split & sales analytics',
+          label: 'Earnings & Payouts',
+          desc: '80% revenue split, balance & payouts',
           icon: HiOutlineCurrencyDollar,
+        },
+        {
+          to: '/instructor/grading',
+          label: 'Grading Queue',
+          desc: 'Review written answers & return feedback',
+          icon: HiOutlineClipboardCheck,
+        },
+        {
+          to: '/schedule',
+          label: 'Lecture Scheduler',
+          desc: 'Plan live classes & release dates',
+          icon: HiOutlineCalendar,
         }
       );
     }
@@ -337,9 +368,15 @@ const Navbar = () => {
       links.push(
         {
           to: '/admin',
-          label: 'Admin Analytics',
-          desc: 'Platform metrics & team inquiries',
+          label: 'Admin Control Center',
+          desc: 'Approvals, payouts, security & audit',
           icon: HiOutlineCog,
+        },
+        {
+          to: '/schedule',
+          label: 'Lecture Schedule',
+          desc: 'All scheduled sessions & releases',
+          icon: HiOutlineCalendar,
         },
         {
           to: '/admin/users',

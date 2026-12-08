@@ -15,6 +15,7 @@ const {
   decideWithdrawalAdmin,
 } = require('../controllers/withdrawalController');
 const { protect, authorize } = require('../middleware/auth');
+const { auditRoute } = require('../utils/audit');
 
 router.use(protect);
 
@@ -22,7 +23,17 @@ router.post('/', authorize('student'), requestWithdrawal);
 router.get('/my-requests', authorize('student'), getMyWithdrawals);
 router.get('/instructor', authorize('instructor', 'admin'), getInstructorWithdrawals);
 router.get('/admin', authorize('admin'), getAdminWithdrawals);
-router.put('/:id/instructor-decision', authorize('instructor', 'admin'), decideWithdrawalInstructor);
-router.put('/:id/admin-decision', authorize('admin'), decideWithdrawalAdmin);
+router.put(
+  '/:id/instructor-decision',
+  authorize('instructor', 'admin'),
+  auditRoute('withdrawal.instructor_decided', 'withdrawal', ['decision', 'note']),
+  decideWithdrawalInstructor
+);
+router.put(
+  '/:id/admin-decision',
+  authorize('admin'),
+  auditRoute('withdrawal.admin_decided', 'withdrawal', ['decision', 'note']),
+  decideWithdrawalAdmin
+);
 
 module.exports = router;

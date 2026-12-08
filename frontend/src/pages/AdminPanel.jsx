@@ -5,11 +5,22 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import API from '../api/axios';
 import StatCard from '../components/StatCard';
 import LoadingSpinner from '../components/LoadingSpinner';
 import AdminAIManager from '../components/AdminAIManager';
+import {
+  OperationsTab,
+  PayoutsTab,
+  AuditTab,
+  AIUsageTab,
+  SecurityTab,
+  AnnouncementsTab,
+  ReportsTab,
+  AdvancedSettings,
+  InquiryStatusSelect,
+} from '../components/admin/AdminControlTabs';
 import toast from 'react-hot-toast';
 import {
   HiOutlineUserGroup,
@@ -25,6 +36,13 @@ import {
   HiOutlineRefresh,
   HiOutlineShieldCheck,
   HiOutlineSparkles,
+  HiOutlineCash,
+  HiOutlineClipboardList,
+  HiOutlineChartBar,
+  HiOutlineLockClosed,
+  HiOutlineSpeakerphone,
+  HiOutlineDocumentDownload,
+  HiOutlineViewGrid,
 } from 'react-icons/hi';
 
 const SWITCH_DEFINITIONS = [
@@ -63,6 +81,37 @@ const SWITCH_DEFINITIONS = [
     title: 'Two-Step Withdrawal (Instructor -> Admin)',
     desc: 'Notifies both Instructor and Admin; requires Instructor acceptance first before Admin can allow refund back to student.',
   },
+  {
+    key: 'allowRegistration',
+    title: 'Allow New Registrations',
+    desc: 'Turn OFF to close sign-ups (existing users can still sign in).',
+  },
+  {
+    key: 'allowLectureScheduling',
+    title: 'Allow Lecture Scheduling',
+    desc: 'Instructors can schedule live classes, premieres and office hours with reminders.',
+  },
+  {
+    key: 'enableVideoProtection',
+    title: 'Protect Lecture Videos',
+    desc: 'Videos stream only through short-lived signed links for enrolled users; direct downloads are refused.',
+  },
+  {
+    key: 'enableVideoWatermark',
+    title: 'Viewer Watermark on Videos',
+    desc: 'Overlays a moving watermark with the viewer’s name, email and ID to deter screen recording.',
+  },
+  {
+    key: 'pauseVideoOnTabSwitch',
+    title: 'Pause Video on Tab Switch',
+    desc: 'Pauses and blurs the lecture when the learner leaves the tab or window (common capture-tool behaviour).',
+  },
+  {
+    key: 'maintenanceMode',
+    title: 'Maintenance Mode',
+    desc: 'Blocks sign-in and API use for everyone except admins; shows the maintenance message.',
+    danger: true,
+  },
 ];
 
 const AdminPanel = () => {
@@ -74,7 +123,12 @@ const AdminPanel = () => {
   const [popularCourses, setPopularCourses] = useState([]);
   const [inquiries, setInquiries] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState('switches');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [activeTab, setActiveTabState] = useState(searchParams.get('tab') || 'operations');
+  const setActiveTab = (tab) => {
+    setActiveTabState(tab);
+    setSearchParams(tab === 'operations' ? {} : { tab }, { replace: true });
+  };
   const [savingSwitch, setSavingSwitch] = useState(null);
   const [busyId, setBusyId] = useState(null);
 
@@ -247,7 +301,8 @@ const AdminPanel = () => {
       {/* Navigation Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-surface-border pb-3">
         {[
-          { id: 'switches', label: 'Dynamic ON/OFF Switches', icon: HiOutlineCog },
+          { id: 'operations', label: 'Operations', icon: HiOutlineViewGrid },
+          { id: 'switches', label: 'Settings & Switches', icon: HiOutlineCog },
           {
             id: 'courses',
             label: `Course Creation Approvals (${pendingCourses.length})`,
@@ -266,7 +321,13 @@ const AdminPanel = () => {
             icon: HiOutlineShieldCheck,
             badge: pendingAdminWithdrawals.length,
           },
+          { id: 'payouts', label: 'Payouts', icon: HiOutlineCash },
           { id: 'ai', label: 'AI Models, Keys & Agents', icon: HiOutlineSparkles },
+          { id: 'ai-usage', label: 'AI Usage', icon: HiOutlineChartBar },
+          { id: 'security', label: 'Security & Video', icon: HiOutlineLockClosed },
+          { id: 'audit', label: 'Audit Trail', icon: HiOutlineClipboardList },
+          { id: 'announcements', label: 'Announcements', icon: HiOutlineSpeakerphone },
+          { id: 'reports', label: 'Reports', icon: HiOutlineDocumentDownload },
           { id: 'overview', label: 'Analytics & Inquiries', icon: HiOutlineAcademicCap },
         ].map((t) => {
           const Icon = t.icon;
@@ -319,7 +380,13 @@ const AdminPanel = () => {
                 <div
                   key={sw.key}
                   className={`p-4 rounded-xl border flex items-center justify-between gap-4 transition ${
-                    isOn ? 'border-emerald-200 bg-emerald-50/30' : 'border-rose-200 bg-rose-50/30'
+                    sw.danger
+                      ? isOn
+                        ? 'border-rose-300 bg-rose-50'
+                        : 'border-surface-border bg-surface-canvas/50'
+                      : isOn
+                      ? 'border-emerald-200 bg-emerald-50/30'
+                      : 'border-rose-200 bg-rose-50/30'
                   }`}
                 >
                   <div>
@@ -355,8 +422,21 @@ const AdminPanel = () => {
               );
             })}
           </div>
+
+          <div className="pt-5 border-t border-surface-border">
+            <h3 className="text-sm font-bold text-dark-900 mb-3">Limits & messages</h3>
+            <AdvancedSettings settings={settings} onSaved={setSettings} />
+          </div>
         </div>
       )}
+
+      {activeTab === 'operations' && <OperationsTab onJump={setActiveTab} />}
+      {activeTab === 'payouts' && <PayoutsTab />}
+      {activeTab === 'ai-usage' && <AIUsageTab />}
+      {activeTab === 'security' && <SecurityTab />}
+      {activeTab === 'audit' && <AuditTab />}
+      {activeTab === 'announcements' && <AnnouncementsTab courses={courses} />}
+      {activeTab === 'reports' && <ReportsTab />}
 
       {/* TAB 2: COURSE CREATION APPROVAL QUEUE */}
       {activeTab === 'courses' && (
@@ -751,6 +831,7 @@ const AdminPanel = () => {
                           {inq.teamSize}
                         </span>
                       </div>
+                      <InquiryStatusSelect inquiry={inq} onChanged={fetchAdminData} />
                       <p className="text-dark-600">
                         {inq.fullName} — <span className="font-mono">{inq.workEmail}</span>
                       </p>

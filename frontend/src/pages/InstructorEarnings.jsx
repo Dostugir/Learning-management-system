@@ -8,6 +8,7 @@ import React, { useState, useEffect } from 'react';
 import API from '../api/axios';
 import StatCard from '../components/StatCard';
 import LoadingSpinner from '../components/LoadingSpinner';
+import PayoutPanel from '../components/PayoutPanel';
 import toast from 'react-hot-toast';
 import {
   HiOutlineCurrencyDollar,
@@ -47,7 +48,7 @@ const InstructorEarnings = () => {
   }, []);
 
   const handlePayout = () => {
-    toast.success('Payout request submitted! Transfer will process within 24 hours.');
+    document.getElementById('payouts')?.scrollIntoView({ behavior: 'smooth' });
   };
 
   const handleWithdrawalDecision = async (withdrawalId, decision) => {
@@ -96,7 +97,7 @@ const InstructorEarnings = () => {
           className="inline-flex items-center gap-2 px-6 py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-lg shadow-emerald-500/25 transition"
         >
           <HiOutlineCurrencyDollar className="w-5 h-5" />
-          <span>Request Payout / Withdrawal</span>
+          <span>Request Payout</span>
         </button>
       </div>
 
@@ -127,6 +128,8 @@ const InstructorEarnings = () => {
           color="indigo"
         />
       </div>
+
+      <PayoutPanel />
 
       {/* Student Withdrawal Requests Section */}
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">

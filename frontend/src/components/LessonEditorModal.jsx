@@ -17,7 +17,50 @@ import {
   isYouTubeUrl,
 } from '../utils/mediaTranscript';
 import toast from 'react-hot-toast';
-import { HiOutlineUpload, HiOutlineFilm } from 'react-icons/hi';
+import { HiOutlineUpload, HiOutlineFilm, HiOutlineCalendar } from 'react-icons/hi';
+
+/** ISO / Date → value for <input type="datetime-local"> in the viewer's zone */
+const toLocalInput = (value) => {
+  if (!value) return '';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+const fromLocalInput = (value) => (value ? new Date(value).toISOString() : null);
+
+/** Lesson-editor preview of a local upload through a signed, short-lived link */
+const SignedPreview = ({ path }) => {
+  const [src, setSrc] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let cancelled = false;
+    setSrc('');
+    setError('');
+    if (!path.startsWith('/media/')) {
+      setSrc(resolveMediaUrl(path));
+      return undefined;
+    }
+    API.get(`/media/preview-token?file=${encodeURIComponent(path.split('/').pop())}`)
+      .then(({ data }) => !cancelled && setSrc(resolveMediaUrl(data.streamUrl)))
+      .catch((err) => !cancelled && setError(err.response?.data?.message || 'Preview unavailable.'));
+    return () => {
+      cancelled = true;
+    };
+  }, [path]);
+  if (error) return <p className="text-[11px] text-rose-700">{error}</p>;
+  if (!src) return <p className="text-[11px] text-gray-500">Preparing secure preview…</p>;
+  return (
+    <video
+      src={src}
+      controls
+      controlsList="nodownload"
+      disablePictureInPicture
+      onContextMenu={(e) => e.preventDefault()}
+      className="w-full max-h-40 rounded-lg bg-black border border-gray-200"
+    />
+  );
+};
 
 const EMPTY_FORM = {
   title: '',
@@ -29,6 +72,8 @@ const EMPTY_FORM = {
   duration: 15,
   durationSeconds: 0,
   isFreePreview: false,
+  releaseAt: '',
+  availableUntil: '',
 };
 
 const probeVideoDuration = (file) =>
@@ -81,6 +126,8 @@ const LessonEditorModal = ({
         duration: lesson.duration || 15,
         durationSeconds: (lesson.duration || 0) * 60,
         isFreePreview: Boolean(lesson.isFreePreview),
+        releaseAt: toLocalInput(lesson.releaseAt),
+        availableUntil: toLocalInput(lesson.availableUntil),
       });
     } else {
       setForm(EMPTY_FORM);
@@ -145,16 +192,25 @@ const LessonEditorModal = ({
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!form.title.trim() || uploadingVideo) return;
+    if (form.releaseAt && form.availableUntil && new Date(form.availableUntil) <= new Date(form.releaseAt)) {
+      toast.error('“Available until” must be after the release time.');
+      return;
+    }
+    const payload = {
+      ...form,
+      releaseAt: fromLocalInput(form.releaseAt),
+      availableUntil: fromLocalInput(form.availableUntil),
+    };
 
     try {
       setSaving(true);
       let savedLesson = null;
       if (isEditing) {
-        const { data } = await API.put(`/courses/lessons/${lesson._id}`, form);
+        const { data } = await API.put(`/courses/lessons/${lesson._id}`, payload);
         savedLesson = data.lesson;
         toast.success('Lesson updated!');
       } else {
-        const { data } = await API.post(`/courses/modules/${moduleId}/lessons`, form);
+        const { data } = await API.post(`/courses/modules/${moduleId}/lessons`, payload);
         savedLesson = data.lesson;
         toast.success('Lesson created!');
       }
@@ -266,13 +322,7 @@ const LessonEditorModal = ({
               />
             </div>
 
-            {form.contentUrl && !isYouTubeUrl(form.contentUrl) && (
-              <video
-                src={resolveMediaUrl(form.contentUrl)}
-                controls
-                className="w-full max-h-40 rounded-lg bg-black border border-gray-200"
-              />
-            )}
+            {form.contentUrl && !isYouTubeUrl(form.contentUrl) && <SignedPreview path={form.contentUrl} />}
 
             {/* Transcript Input + File Import */}
             <div className="pt-2 border-t border-gray-200 space-y-2">
@@ -362,6 +412,37 @@ const LessonEditorModal = ({
           />
           <span>Make this unit available as a Free Syllabus Preview</span>
         </label>
+
+        <fieldset className="p-3.5 rounded-xl bg-gray-50 border border-gray-200 space-y-2">
+          <legend className="px-1 text-xs font-bold text-gray-700 uppercase flex items-center gap-1.5">
+            <HiOutlineCalendar className="w-4 h-4 text-primary-600" />
+            <span>Release schedule (optional)</span>
+          </legend>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block">
+              <span className="block text-[11px] font-bold text-gray-600 uppercase mb-1">Release at</span>
+              <input
+                type="datetime-local"
+                value={form.releaseAt}
+                onChange={(e) => setForm({ ...form, releaseAt: e.target.value })}
+                className="w-full px-3 py-2 border bg-white rounded-xl text-xs outline-none"
+              />
+            </label>
+            <label className="block">
+              <span className="block text-[11px] font-bold text-gray-600 uppercase mb-1">Available until</span>
+              <input
+                type="datetime-local"
+                value={form.availableUntil}
+                onChange={(e) => setForm({ ...form, availableUntil: e.target.value })}
+                className="w-full px-3 py-2 border bg-white rounded-xl text-xs outline-none"
+              />
+            </label>
+          </div>
+          <p className="text-[11px] text-gray-500">
+            Students see the lecture locked with a countdown until the release time; enrolled students are notified the
+            moment it unlocks. Leave both empty to publish immediately with no end date.
+          </p>
+        </fieldset>
 
         <button
           type="submit"

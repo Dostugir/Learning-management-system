@@ -17,6 +17,16 @@ const DEFAULT_SETTINGS = {
   requireAdminPaymentApproval: true,
   allowStudentWithdrawals: true,
   requireTwoStepWithdrawalApproval: true,
+  allowRegistration: true,
+  maintenanceMode: false,
+  enableVideoProtection: true,
+  enableVideoWatermark: true,
+  pauseVideoOnTabSwitch: true,
+  allowLectureScheduling: true,
+  maintenanceMessage: '',
+  streamTokenMinutes: 15,
+  maxLoginAttempts: 5,
+  minPayoutAmount: 10,
 };
 
 const SETTING_KEYS = [
@@ -27,12 +37,38 @@ const SETTING_KEYS = [
   'requireAdminPaymentApproval',
   'allowStudentWithdrawals',
   'requireTwoStepWithdrawalApproval',
+  'allowRegistration',
+  'maintenanceMode',
+  'enableVideoProtection',
+  'enableVideoWatermark',
+  'pauseVideoOnTabSwitch',
+  'allowLectureScheduling',
 ];
+
+// Non-boolean admin settings with their validation bounds
+const NUMERIC_SETTING_KEYS = {
+  streamTokenMinutes: { min: 2, max: 240 },
+  maxLoginAttempts: { min: 3, max: 20 },
+  minPayoutAmount: { min: 0, max: 100000 },
+};
+const TEXT_SETTING_KEYS = ['maintenanceMessage'];
+
+let settingsCache = null;
+let settingsCacheAt = 0;
+const SETTINGS_CACHE_MS = 15000;
+
+const invalidateSettingsCache = () => {
+  settingsCache = null;
+  settingsCacheAt = 0;
+};
 
 /**
  * Return normalized singleton platform settings, auto-creating defaults if absent.
  */
-const getPlatformSettings = async () => {
+const getPlatformSettings = async ({ fresh = false } = {}) => {
+  if (!fresh && settingsCache && Date.now() - settingsCacheAt < SETTINGS_CACHE_MS) {
+    return { ...settingsCache };
+  }
   let doc = await PlatformSetting.findOne({ settingKey: 'global' });
 
   if (!doc) {
@@ -52,10 +88,19 @@ const getPlatformSettings = async () => {
   };
 
   for (const key of SETTING_KEYS) {
-    normalized[key] = doc?.[key] === undefined ? DEFAULT_SETTINGS[key] : Boolean(doc[key]);
+    normalized[key] = doc?.[key] === undefined || doc?.[key] === null ? DEFAULT_SETTINGS[key] : Boolean(doc[key]);
+  }
+  for (const key of Object.keys(NUMERIC_SETTING_KEYS)) {
+    const v = Number(doc?.[key]);
+    normalized[key] = Number.isFinite(v) && doc?.[key] !== null ? v : DEFAULT_SETTINGS[key];
+  }
+  for (const key of TEXT_SETTING_KEYS) {
+    normalized[key] = doc?.[key] ? String(doc[key]) : DEFAULT_SETTINGS[key];
   }
 
-  return normalized;
+  settingsCache = normalized;
+  settingsCacheAt = Date.now();
+  return { ...normalized };
 };
 
 /**
@@ -79,6 +124,9 @@ const notifyAdmins = async (title, message, type = 'info', link = '/admin') => {
 module.exports = {
   DEFAULT_SETTINGS,
   SETTING_KEYS,
+  NUMERIC_SETTING_KEYS,
+  TEXT_SETTING_KEYS,
+  invalidateSettingsCache,
   getPlatformSettings,
   notifyAdmins,
 };

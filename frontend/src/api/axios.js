@@ -13,7 +13,8 @@ import axios from 'axios';
 
 /* ── Create the shared instance ────────────────────────────── */
 const API = axios.create({
-  baseURL: 'http://localhost:5000/api',
+  // Override per environment with VITE_API_URL (e.g. https://api.example.com/api)
+  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:5000/api',
   headers: {
     'Content-Type': 'application/json',
   },
