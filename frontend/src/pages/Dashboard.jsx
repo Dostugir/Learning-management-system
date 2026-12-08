@@ -715,12 +715,20 @@ const Dashboard = () => {
                         {c.enrollmentCount || 0} learners • ${c.price || 0}
                       </p>
                     </div>
-                    <Link
-                      to={`/edit-course/${c._id}`}
-                      className="w-full py-2 bg-surface-canvas hover:bg-surface-sand text-dark-800 font-semibold rounded-lg text-xs text-center border border-surface-border transition"
-                    >
-                      Edit Syllabus &amp; AI Quizzes
-                    </Link>
+                    <div className="flex gap-2">
+                      <Link
+                        to={`/course/${c._id}/learn`}
+                        className="flex-1 py-2 bg-primary-600 hover:bg-primary-700 text-white font-semibold rounded-lg text-xs text-center transition"
+                      >
+                        Watch Videos
+                      </Link>
+                      <Link
+                        to={`/edit-course/${c._id}`}
+                        className="flex-1 py-2 bg-surface-canvas hover:bg-surface-sand text-dark-800 font-semibold rounded-lg text-xs text-center border border-surface-border transition"
+                      >
+                        Edit All
+                      </Link>
+                    </div>
                   </div>
                 ))}
               </div>

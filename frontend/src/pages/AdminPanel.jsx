@@ -441,10 +441,16 @@ const AdminPanel = () => {
                     </button>
                   )}
                   <Link
-                    to={`/edit-course/${c._id}`}
-                    className="px-3 py-2 rounded-lg border border-surface-border text-xs font-semibold text-dark-700 hover:bg-surface-canvas"
+                    to={`/course/${c._id}/learn`}
+                    className="px-3 py-2 rounded-lg bg-primary-50 border border-primary-200 text-xs font-bold text-primary-700 hover:bg-primary-100"
                   >
-                    Inspect
+                    Watch Videos
+                  </Link>
+                  <Link
+                    to={`/edit-course/${c._id}`}
+                    className="px-3 py-2 rounded-lg border border-surface-border text-xs font-bold text-dark-800 hover:bg-surface-canvas"
+                  >
+                    Edit All
                   </Link>
                 </div>
               </div>

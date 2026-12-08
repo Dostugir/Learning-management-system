@@ -1,67 +1,87 @@
 /**
  * ============================================================
- * SmartLearn LMS - EditCourse Page
+ * SmartLearn LMS - EditCourse Studio (Lecturer & Admin)
  * ============================================================
- * 
- * Instructor curriculum builder:
- * - Module and lesson management
- * - AI Quiz Generation (Generates questions automatically from lessons)
- * 
- * @page
+ *
+ * Full-control curriculum & media editor:
+ * - Edit Course Metadata (title, description, price, category, outcomes, skills, etc.)
+ * - Add / Edit / Reorder / Delete Modules
+ * - Add / Edit / Watch / Delete Lessons (raw media upload, synced transcripts, info & notes)
+ * - View / Edit / Publish / Delete Course Quizzes & AI Quiz Generation
  */
 
 import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import API from '../api/axios';
 import { useAuth } from '../context/AuthContext';
 import LoadingSpinner from '../components/LoadingSpinner';
 import Modal from '../components/Modal';
-import { parseTranscriptClient, resolveMediaUrl, isYouTubeUrl } from '../utils/mediaTranscript';
+import LessonEditorModal from '../components/LessonEditorModal';
+import VideoTranscriptPlayer from '../components/VideoTranscriptPlayer';
 import toast from 'react-hot-toast';
 import {
   HiOutlinePlus,
   HiOutlineTrash,
   HiOutlineSparkles,
-  HiOutlineDocumentText,
   HiOutlineBookOpen,
   HiOutlinePencilAlt,
-  HiOutlineUpload,
-  HiOutlineFilm,
+  HiOutlinePlay,
+  HiOutlineEye,
+  HiOutlineClipboardCheck,
 } from 'react-icons/hi';
 
-const EMPTY_LESSON_FORM = {
-  title: '',
-  contentType: 'text',
-  content: '',
-  lessonInfo: '',
-  transcriptText: '',
-  contentUrl: '',
-  duration: 15,
-  durationSeconds: 0,
-  isFreePreview: false,
-};
+const CATEGORIES = [
+  'Web Development',
+  'Artificial Intelligence',
+  'Computer Science',
+  'Data Science',
+  'Cyber Security',
+  'Business & Leadership',
+];
 
 const EditCourse = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user, isAdmin } = useAuth();
 
   const [course, setCourse] = useState(null);
+  const [assessments, setAssessments] = useState([]);
   const [settings, setSettings] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  // New module modal state
+  // Course metadata modal state
+  const [courseInfoModalOpen, setCourseInfoModalOpen] = useState(false);
+  const [courseInfoForm, setCourseInfoForm] = useState({
+    title: '',
+    description: '',
+    category: 'Web Development',
+    price: 0,
+    thumbnail: '',
+    level: 'Introductory',
+    durationWeeks: 4,
+    effortHours: 5,
+    language: 'English',
+    institutionName: 'SmartLearn Faculty',
+    credentialType: 'Course',
+    learningOutcomes: '',
+    skills: '',
+    auditAvailable: true,
+  });
+  const [savingCourseInfo, setSavingCourseInfo] = useState(false);
+
+  // Add / Edit module modal state
   const [moduleModalOpen, setModuleModalOpen] = useState(false);
-  const [newModuleTitle, setNewModuleTitle] = useState('');
+  const [editingModuleId, setEditingModuleId] = useState(null);
+  const [moduleForm, setModuleForm] = useState({ title: '', description: '', order: 1 });
 
   // Add / Edit lesson modal state
   const [lessonModalOpen, setLessonModalOpen] = useState(false);
   const [selectedModuleId, setSelectedModuleId] = useState(null);
-  const [editingLessonId, setEditingLessonId] = useState(null);
-  const [lessonForm, setLessonForm] = useState(EMPTY_LESSON_FORM);
-  const [uploadingVideo, setUploadingVideo] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState(0);
-  const [uploadedFileName, setUploadedFileName] = useState('');
+  const [editingLessonObj, setEditingLessonObj] = useState(null);
+
+  // Video & Transcript Preview modal state
+  const [previewLesson, setPreviewLesson] = useState(null);
 
   // AI Quiz Generator modal state
   const [quizModalOpen, setQuizModalOpen] = useState(false);
@@ -72,15 +92,43 @@ const EditCourse = () => {
   });
   const [generatingQuiz, setGeneratingQuiz] = useState(false);
 
+  // Edit Assessment modal state
+  const [editingAssessment, setEditingAssessment] = useState(null);
+  const [assessForm, setAssessForm] = useState({
+    title: '',
+    duration: 20,
+    totalMarks: 25,
+    passingMarks: 12,
+    isPublished: true,
+  });
+
   const fetchCourse = async () => {
     try {
       setLoading(true);
-      const [courseRes, setRes] = await Promise.all([
+      const [courseRes, assessRes, setRes] = await Promise.all([
         API.get(`/courses/${id}`),
+        API.get(`/assessments/course/${id}`).catch(() => ({ data: { assessments: [] } })),
         API.get('/settings').catch(() => ({ data: { settings: null } })),
       ]);
-      setCourse(courseRes.data.course);
+      const crs = courseRes.data.course;
+      setCourse(crs);
+      setAssessments(assessRes.data?.assessments || []);
       setSettings(setRes.data?.settings || null);
+
+      const editLessonParam = searchParams.get('editLesson');
+      if (editLessonParam && crs?.modules) {
+        for (const mod of crs.modules) {
+          const found = (mod.lessons || []).find((l) => l._id === editLessonParam);
+          if (found) {
+            setSelectedModuleId(mod._id);
+            setEditingLessonObj(found);
+            setLessonModalOpen(true);
+            searchParams.delete('editLesson');
+            setSearchParams(searchParams, { replace: true });
+            break;
+          }
+        }
+      }
     } catch (err) {
       toast.error('Failed to load course details.');
     } finally {
@@ -100,18 +148,89 @@ const EditCourse = () => {
     course?.approvalStatus !== 'approved';
   const moduleUploadLocked = moduleGlobalOff || moduleUserOff || awaitingCourseApproval;
 
-  const handleAddModule = async (e) => {
-    e.preventDefault();
-    if (!newModuleTitle || moduleUploadLocked) return;
+  const openEditCourseInfo = () => {
+    if (!course) return;
+    setCourseInfoForm({
+      title: course.title || '',
+      description: course.description || '',
+      category: course.category || 'Web Development',
+      price: course.price ?? 0,
+      thumbnail: course.thumbnail || '',
+      level: course.level || 'Introductory',
+      durationWeeks: course.durationWeeks || 4,
+      effortHours: course.effortHours || 5,
+      language: course.language || 'English',
+      institutionName: course.institutionName || 'SmartLearn Faculty',
+      credentialType: course.credentialType || 'Course',
+      learningOutcomes: Array.isArray(course.learningOutcomes)
+        ? course.learningOutcomes.join('\n')
+        : course.learningOutcomes || '',
+      skills: Array.isArray(course.skills) ? course.skills.join(', ') : course.skills || '',
+      auditAvailable: course.auditAvailable !== false,
+    });
+    setCourseInfoModalOpen(true);
+  };
 
+  const handleSaveCourseInfo = async (e) => {
+    e.preventDefault();
     try {
-      await API.post(`/courses/${id}/modules`, { title: newModuleTitle });
-      toast.success('Module added!');
-      setNewModuleTitle('');
-      setModuleModalOpen(false);
+      setSavingCourseInfo(true);
+      await API.put(`/courses/${id}`, courseInfoForm);
+      toast.success('Course details updated!');
+      setCourseInfoModalOpen(false);
       fetchCourse();
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to add module.');
+      toast.error(err.response?.data?.message || 'Failed to update course details.');
+    } finally {
+      setSavingCourseInfo(false);
+    }
+  };
+
+  const openAddModuleModal = () => {
+    setEditingModuleId(null);
+    setModuleForm({
+      title: '',
+      description: '',
+      order: (course?.modules?.length || 0) + 1,
+    });
+    setModuleModalOpen(true);
+  };
+
+  const openEditModuleModal = (mod) => {
+    setEditingModuleId(mod._id);
+    setModuleForm({
+      title: mod.title || '',
+      description: mod.description || '',
+      order: mod.order ?? 1,
+    });
+    setModuleModalOpen(true);
+  };
+
+  const handleSaveModule = async (e) => {
+    e.preventDefault();
+    if (!moduleForm.title.trim() || moduleUploadLocked) return;
+
+    try {
+      if (editingModuleId) {
+        await API.put(`/courses/modules/${editingModuleId}`, {
+          title: moduleForm.title.trim(),
+          description: moduleForm.description,
+          order: Number(moduleForm.order),
+        });
+        toast.success('Module updated!');
+      } else {
+        await API.post(`/courses/${id}/modules`, {
+          title: moduleForm.title.trim(),
+          description: moduleForm.description,
+          order: Number(moduleForm.order),
+        });
+        toast.success('Module added!');
+      }
+      setModuleModalOpen(false);
+      setEditingModuleId(null);
+      fetchCourse();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to save module.');
     }
   };
 
@@ -129,126 +248,14 @@ const EditCourse = () => {
 
   const openAddLessonModal = (moduleId) => {
     setSelectedModuleId(moduleId);
-    setEditingLessonId(null);
-    setLessonForm(EMPTY_LESSON_FORM);
-    setUploadProgress(0);
-    setUploadedFileName('');
+    setEditingLessonObj(null);
     setLessonModalOpen(true);
   };
 
   const openEditLessonModal = (moduleId, lesson) => {
     setSelectedModuleId(moduleId);
-    setEditingLessonId(lesson._id);
-    setLessonForm({
-      title: lesson.title || '',
-      contentType: lesson.contentType || 'text',
-      content: lesson.content || '',
-      lessonInfo: lesson.lessonInfo || '',
-      transcriptText: lesson.transcriptText || '',
-      contentUrl: lesson.contentUrl || lesson.videoUrl || '',
-      duration: lesson.duration || 15,
-      durationSeconds: (lesson.duration || 0) * 60,
-      isFreePreview: Boolean(lesson.isFreePreview),
-    });
-    setUploadProgress(0);
-    setUploadedFileName('');
+    setEditingLessonObj(lesson);
     setLessonModalOpen(true);
-  };
-
-  const probeVideoDuration = (file) =>
-    new Promise((resolve) => {
-      try {
-        const tempUrl = URL.createObjectURL(file);
-        const vid = document.createElement('video');
-        vid.preload = 'metadata';
-        vid.onloadedmetadata = () => {
-          const sec = Number.isFinite(vid.duration) ? Math.round(vid.duration) : 0;
-          URL.revokeObjectURL(tempUrl);
-          resolve(sec);
-        };
-        vid.onerror = () => {
-          URL.revokeObjectURL(tempUrl);
-          resolve(0);
-        };
-        vid.src = tempUrl;
-      } catch {
-        resolve(0);
-      }
-    });
-
-  const handleRawVideoUpload = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const detectedSec = await probeVideoDuration(file);
-    const formData = new FormData();
-    formData.append('video', file);
-
-    try {
-      setUploadingVideo(true);
-      setUploadProgress(5);
-      const { data } = await API.post(`/courses/media/upload-video?courseId=${id}`, formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-        onUploadProgress: (evt) => {
-          if (evt.total) {
-            setUploadProgress(Math.min(100, Math.round((evt.loaded / evt.total) * 100)));
-          }
-        },
-      });
-      setLessonForm((prev) => ({
-        ...prev,
-        contentType: 'video',
-        contentUrl: data.videoUrl,
-        durationSeconds: detectedSec || prev.durationSeconds,
-        duration: detectedSec > 0 ? Math.max(1, Math.round(detectedSec / 60)) : prev.duration,
-      }));
-      setUploadedFileName(file.name);
-      toast.success(data.message || 'Raw video uploaded to media folder!');
-    } catch (err) {
-      toast.error(err.response?.data?.message || 'Raw video upload failed.');
-      setUploadProgress(0);
-    } finally {
-      setUploadingVideo(false);
-    }
-  };
-
-  const handleTranscriptFileUpload = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const cues = parseTranscriptClient(
-        text,
-        lessonForm.durationSeconds || Number(lessonForm.duration || 10) * 60
-      );
-      setLessonForm((prev) => ({ ...prev, transcriptText: text }));
-      toast.success(`Loaded "${file.name}" (${cues.length} transcript lines detected).`);
-    } catch {
-      toast.error('Could not read transcript file.');
-    }
-  };
-
-  const handleSaveLesson = async (e) => {
-    e.preventDefault();
-    if (!lessonForm.title || !selectedModuleId || moduleUploadLocked || uploadingVideo) return;
-
-    try {
-      if (editingLessonId) {
-        await API.put(`/courses/lessons/${editingLessonId}`, lessonForm);
-        toast.success('Lesson updated!');
-      } else {
-        await API.post(`/courses/modules/${selectedModuleId}/lessons`, lessonForm);
-        toast.success('Lesson created!');
-      }
-      setLessonModalOpen(false);
-      setEditingLessonId(null);
-      setLessonForm(EMPTY_LESSON_FORM);
-      setUploadProgress(0);
-      setUploadedFileName('');
-      fetchCourse();
-    } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to save lesson.');
-    }
   };
 
   const handleDeleteLesson = async (lessonId) => {
@@ -277,8 +284,6 @@ const EditCourse = () => {
     e.preventDefault();
     try {
       setGeneratingQuiz(true);
-
-      // 1. Create a parent assessment record
       const assessRes = await API.post('/assessments', {
         course: id,
         title: quizForm.title,
@@ -288,22 +293,44 @@ const EditCourse = () => {
         duration: quizForm.count * 5,
       });
 
-      const newAssessmentId = assessRes.data.assessment._id;
-
-      // 2. Call AI endpoint to auto-generate and save questions
       await API.post('/ai/generate-quiz', {
         courseId: id,
-        assessmentId: newAssessmentId,
+        assessmentId: assessRes.data.assessment._id,
         count: quizForm.count,
         difficulty: quizForm.difficulty,
       });
 
-      toast.success('🎉 AI generated and saved quiz questions successfully!');
+      toast.success('AI generated and saved quiz questions successfully!');
       setQuizModalOpen(false);
+      fetchCourse();
     } catch (err) {
-      toast.error('Failed to generate AI quiz.');
+      toast.error(err.response?.data?.message || 'Failed to generate AI quiz.');
     } finally {
       setGeneratingQuiz(false);
+    }
+  };
+
+  const handleSaveAssessment = async (e) => {
+    e.preventDefault();
+    if (!editingAssessment) return;
+    try {
+      await API.put(`/assessments/${editingAssessment._id}`, assessForm);
+      toast.success('Assessment updated!');
+      setEditingAssessment(null);
+      fetchCourse();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to update assessment.');
+    }
+  };
+
+  const handleDeleteAssessment = async (assessmentId) => {
+    if (!window.confirm('Delete this quiz/assessment and its questions?')) return;
+    try {
+      await API.delete(`/assessments/${assessmentId}`);
+      toast.success('Assessment deleted.');
+      fetchCourse();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to delete assessment.');
     }
   };
 
@@ -339,13 +366,13 @@ const EditCourse = () => {
   }
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center pb-6 border-b border-gray-200 gap-4 mb-6">
+      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center pb-6 border-b border-gray-200 gap-4">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-bold uppercase tracking-wider text-blue-600 bg-blue-50 px-2.5 py-1 rounded-md">
-              Course Editor
+              {isAdmin ? 'Admin Full Course Editor' : 'Lecturer Course Editor'}
             </span>
             <span
               className={`text-xs font-bold uppercase px-2.5 py-1 rounded-md ${
@@ -372,10 +399,30 @@ const EditCourse = () => {
                 : 'Admin Approved'}
             </span>
           </div>
-          <h1 className="text-3xl font-black text-gray-900 mt-2">{course?.title}</h1>
+          <h1 className="text-3xl font-black text-gray-900 mt-2">{course.title}</h1>
+          <p className="text-xs text-gray-500 mt-1">
+            {course.category} • {course.level} • ${course.price || 0} • {course.modules?.length || 0} modules
+          </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Link
+            to={`/course/${id}/learn`}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs shadow-sm transition"
+          >
+            <HiOutlinePlay className="w-4 h-4" />
+            <span>Watch Videos &amp; Classroom</span>
+          </Link>
+
+          <button
+            type="button"
+            onClick={openEditCourseInfo}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white hover:bg-gray-50 text-gray-800 border border-gray-300 font-bold text-xs shadow-sm transition"
+          >
+            <HiOutlinePencilAlt className="w-4 h-4" />
+            <span>Edit Course Info</span>
+          </button>
+
           <button
             type="button"
             disabled={course.status !== 'published' && awaitingCourseApproval}
@@ -388,8 +435,9 @@ const EditCourse = () => {
           >
             {course.status === 'published' ? 'Move to Draft' : 'Publish Course'}
           </button>
-          {/* AI Quiz Generator Trigger */}
+
           <button
+            type="button"
             onClick={() => setQuizModalOpen(true)}
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white font-bold text-xs shadow-md transition"
           >
@@ -398,8 +446,9 @@ const EditCourse = () => {
           </button>
 
           <button
+            type="button"
             disabled={moduleUploadLocked}
-            onClick={() => setModuleModalOpen(true)}
+            onClick={openAddModuleModal}
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-md transition disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <HiOutlinePlus className="w-4 h-4" />
@@ -411,7 +460,7 @@ const EditCourse = () => {
       {/* Dynamic Permission / Admin Approval Lock Banner */}
       {moduleUploadLocked && (
         <div
-          className={`mb-6 p-4 rounded-2xl border flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 text-xs ${
+          className={`p-4 rounded-2xl border flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 text-xs ${
             course.approvalStatus === 'rejected' || moduleUserOff || moduleGlobalOff
               ? 'bg-rose-50 border-rose-200 text-rose-800'
               : 'bg-amber-50 border-amber-200 text-amber-900'
@@ -434,7 +483,7 @@ const EditCourse = () => {
                 ? 'Contact Admin to re-enable your Module Upload permission.'
                 : course.approvalStatus === 'rejected'
                 ? course.approvalNote || 'Update course details and re-submit for Admin acceptance.'
-                : 'Course creation requires Admin approval first. Once Admin accepts this course, Add Module and Add Lesson controls will unlock automatically.'}
+                : 'Course creation requires Admin approval first. Once Admin accepts this course, module and lesson editing will unlock.'}
             </p>
           </div>
           {course.approvalStatus === 'rejected' && !isAdmin && (
@@ -449,21 +498,27 @@ const EditCourse = () => {
         </div>
       )}
 
-      {/* Modules and Lessons List */}
-      <div className="space-y-6">
-        {course?.modules && course.modules.length > 0 ? (
+      {/* Modules & Lessons List */}
+      <div className="space-y-5">
+        {course.modules && course.modules.length > 0 ? (
           course.modules.map((mod, modIdx) => (
             <div key={mod._id} className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6">
-              <div className="flex items-center justify-between pb-4 border-b border-gray-100 mb-4">
-                <div className="flex items-center gap-3">
-                  <span className="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 text-xs font-bold flex items-center justify-center">
+              <div className="flex flex-wrap items-center justify-between pb-4 border-b border-gray-100 mb-4 gap-3">
+                <div className="flex items-start gap-3">
+                  <span className="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
                     {modIdx + 1}
                   </span>
-                  <h3 className="text-lg font-bold text-gray-800">{mod.title}</h3>
+                  <div>
+                    <h3 className="text-lg font-bold text-gray-800">{mod.title}</h3>
+                    {mod.description && (
+                      <p className="text-xs text-gray-500 mt-0.5">{mod.description}</p>
+                    )}
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-2">
                   <button
+                    type="button"
                     disabled={moduleUploadLocked}
                     onClick={() => openAddLessonModal(mod._id)}
                     className="px-3 py-1.5 rounded-lg bg-gray-50 hover:bg-blue-50 hover:text-blue-600 text-xs font-semibold border transition disabled:opacity-50 disabled:cursor-not-allowed"
@@ -471,16 +526,27 @@ const EditCourse = () => {
                     + Add Lesson
                   </button>
                   <button
+                    type="button"
+                    disabled={moduleUploadLocked}
+                    onClick={() => openEditModuleModal(mod)}
+                    className="p-1.5 rounded-lg text-gray-500 hover:text-blue-600 hover:bg-blue-50 transition disabled:opacity-40 disabled:cursor-not-allowed"
+                    title="Edit Module Title & Description"
+                  >
+                    <HiOutlinePencilAlt className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
                     disabled={moduleUploadLocked}
                     onClick={() => handleDeleteModule(mod._id)}
                     className="p-1.5 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50 transition disabled:opacity-40 disabled:cursor-not-allowed"
+                    title="Delete Module"
                   >
                     <HiOutlineTrash className="w-5 h-5" />
                   </button>
                 </div>
               </div>
 
-              {/* Lessons Under this Module */}
+              {/* Lessons Under Module */}
               <div className="space-y-2">
                 {mod.lessons && mod.lessons.length > 0 ? (
                   mod.lessons.map((les, lesIdx) => {
@@ -489,7 +555,7 @@ const EditCourse = () => {
                     return (
                       <div
                         key={les._id}
-                        className="p-3 bg-gray-50 rounded-xl flex items-center justify-between text-xs gap-2"
+                        className="p-3 bg-gray-50 rounded-xl flex flex-wrap items-center justify-between text-xs gap-2"
                       >
                         <div className="flex flex-wrap items-center gap-2 min-w-0">
                           <span className="text-gray-400 font-semibold">{lesIdx + 1}.</span>
@@ -507,17 +573,35 @@ const EditCourse = () => {
                               {cueCount} Transcript Lines
                             </span>
                           )}
+                          {les.lessonInfo && (
+                            <span className="px-2 py-0.5 rounded bg-purple-100 text-purple-700 font-semibold text-[10px]">
+                              Info Attached
+                            </span>
+                          )}
                         </div>
+
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
-                            disabled={moduleUploadLocked}
-                            onClick={() => openEditLessonModal(mod._id, les)}
-                            className="p-1.5 rounded-lg text-gray-500 hover:text-blue-600 hover:bg-blue-50 transition disabled:opacity-40 disabled:cursor-not-allowed"
-                            title="Edit Lesson, Video & Transcript"
+                            type="button"
+                            onClick={() => setPreviewLesson({ ...les, moduleId: mod._id })}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 font-bold border border-teal-200 transition"
+                            title="Watch Video, Transcript & Lesson Info"
                           >
-                            <HiOutlinePencilAlt className="w-4 h-4" />
+                            <HiOutlineEye className="w-3.5 h-3.5" />
+                            <span>Watch / Preview</span>
                           </button>
                           <button
+                            type="button"
+                            disabled={moduleUploadLocked}
+                            onClick={() => openEditLessonModal(mod._id, les)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold border border-blue-200 transition disabled:opacity-40 disabled:cursor-not-allowed"
+                            title="Edit Lesson, Video & Transcript"
+                          >
+                            <HiOutlinePencilAlt className="w-3.5 h-3.5" />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
                             disabled={moduleUploadLocked}
                             onClick={() => handleDeleteLesson(les._id)}
                             className="p-1.5 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50 transition disabled:opacity-40 disabled:cursor-not-allowed"
@@ -545,8 +629,9 @@ const EditCourse = () => {
                 : 'Start building your syllabus by adding modules and video/text lessons.'}
             </p>
             <button
+              type="button"
               disabled={moduleUploadLocked}
-              onClick={() => setModuleModalOpen(true)}
+              onClick={openAddModuleModal}
               className="px-6 py-2.5 rounded-xl bg-blue-600 text-white font-bold text-xs disabled:opacity-50 disabled:cursor-not-allowed"
             >
               + Create First Module
@@ -555,220 +640,222 @@ const EditCourse = () => {
         )}
       </div>
 
-      {/* Add Module Modal */}
-      <Modal
-        isOpen={moduleModalOpen}
-        onClose={() => setModuleModalOpen(false)}
-        title="Add New Syllabus Module"
-      >
-        <form onSubmit={handleAddModule} className="space-y-4">
+      {/* Assessments & Quizzes Management */}
+      <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6 space-y-4">
+        <div className="flex flex-wrap justify-between items-center gap-2 pb-3 border-b border-gray-100">
           <div>
-            <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
-              Module Title
-            </label>
-            <input
-              type="text"
-              required
-              value={newModuleTitle}
-              onChange={(e) => setNewModuleTitle(e.target.value)}
-              placeholder="e.g. Chapter 1: Introduction to Node.js"
-              className="w-full px-3 py-2 border rounded-xl text-sm outline-none focus:ring-2 focus:ring-blue-500"
-            />
+            <h3 className="text-base font-bold text-gray-900 flex items-center gap-2">
+              <HiOutlineClipboardCheck className="w-5 h-5 text-indigo-600" />
+              <span>Course Quizzes &amp; Assessments ({assessments.length})</span>
+            </h3>
+            <p className="text-xs text-gray-500">
+              Review, edit marks/duration, publish/unpublish, or remove assessments.
+            </p>
           </div>
-          <button
-            type="submit"
-            className="w-full py-2.5 bg-blue-600 text-white font-bold rounded-xl text-xs hover:bg-blue-700"
-          >
-            Create Module
-          </button>
-        </form>
-      </Modal>
+        </div>
 
-      {/* Add / Edit Lesson Modal */}
+        {assessments.length > 0 ? (
+          <div className="divide-y divide-gray-100">
+            {assessments.map((a) => (
+              <div key={a._id} className="py-3 flex flex-wrap justify-between items-center gap-3 text-xs">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-sm text-gray-900">{a.title}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                        a.isPublished ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {a.isPublished ? 'Published' : 'Hidden'}
+                    </span>
+                  </div>
+                  <p className="text-gray-500 font-mono mt-0.5">
+                    {a.type} • {a.duration} mins • {a.totalMarks} total pts (pass: {a.passingMarks})
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <Link
+                    to={`/course/${id}/quiz/${a._id}`}
+                    className="px-2.5 py-1 rounded-lg bg-teal-50 text-teal-700 border border-teal-200 font-bold"
+                  >
+                    Preview Quiz
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingAssessment(a);
+                      setAssessForm({
+                        title: a.title || '',
+                        duration: a.duration || 20,
+                        totalMarks: a.totalMarks || 25,
+                        passingMarks: a.passingMarks || 12,
+                        isPublished: a.isPublished !== false,
+                      });
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 font-bold"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteAssessment(a._id)}
+                    className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50"
+                  >
+                    <HiOutlineTrash className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-xs text-gray-400 italic">
+            No quizzes yet. Click "AI Quiz Generator" above to create one automatically.
+          </p>
+        )}
+      </div>
+
+      {/* Edit Course Info Modal */}
       <Modal
-        isOpen={lessonModalOpen}
-        onClose={() => {
-          setLessonModalOpen(false);
-          setEditingLessonId(null);
-        }}
-        title={editingLessonId ? 'Edit Lesson, Raw Video & Transcript' : 'Add Lesson to Module'}
+        isOpen={courseInfoModalOpen}
+        onClose={() => setCourseInfoModalOpen(false)}
+        title="Edit Full Course Metadata & Info"
         maxWidth="max-w-2xl"
       >
-        <form onSubmit={handleSaveLesson} className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
+        <form onSubmit={handleSaveCourseInfo} className="space-y-4">
           <div>
-            <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
-              Lesson Title
-            </label>
+            <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Course Title</label>
             <input
               type="text"
               required
-              value={lessonForm.title}
-              onChange={(e) => setLessonForm({ ...lessonForm, title: e.target.value })}
-              placeholder="e.g. 01. Getting Started"
-              className="w-full px-3 py-2 border rounded-xl text-sm outline-none focus:ring-2 focus:ring-blue-500"
+              value={courseInfoForm.title}
+              onChange={(e) => setCourseInfoForm({ ...courseInfoForm, title: e.target.value })}
+              className="w-full px-3 py-2 border rounded-xl text-sm outline-none"
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
-                Content Type
-              </label>
+              <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Category</label>
               <select
-                value={lessonForm.contentType}
-                onChange={(e) => setLessonForm({ ...lessonForm, contentType: e.target.value })}
-                className="w-full px-3 py-2 border rounded-xl text-sm outline-none bg-white"
+                value={courseInfoForm.category}
+                onChange={(e) => setCourseInfoForm({ ...courseInfoForm, category: e.target.value })}
+                className="w-full px-3 py-2 border rounded-xl text-sm bg-white outline-none"
               >
-                <option value="text">Text / Notes</option>
-                <option value="video">Video Lecture</option>
-                <option value="pdf">PDF Document</option>
+                {CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
-                Estimated Mins
-              </label>
+              <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Price ($)</label>
               <input
                 type="number"
-                value={lessonForm.duration}
-                onChange={(e) => setLessonForm({ ...lessonForm, duration: e.target.value })}
+                min="0"
+                step="0.01"
+                value={courseInfoForm.price}
+                onChange={(e) => setCourseInfoForm({ ...courseInfoForm, price: e.target.value })}
+                className="w-full px-3 py-2 border rounded-xl text-sm outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Level</label>
+              <select
+                value={courseInfoForm.level}
+                onChange={(e) => setCourseInfoForm({ ...courseInfoForm, level: e.target.value })}
+                className="w-full px-3 py-2 border rounded-xl text-sm bg-white outline-none"
+              >
+                <option value="Introductory">Introductory</option>
+                <option value="Intermediate">Intermediate</option>
+                <option value="Advanced">Advanced</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Description</label>
+            <textarea
+              rows={4}
+              required
+              value={courseInfoForm.description}
+              onChange={(e) => setCourseInfoForm({ ...courseInfoForm, description: e.target.value })}
+              className="w-full px-3 py-2 border rounded-xl text-sm outline-none"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Weeks</label>
+              <input
+                type="number"
+                value={courseInfoForm.durationWeeks}
+                onChange={(e) => setCourseInfoForm({ ...courseInfoForm, durationWeeks: e.target.value })}
+                className="w-full px-3 py-2 border rounded-xl text-sm outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Hrs/Week</label>
+              <input
+                type="number"
+                value={courseInfoForm.effortHours}
+                onChange={(e) => setCourseInfoForm({ ...courseInfoForm, effortHours: e.target.value })}
+                className="w-full px-3 py-2 border rounded-xl text-sm outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Language</label>
+              <input
+                type="text"
+                value={courseInfoForm.language}
+                onChange={(e) => setCourseInfoForm({ ...courseInfoForm, language: e.target.value })}
+                className="w-full px-3 py-2 border rounded-xl text-sm outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Institution</label>
+              <input
+                type="text"
+                value={courseInfoForm.institutionName}
+                onChange={(e) => setCourseInfoForm({ ...courseInfoForm, institutionName: e.target.value })}
                 className="w-full px-3 py-2 border rounded-xl text-sm outline-none"
               />
             </div>
           </div>
 
-          {lessonForm.contentType === 'video' && (
-            <div className="space-y-3 p-3.5 rounded-xl bg-gray-50 border border-gray-200">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="text-xs font-bold text-gray-700 uppercase flex items-center gap-1.5">
-                  <HiOutlineFilm className="w-4 h-4 text-primary-600" />
-                  <span>Upload Raw Video (Saved in Media Folder)</span>
-                </label>
-
-                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary-600 hover:bg-primary-700 text-white text-xs font-bold cursor-pointer transition">
-                  <HiOutlineUpload className="w-3.5 h-3.5" />
-                  <span>{uploadingVideo ? `Uploading ${uploadProgress}%...` : 'Choose Raw Video'}</span>
-                  <input
-                    type="file"
-                    accept="video/mp4,video/webm,video/quicktime,video/x-matroska,video/x-msvideo,video/*"
-                    onChange={handleRawVideoUpload}
-                    disabled={uploadingVideo}
-                    className="hidden"
-                  />
-                </label>
-              </div>
-
-              {uploadingVideo && (
-                <div className="w-full bg-gray-200 rounded-full h-2 overflow-hidden">
-                  <div
-                    className="bg-primary-600 h-2 transition-all duration-200"
-                    style={{ width: `${uploadProgress}%` }}
-                  />
-                </div>
-              )}
-
-              {uploadedFileName && (
-                <p className="text-[11px] font-semibold text-emerald-700">
-                  Saved to media folder: {uploadedFileName} → <span className="font-mono">{lessonForm.contentUrl}</span>
-                </p>
-              )}
-
-              <div>
-                <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">
-                  Video URL (Auto-filled on upload, or paste YouTube / MP4 link)
-                </label>
-                <input
-                  type="text"
-                  value={lessonForm.contentUrl}
-                  onChange={(e) => setLessonForm({ ...lessonForm, contentUrl: e.target.value })}
-                  placeholder="/media/video-...mp4 or https://www.youtube.com/watch?v=..."
-                  className="w-full px-3 py-2 border bg-white rounded-xl text-xs font-mono outline-none"
-                />
-              </div>
-
-              {lessonForm.contentUrl && !isYouTubeUrl(lessonForm.contentUrl) && (
-                <video
-                  src={resolveMediaUrl(lessonForm.contentUrl)}
-                  controls
-                  className="w-full max-h-40 rounded-lg bg-black border border-gray-200"
-                />
-              )}
-
-              {/* Transcript Input + File Import */}
-              <div className="pt-2 border-t border-gray-200 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="text-xs font-bold text-gray-700 uppercase">
-                    Video Transcript (Line-by-Line Sync)
-                  </label>
-                  <div className="flex items-center gap-1.5">
-                    <label className="px-2.5 py-1 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-bold cursor-pointer">
-                      Upload .SRT / .VTT / .TXT
-                      <input
-                        type="file"
-                        accept=".srt,.vtt,.txt"
-                        onChange={handleTranscriptFileUpload}
-                        className="hidden"
-                      />
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setLessonForm((prev) => ({
-                          ...prev,
-                          transcriptText:
-                            '00:00 Welcome to this lecture unit.\n00:06 Here we review the core concepts step by step.\n00:12 Notice how clicking any transcript line seeks directly to that moment.',
-                        }))
-                      }
-                      className="px-2.5 py-1 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-gray-700 text-[11px] font-semibold"
-                    >
-                      Sample Format
-                    </button>
-                  </div>
-                </div>
-                <textarea
-                  rows={4}
-                  value={lessonForm.transcriptText}
-                  onChange={(e) => setLessonForm({ ...lessonForm, transcriptText: e.target.value })}
-                  placeholder={'Paste .SRT/.VTT subtitles, [mm:ss] lines, or plain lines:\n00:00 Welcome to Getting Started\n00:08 First we configure the environment...'}
-                  className="w-full px-3 py-2 border bg-white rounded-xl text-xs font-mono outline-none focus:ring-2 focus:ring-blue-500"
-                />
-                {lessonForm.transcriptText?.trim() && (
-                  <p className="text-[11px] font-semibold text-blue-700">
-                    {
-                      parseTranscriptClient(
-                        lessonForm.transcriptText,
-                        lessonForm.durationSeconds || Number(lessonForm.duration || 10) * 60
-                      ).length
-                    }{' '}
-                    synchronized transcript lines ready for playback
-                  </p>
-                )}
-              </div>
-            </div>
-          )}
-
           <div>
             <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
-              Lesson Info / Unit Summary
+              Thumbnail Image URL
             </label>
-            <textarea
-              rows={2}
-              value={lessonForm.lessonInfo}
-              onChange={(e) => setLessonForm({ ...lessonForm, lessonInfo: e.target.value })}
-              placeholder="Brief info, key objectives, prerequisites, or instructor notes for this video/lesson..."
-              className="w-full px-3 py-2 border rounded-xl text-sm outline-none focus:ring-2 focus:ring-blue-500"
+            <input
+              type="text"
+              value={courseInfoForm.thumbnail}
+              onChange={(e) => setCourseInfoForm({ ...courseInfoForm, thumbnail: e.target.value })}
+              className="w-full px-3 py-2 border rounded-xl text-sm outline-none"
             />
           </div>
 
           <div>
             <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
-              Lesson Content / Lecture Notes
+              Learning Outcomes (one per line)
             </label>
             <textarea
-              rows={4}
-              value={lessonForm.content}
-              onChange={(e) => setLessonForm({ ...lessonForm, content: e.target.value })}
-              placeholder="Write lecture notes here. The AI Quiz generator uses this text!"
+              rows={3}
+              value={courseInfoForm.learningOutcomes}
+              onChange={(e) => setCourseInfoForm({ ...courseInfoForm, learningOutcomes: e.target.value })}
+              className="w-full px-3 py-2 border rounded-xl text-sm outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+              Skills Gained (comma separated)
+            </label>
+            <input
+              type="text"
+              value={courseInfoForm.skills}
+              onChange={(e) => setCourseInfoForm({ ...courseInfoForm, skills: e.target.value })}
               className="w-full px-3 py-2 border rounded-xl text-sm outline-none"
             />
           </div>
@@ -776,23 +863,191 @@ const EditCourse = () => {
           <label className="flex items-center gap-2 text-xs font-semibold text-gray-700 cursor-pointer">
             <input
               type="checkbox"
-              checked={lessonForm.isFreePreview}
-              onChange={(e) => setLessonForm({ ...lessonForm, isFreePreview: e.target.checked })}
+              checked={courseInfoForm.auditAvailable}
+              onChange={(e) => setCourseInfoForm({ ...courseInfoForm, auditAvailable: e.target.checked })}
               className="rounded border-gray-300 text-primary-600"
             />
-            <span>Make this unit available as a Free Syllabus Preview</span>
+            <span>Allow Free Audit Track on Paid Course</span>
           </label>
 
           <button
             type="submit"
-            disabled={uploadingVideo}
-            className="w-full py-2.5 bg-primary-600 text-white font-bold rounded-xl text-xs hover:bg-primary-800 disabled:opacity-50"
+            disabled={savingCourseInfo}
+            className="w-full py-2.5 bg-primary-600 hover:bg-primary-800 text-white font-bold rounded-xl text-xs disabled:opacity-50"
           >
-            {uploadingVideo
-              ? 'Uploading Video...'
-              : editingLessonId
-              ? 'Update Lesson'
-              : 'Save Lesson'}
+            {savingCourseInfo ? 'Saving Course Info...' : 'Save Course Changes'}
+          </button>
+        </form>
+      </Modal>
+
+      {/* Add / Edit Module Modal */}
+      <Modal
+        isOpen={moduleModalOpen}
+        onClose={() => {
+          setModuleModalOpen(false);
+          setEditingModuleId(null);
+        }}
+        title={editingModuleId ? 'Edit Module Details' : 'Add New Syllabus Module'}
+      >
+        <form onSubmit={handleSaveModule} className="space-y-4">
+          <div>
+            <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Module Title</label>
+            <input
+              type="text"
+              required
+              value={moduleForm.title}
+              onChange={(e) => setModuleForm({ ...moduleForm, title: e.target.value })}
+              placeholder="e.g. Chapter 1: Introduction to Node.js"
+              className="w-full px-3 py-2 border rounded-xl text-sm outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+              Module Description / Info
+            </label>
+            <textarea
+              rows={2}
+              value={moduleForm.description}
+              onChange={(e) => setModuleForm({ ...moduleForm, description: e.target.value })}
+              placeholder="What learners cover in this module..."
+              className="w-full px-3 py-2 border rounded-xl text-sm outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Order</label>
+            <input
+              type="number"
+              value={moduleForm.order}
+              onChange={(e) => setModuleForm({ ...moduleForm, order: e.target.value })}
+              className="w-full px-3 py-2 border rounded-xl text-sm outline-none"
+            />
+          </div>
+          <button
+            type="submit"
+            className="w-full py-2.5 bg-blue-600 text-white font-bold rounded-xl text-xs hover:bg-blue-700"
+          >
+            {editingModuleId ? 'Update Module' : 'Create Module'}
+          </button>
+        </form>
+      </Modal>
+
+      {/* Shared Add / Edit Lesson, Video & Transcript Modal */}
+      <LessonEditorModal
+        isOpen={lessonModalOpen}
+        onClose={() => {
+          setLessonModalOpen(false);
+          setEditingLessonObj(null);
+        }}
+        courseId={id}
+        moduleId={selectedModuleId}
+        lesson={editingLessonObj}
+        onSaved={() => fetchCourse()}
+      />
+
+      {/* Video, Line-by-Line Transcript & Info Preview Modal */}
+      <Modal
+        isOpen={Boolean(previewLesson)}
+        onClose={() => setPreviewLesson(null)}
+        title={previewLesson ? `Watch & Inspect: ${previewLesson.title}` : 'Lesson Preview'}
+        maxWidth="max-w-4xl"
+      >
+        {previewLesson && (
+          <div className="space-y-4">
+            <VideoTranscriptPlayer lesson={previewLesson} />
+            {previewLesson.lessonInfo && (
+              <div className="p-3.5 rounded-xl bg-primary-50 border border-primary-200 text-xs text-dark-800">
+                <strong className="block uppercase text-[10px] text-primary-700 mb-1">Lesson Info</strong>
+                <p className="whitespace-pre-wrap">{previewLesson.lessonInfo}</p>
+              </div>
+            )}
+            {previewLesson.content && (
+              <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200 text-xs text-gray-800 whitespace-pre-wrap">
+                <strong className="block uppercase text-[10px] text-gray-500 mb-1">Lecture Notes</strong>
+                {previewLesson.content}
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              {!moduleUploadLocked && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const les = previewLesson;
+                    setPreviewLesson(null);
+                    openEditLessonModal(les.moduleId, les);
+                  }}
+                  className="px-4 py-2 rounded-lg bg-blue-600 text-white font-bold text-xs"
+                >
+                  Edit Video / Transcript / Info
+                </button>
+              )}
+              <Link
+                to={`/course/${id}/learn?lesson=${previewLesson._id}`}
+                className="px-4 py-2 rounded-lg bg-teal-600 text-white font-bold text-xs"
+              >
+                Open Full Classroom →
+              </Link>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Edit Assessment Modal */}
+      <Modal
+        isOpen={Boolean(editingAssessment)}
+        onClose={() => setEditingAssessment(null)}
+        title="Edit Quiz / Assessment"
+      >
+        <form onSubmit={handleSaveAssessment} className="space-y-4">
+          <div>
+            <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Title</label>
+            <input
+              type="text"
+              required
+              value={assessForm.title}
+              onChange={(e) => setAssessForm({ ...assessForm, title: e.target.value })}
+              className="w-full px-3 py-2 border rounded-xl text-sm outline-none"
+            />
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Duration (m)</label>
+              <input
+                type="number"
+                value={assessForm.duration}
+                onChange={(e) => setAssessForm({ ...assessForm, duration: e.target.value })}
+                className="w-full px-3 py-2 border rounded-xl text-sm outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Total Marks</label>
+              <input
+                type="number"
+                value={assessForm.totalMarks}
+                onChange={(e) => setAssessForm({ ...assessForm, totalMarks: e.target.value })}
+                className="w-full px-3 py-2 border rounded-xl text-sm outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Pass Marks</label>
+              <input
+                type="number"
+                value={assessForm.passingMarks}
+                onChange={(e) => setAssessForm({ ...assessForm, passingMarks: e.target.value })}
+                className="w-full px-3 py-2 border rounded-xl text-sm outline-none"
+              />
+            </div>
+          </div>
+          <label className="flex items-center gap-2 text-xs font-semibold text-gray-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={assessForm.isPublished}
+              onChange={(e) => setAssessForm({ ...assessForm, isPublished: e.target.checked })}
+              className="rounded border-gray-300 text-primary-600"
+            />
+            <span>Visible / Published to Enrolled Students</span>
+          </label>
+          <button type="submit" className="w-full py-2.5 bg-primary-600 text-white font-bold rounded-xl text-xs">
+            Save Assessment Changes
           </button>
         </form>
       </Modal>
@@ -801,17 +1056,14 @@ const EditCourse = () => {
       <Modal
         isOpen={quizModalOpen}
         onClose={() => setQuizModalOpen(false)}
-        title="🤖 AI Automated Quiz Generator"
+        title="AI Automated Quiz Generator"
       >
         <form onSubmit={handleGenerateAIQuiz} className="space-y-4">
           <p className="text-xs text-gray-500">
-            The AI engine analyzes your course notes to automatically generate multiple-choice questions with answer keys and explanations!
+            Analyzes your course notes and video transcripts to automatically generate MCQs with answer keys and explanations!
           </p>
-
           <div>
-            <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
-              Assessment Name
-            </label>
+            <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Assessment Name</label>
             <input
               type="text"
               required
@@ -820,12 +1072,9 @@ const EditCourse = () => {
               className="w-full px-3 py-2 border rounded-xl text-sm outline-none"
             />
           </div>
-
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
-                Number of Questions
-              </label>
+              <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Questions</label>
               <select
                 value={quizForm.count}
                 onChange={(e) => setQuizForm({ ...quizForm, count: Number(e.target.value) })}
@@ -836,11 +1085,8 @@ const EditCourse = () => {
                 <option value={10}>10 Questions</option>
               </select>
             </div>
-
             <div>
-              <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
-                Difficulty
-              </label>
+              <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Difficulty</label>
               <select
                 value={quizForm.difficulty}
                 onChange={(e) => setQuizForm({ ...quizForm, difficulty: e.target.value })}
@@ -852,7 +1098,6 @@ const EditCourse = () => {
               </select>
             </div>
           </div>
-
           <button
             type="submit"
             disabled={generatingQuiz}

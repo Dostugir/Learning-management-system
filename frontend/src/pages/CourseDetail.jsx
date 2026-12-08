@@ -18,6 +18,7 @@ import API from '../api/axios';
 import { useAuth } from '../context/AuthContext';
 import LoadingSpinner from '../components/LoadingSpinner';
 import Modal from '../components/Modal';
+import VideoTranscriptPlayer from '../components/VideoTranscriptPlayer';
 import toast from 'react-hot-toast';
 import {
   HiOutlineAcademicCap,
@@ -37,11 +38,12 @@ import {
   HiOutlineStar,
   HiOutlineUsers,
   HiOutlineLockOpen,
+  HiOutlinePencilAlt,
 } from 'react-icons/hi';
 
 const CourseDetail = () => {
   const { id } = useParams();
-  const { user, isAuthenticated, isStudent, refreshUser } = useAuth();
+  const { user, isAuthenticated, isStudent, isAdmin, refreshUser } = useAuth();
   const navigate = useNavigate();
 
   const [course, setCourse] = useState(null);
@@ -258,6 +260,12 @@ const CourseDetail = () => {
 
   const isEnrolled = Boolean(enrollment && enrollment.status !== 'dropped');
   const isAuditOnly = enrollment?.trackType === 'audit' && Number(course.price) > 0;
+  const isCourseOwner = Boolean(
+    user &&
+      course &&
+      String(course.instructor?._id || course.instructor) === String(user.id || user._id)
+  );
+  const canManageOrPreview = Boolean(isAdmin || isCourseOwner);
   const displayRating = Number(reviewData.averageRating || course.rating || 4.8);
 
   return (
@@ -406,7 +414,24 @@ const CourseDetail = () => {
               </ul>
             </div>
 
-            {isEnrolled ? (
+            {canManageOrPreview ? (
+              <div className="space-y-2.5">
+                <Link
+                  to={`/course/${course._id}/learn`}
+                  className="w-full py-3 rounded-xl bg-secondary-600 hover:bg-secondary-700 text-white font-bold text-sm text-center flex items-center justify-center gap-2 shadow-sm transition"
+                >
+                  <HiOutlinePlay className="w-4 h-4" />
+                  <span>Watch Videos &amp; Modules →</span>
+                </Link>
+                <Link
+                  to={`/edit-course/${course._id}`}
+                  className="w-full py-2.5 rounded-xl bg-primary-50 hover:bg-primary-100 text-primary-800 border border-primary-200 font-bold text-xs text-center flex items-center justify-center gap-2 transition"
+                >
+                  <HiOutlinePencilAlt className="w-4 h-4" />
+                  <span>Edit Course, Modules &amp; Videos</span>
+                </Link>
+              </div>
+            ) : isEnrolled ? (
               <div className="space-y-2.5">
                 <Link
                   to={`/course/${course._id}/learn`}
@@ -647,15 +672,23 @@ const CourseDetail = () => {
                                 </span>
                               </div>
 
-                              <div className="flex items-center gap-3 flex-shrink-0">
-                                {les.isFreePreview && (
+                              <div className="flex items-center gap-2.5 flex-shrink-0">
+                                {(les.isFreePreview || canManageOrPreview) && (
                                   <button
                                     type="button"
                                     onClick={() => setPreviewLesson(les)}
                                     className="px-2.5 py-1 rounded bg-primary-50 text-primary-700 hover:bg-primary-100 text-xs font-bold border border-primary-200 transition"
                                   >
-                                    Free Preview
+                                    {les.isFreePreview ? 'Free Preview' : 'Watch Video / Unit'}
                                   </button>
+                                )}
+                                {canManageOrPreview && (
+                                  <Link
+                                    to={`/edit-course/${course._id}?editLesson=${les._id}`}
+                                    className="px-2.5 py-1 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 text-xs font-bold border border-blue-200 transition"
+                                  >
+                                    Edit
+                                  </Link>
                                 )}
                                 <span className="text-xs font-mono text-dark-500">
                                   {les.duration || 15}m
@@ -694,7 +727,22 @@ const CourseDetail = () => {
                         Marks: {a.totalMarks} • Duration: {a.duration} mins • Passing: {a.passingMarks}
                       </p>
                     </div>
-                    {isEnrolled ? (
+                    {canManageOrPreview ? (
+                      <div className="flex items-center gap-2">
+                        <Link
+                          to={`/course/${course._id}/quiz/${a._id}`}
+                          className="btn-primary text-xs"
+                        >
+                          Preview Quiz →
+                        </Link>
+                        <Link
+                          to={`/edit-course/${course._id}`}
+                          className="px-3.5 py-2 rounded-lg border border-surface-border text-xs font-bold text-dark-700 hover:bg-surface-canvas"
+                        >
+                          Manage Quizzes
+                        </Link>
+                      </div>
+                    ) : isEnrolled ? (
                       isAuditOnly ? (
                         <button
                           type="button"
@@ -879,30 +927,63 @@ const CourseDetail = () => {
         </div>
       </div>
 
-      {/* Free Preview Lesson Modal */}
+      {/* Video, Transcript & Lesson Preview Modal */}
       <Modal
         isOpen={Boolean(previewLesson)}
         onClose={() => setPreviewLesson(null)}
-        title={previewLesson ? `Free Preview: ${previewLesson.title}` : 'Free Preview'}
+        title={previewLesson ? `Preview: ${previewLesson.title}` : 'Lesson Preview'}
+        maxWidth="max-w-4xl"
       >
         {previewLesson && (
           <div className="space-y-4">
             <span className="inline-block px-2.5 py-0.5 rounded bg-primary-50 text-primary-700 text-xs font-bold uppercase">
               {previewLesson.contentType} Unit • {previewLesson.duration || 15} mins
             </span>
-            <div className="p-4 rounded-xl bg-surface-canvas border border-surface-border text-sm text-dark-800 whitespace-pre-wrap leading-relaxed max-h-80 overflow-y-auto">
+
+            <VideoTranscriptPlayer lesson={previewLesson} />
+
+            {previewLesson.lessonInfo && (
+              <div className="p-3.5 rounded-xl bg-primary-50 border border-primary-200 text-xs text-dark-800">
+                <strong className="block uppercase text-[10px] text-primary-700 mb-1">
+                  Lesson Info
+                </strong>
+                <p className="whitespace-pre-wrap">{previewLesson.lessonInfo}</p>
+              </div>
+            )}
+
+            <div className="p-4 rounded-xl bg-surface-canvas border border-surface-border text-sm text-dark-800 whitespace-pre-wrap leading-relaxed max-h-60 overflow-y-auto">
               {previewLesson.content || 'Preview material ready inside the classroom.'}
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setPreviewLesson(null);
-                handleEnrollAction(course.price > 0 && course.auditAvailable !== false ? 'audit' : 'verified');
-              }}
-              className="btn-accent w-full text-xs"
-            >
-              Start Full Course Free →
-            </button>
+
+            {canManageOrPreview ? (
+              <div className="flex flex-wrap gap-2 justify-end">
+                <Link
+                  to={`/edit-course/${course._id}?editLesson=${previewLesson._id}`}
+                  className="px-4 py-2 rounded-lg bg-blue-600 text-white font-bold text-xs"
+                >
+                  Edit This Video / Transcript / Info
+                </Link>
+                <Link
+                  to={`/course/${course._id}/learn?lesson=${previewLesson._id}`}
+                  className="px-4 py-2 rounded-lg bg-secondary-600 text-white font-bold text-xs"
+                >
+                  Open in Full Classroom →
+                </Link>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setPreviewLesson(null);
+                  handleEnrollAction(
+                    course.price > 0 && course.auditAvailable !== false ? 'audit' : 'verified'
+                  );
+                }}
+                className="btn-accent w-full text-xs"
+              >
+                Start Full Course Free →
+              </button>
+            )}
           </div>
         )}
       </Modal>

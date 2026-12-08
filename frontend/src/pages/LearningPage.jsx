@@ -14,12 +14,14 @@
  *   4. Unit Q&A Discussions link
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useParams, useSearchParams, Link } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import API from '../api/axios';
+import { useAuth } from '../context/AuthContext';
 import LoadingSpinner from '../components/LoadingSpinner';
 import VideoTranscriptPlayer from '../components/VideoTranscriptPlayer';
+import LessonEditorModal from '../components/LessonEditorModal';
 import toast from 'react-hot-toast';
 import {
   HiOutlineCheckCircle,
@@ -38,6 +40,8 @@ import {
 
 const LearningPage = () => {
   const { courseId } = useParams();
+  const [searchParams] = useSearchParams();
+  const { user, isAdmin, isStudent } = useAuth();
 
   const [course, setCourse] = useState(null);
   const [assessments, setAssessments] = useState([]);
@@ -47,6 +51,7 @@ const LearningPage = () => {
   const [trackType, setTrackType] = useState('verified');
   const [earnedCertNumber, setEarnedCertNumber] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [lessonEditOpen, setLessonEditOpen] = useState(false);
 
   // Focus Theme: 'paper' (light editorial) or 'dark' (cinema focus)
   const [focusTheme, setFocusTheme] = useState('paper');
@@ -70,13 +75,15 @@ const LearningPage = () => {
   const [noteContent, setNoteContent] = useState('');
   const [savingNote, setSavingNote] = useState(false);
 
-  useEffect(() => {
-    const fetchClassroomData = async () => {
+  const fetchClassroomData = useCallback(
+    async (preferredLessonId = null) => {
       try {
         setLoading(true);
         const [courseRes, enrRes] = await Promise.all([
           API.get(`/courses/${courseId}`),
-          API.get('/enrollments/my-enrollments'),
+          isStudent
+            ? API.get('/enrollments/my-enrollments').catch(() => ({ data: { enrollments: [] } }))
+            : Promise.resolve({ data: { enrollments: [] } }),
         ]);
 
         const courseData = courseRes.data.course;
@@ -98,12 +105,11 @@ const LearningPage = () => {
           setCompletedLessonIds(new Set((myEnr.completedLessons || []).map(String)));
         }
 
-        // Flatten lessons to pick last accessed or first lesson
         const allLessons = (courseData.modules || []).flatMap((m) => m.lessons || []);
-        const resumed = myEnr?.lastAccessedLesson
-          ? allLessons.find((l) => l._id === myEnr.lastAccessedLesson)
-          : null;
-        if (resumed) setCurrentLesson(resumed);
+        const targetId =
+          preferredLessonId || searchParams.get('lesson') || myEnr?.lastAccessedLesson || null;
+        const selected = targetId ? allLessons.find((l) => l._id === targetId) : null;
+        if (selected) setCurrentLesson(selected);
         else if (allLessons[0]) setCurrentLesson(allLessons[0]);
       } catch (err) {
         console.error('Failed to load classroom:', err);
@@ -111,10 +117,13 @@ const LearningPage = () => {
       } finally {
         setLoading(false);
       }
-    };
+    },
+    [courseId, isStudent]
+  );
 
+  useEffect(() => {
     fetchClassroomData();
-  }, [courseId]);
+  }, [fetchClassroomData]);
 
   // Load personal note whenever current lesson changes
   useEffect(() => {
@@ -232,6 +241,16 @@ const LearningPage = () => {
   }
 
   const isDark = focusTheme === 'dark';
+  const isCourseOwner = Boolean(
+    user &&
+      course &&
+      String(course.instructor?._id || course.instructor) === String(user.id || user._id)
+  );
+  const canManageCourse = Boolean(isAdmin || isCourseOwner);
+  const currentModuleId =
+    (course?.modules || []).find((m) =>
+      (m.lessons || []).some((l) => l._id === currentLesson?._id)
+    )?._id || null;
 
   return (
     <div
@@ -247,9 +266,9 @@ const LearningPage = () => {
       >
         <div className="flex items-center gap-3 min-w-0">
           <Link
-            to={`/courses/${course._id}`}
+            to={canManageCourse ? `/edit-course/${course._id}` : `/courses/${course._id}`}
             className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white transition flex-shrink-0"
-            title="Course Syllabus"
+            title={canManageCourse ? 'Back to Course Editor' : 'Course Syllabus'}
           >
             <HiOutlineArrowLeft className="w-4 h-4" />
           </Link>
@@ -257,7 +276,13 @@ const LearningPage = () => {
             <div className="flex items-center gap-2">
               <h1 className="text-sm font-bold text-white truncate">{course.title}</h1>
               <span className="hidden sm:inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-white/15 text-gold-200">
-                {trackType === 'audit' ? 'Audit Track' : 'Verified Track'}
+                {canManageCourse
+                  ? isAdmin
+                    ? 'Admin Studio Preview'
+                    : 'Lecturer Studio Preview'
+                  : trackType === 'audit'
+                  ? 'Audit Track'
+                  : 'Verified Track'}
               </span>
             </div>
             <p className="text-xs text-slate-300 truncate">
@@ -266,21 +291,30 @@ const LearningPage = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
-          {/* Progress Meter */}
-          <div className="flex items-center gap-2.5">
-            <div className="w-28 sm:w-36 bg-white/15 rounded-full h-2 overflow-hidden hidden sm:block">
-              <div
-                className="bg-secondary-400 h-2 rounded-full transition-all duration-300"
-                style={{ width: `${progress}%` }}
-              />
+        <div className="flex flex-wrap items-center gap-2.5">
+          {canManageCourse ? (
+            <Link
+              to={`/edit-course/${course._id}`}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-500 hover:bg-blue-600 text-white font-bold text-xs transition"
+            >
+              <HiOutlinePencilAlt className="w-4 h-4" />
+              <span>Edit Course &amp; Modules</span>
+            </Link>
+          ) : (
+            <div className="flex items-center gap-2.5">
+              <div className="w-28 sm:w-36 bg-white/15 rounded-full h-2 overflow-hidden hidden sm:block">
+                <div
+                  className="bg-secondary-400 h-2 rounded-full transition-all duration-300"
+                  style={{ width: `${progress}%` }}
+                />
+              </div>
+              <span className="text-xs font-mono font-bold text-secondary-300">
+                {progress}% Done
+              </span>
             </div>
-            <span className="text-xs font-mono font-bold text-secondary-300">
-              {progress}% Done
-            </span>
-          </div>
+          )}
 
-          {earnedCertNumber && (
+          {!canManageCourse && earnedCertNumber && (
             <Link
               to={`/certificate/${earnedCertNumber}`}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gold-500 text-dark-900 font-bold text-xs hover:bg-gold-400 transition"
@@ -308,7 +342,7 @@ const LearningPage = () => {
         {/* Left/Center Content Column */}
         <div className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto">
           {currentLesson ? (
-            <div className="max-w-4xl mx-auto space-y-6">
+            <div className="max-w-5xl mx-auto space-y-6">
               {/* Lesson Card */}
               <div
                 className={`rounded-2xl border p-6 sm:p-8 shadow-card ${
@@ -327,14 +361,27 @@ const LearningPage = () => {
                     </h2>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={handleGenerateSummary}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-ai-600 hover:bg-ai-700 text-white font-bold text-xs shadow-sm transition flex-shrink-0"
-                  >
-                    <HiOutlineSparkles className="w-4 h-4" />
-                    <span>{summarizing ? 'Summarizing...' : 'AI Summarize Unit'}</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
+                    {canManageCourse && (
+                      <button
+                        type="button"
+                        onClick={() => setLessonEditOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-sm transition"
+                      >
+                        <HiOutlinePencilAlt className="w-4 h-4" />
+                        <span>Edit Video / Lesson</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={handleGenerateSummary}
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-ai-600 hover:bg-ai-700 text-white font-bold text-xs shadow-sm transition"
+                    >
+                      <HiOutlineSparkles className="w-4 h-4" />
+                      <span>{summarizing ? 'Summarizing...' : 'AI Summarize Unit'}</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Video & Synchronized Line-by-Line Transcript Player */}
@@ -399,22 +446,33 @@ const LearningPage = () => {
                     </button>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={handleMarkComplete}
-                    className={`px-5 py-2.5 rounded-lg font-bold text-xs flex items-center gap-2 transition ${
-                      completedLessonIds.has(currentLesson._id)
-                        ? 'bg-secondary-600 text-white'
-                        : 'bg-accent-600 hover:bg-accent-700 text-white shadow-sm'
-                    }`}
-                  >
-                    <HiOutlineCheckCircle className="w-4 h-4" />
-                    <span>
-                      {completedLessonIds.has(currentLesson._id)
-                        ? 'Unit Completed'
-                        : 'Mark Unit Complete'}
-                    </span>
-                  </button>
+                  {canManageCourse ? (
+                    <button
+                      type="button"
+                      onClick={() => setLessonEditOpen(true)}
+                      className="px-5 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center gap-2 shadow-sm transition"
+                    >
+                      <HiOutlinePencilAlt className="w-4 h-4" />
+                      <span>Edit Video / Transcript / Info</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleMarkComplete}
+                      className={`px-5 py-2.5 rounded-lg font-bold text-xs flex items-center gap-2 transition ${
+                        completedLessonIds.has(currentLesson._id)
+                          ? 'bg-secondary-600 text-white'
+                          : 'bg-accent-600 hover:bg-accent-700 text-white shadow-sm'
+                      }`}
+                    >
+                      <HiOutlineCheckCircle className="w-4 h-4" />
+                      <span>
+                        {completedLessonIds.has(currentLesson._id)
+                          ? 'Unit Completed'
+                          : 'Mark Unit Complete'}
+                      </span>
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -592,9 +650,19 @@ const LearningPage = () => {
             isDark ? 'bg-[#081012] border-slate-800' : 'bg-white border-surface-border'
           }`}
         >
-          <h3 className="text-xs font-bold uppercase tracking-wider opacity-70 mb-4">
-            Courseware Outline
-          </h3>
+          <div className="flex items-center justify-between gap-2 mb-4">
+            <h3 className="text-xs font-bold uppercase tracking-wider opacity-70">
+              Courseware Outline
+            </h3>
+            {canManageCourse && (
+              <Link
+                to={`/edit-course/${course._id}`}
+                className="text-[11px] font-bold text-primary-600 hover:underline"
+              >
+                + Edit Modules
+              </Link>
+            )}
+          </div>
 
           <div className="space-y-3">
             {course.modules?.map((mod, modIdx) => (
@@ -699,6 +767,18 @@ const LearningPage = () => {
           )}
         </aside>
       </div>
+
+      {/* Inline Lesson / Raw Video / Transcript Editor Modal for Lecturer & Admin */}
+      {canManageCourse && (
+        <LessonEditorModal
+          isOpen={lessonEditOpen}
+          onClose={() => setLessonEditOpen(false)}
+          courseId={course._id}
+          moduleId={currentModuleId}
+          lesson={currentLesson}
+          onSaved={(saved) => fetchClassroomData(saved?._id || currentLesson?._id)}
+        />
+      )}
     </div>
   );
 };
