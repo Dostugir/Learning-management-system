@@ -41,7 +41,7 @@ import {
 
 const CourseDetail = () => {
   const { id } = useParams();
-  const { isAuthenticated, isStudent } = useAuth();
+  const { user, isAuthenticated, isStudent, refreshUser } = useAuth();
   const navigate = useNavigate();
 
   const [course, setCourse] = useState(null);
@@ -73,6 +73,8 @@ const CourseDetail = () => {
   const [cardNumber, setCardNumber] = useState('4242 •••• •••• 4242');
   const [mobileNumber, setMobileNumber] = useState('01700-000000');
   const [processingPayment, setProcessingPayment] = useState(false);
+  const [settings, setSettings] = useState(null);
+  const [pendingOrder, setPendingOrder] = useState(null);
 
   const loadReviews = async (courseId) => {
     try {
@@ -90,19 +92,31 @@ const CourseDetail = () => {
     const fetchCourseData = async () => {
       try {
         setLoading(true);
-        const { data } = await API.get(`/courses/${id}`);
-        const courseObj = data.course;
+        const [courseRes, setRes] = await Promise.all([
+          API.get(`/courses/${id}`),
+          API.get('/settings').catch(() => ({ data: { settings: null } })),
+        ]);
+        const courseObj = courseRes.data.course;
         setCourse(courseObj);
+        setSettings(setRes.data?.settings || null);
         setSelectedTrack(courseObj.price > 0 ? 'verified' : 'verified');
 
         await loadReviews(courseObj._id);
 
         if (isAuthenticated && isStudent) {
-          const enrRes = await API.get('/enrollments/my-enrollments');
+          const [enrRes, ordRes] = await Promise.all([
+            API.get('/enrollments/my-enrollments'),
+            API.get('/orders/my-orders').catch(() => ({ data: { orders: [] } })),
+          ]);
           const found = (enrRes.data.enrollments || []).find(
-            (e) => (e.course?._id || e.course) === courseObj._id
+            (e) => (e.course?._id || e.course) === courseObj._id && e.status !== 'dropped'
           );
           setEnrollment(found || null);
+
+          const pend = (ordRes.data.orders || []).find(
+            (o) => (o.course?._id || o.course) === courseObj._id && o.status === 'pending'
+          );
+          setPendingOrder(pend || null);
         }
 
         if (isAuthenticated) {
@@ -177,8 +191,18 @@ const CourseDetail = () => {
         courseId: course._id,
         paymentMethod,
       });
-      setEnrollment(data.enrollment);
       setCheckoutModalOpen(false);
+      await refreshUser?.();
+
+      if (data.requiresApproval) {
+        setPendingOrder(data.order);
+        toast.success(
+          data.message || 'Payment submitted! Verified Track unlocks once Admin accepts.'
+        );
+        return;
+      }
+
+      setEnrollment(data.enrollment);
       toast.success(data.message || 'Verified Track unlocked!');
       navigate(`/course/${course._id}/learn`);
     } catch (err) {
@@ -232,7 +256,7 @@ const CourseDetail = () => {
     );
   }
 
-  const isEnrolled = Boolean(enrollment);
+  const isEnrolled = Boolean(enrollment && enrollment.status !== 'dropped');
   const isAuditOnly = enrollment?.trackType === 'audit' && Number(course.price) > 0;
   const displayRating = Number(reviewData.averageRating || course.rating || 4.8);
 
@@ -391,7 +415,13 @@ const CourseDetail = () => {
                   Continue Learning Classroom →
                 </Link>
 
-                {isAuditOnly && (
+                {isAuditOnly && pendingOrder && (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold text-center">
+                    Verified Upgrade Pending Admin Acceptance ({pendingOrder.transactionId})
+                  </div>
+                )}
+
+                {isAuditOnly && !pendingOrder && (
                   <button
                     type="button"
                     onClick={() => setCheckoutModalOpen(true)}
@@ -408,6 +438,13 @@ const CourseDetail = () => {
                   <HiOutlineSparkles className="w-4 h-4" />
                   <span>Open Standalone AI Tutor</span>
                 </Link>
+              </div>
+            ) : pendingOrder ? (
+              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-1">
+                <p className="font-bold">Payment Pending Admin Acceptance</p>
+                <p>
+                  TxID <span className="font-mono">{pendingOrder.transactionId}</span> (${Number(pendingOrder.amount || 0).toFixed(2)}) is awaiting Admin approval. Verified Track unlocks automatically once accepted.
+                </p>
               </div>
             ) : (
               <button
@@ -889,16 +926,29 @@ const CourseDetail = () => {
             </p>
           </div>
 
+          {settings && !settings.allowPaymentReceive && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold">
+              Course payment receiving is currently turned OFF by the Admin.
+            </div>
+          )}
+
+          {settings?.requireAdminPaymentApproval && settings?.allowPaymentReceive && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+              <strong>Admin Payment Acceptance Active:</strong> Your payment will enter Pending status until accepted by Admin, then Verified Track unlocks automatically.
+            </div>
+          )}
+
           <div>
             <label className="block text-xs font-bold text-dark-700 uppercase mb-2">
               Select Payment Method
             </label>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-5 gap-2">
               {[
                 { id: 'card', name: 'Card' },
                 { id: 'bkash', name: 'bKash' },
                 { id: 'nagad', name: 'Nagad' },
                 { id: 'stripe', name: 'Stripe' },
+                { id: 'wallet', name: 'Wallet' },
               ].map((m) => (
                 <button
                   key={m.id}
@@ -916,7 +966,19 @@ const CourseDetail = () => {
             </div>
           </div>
 
-          {paymentMethod === 'card' || paymentMethod === 'stripe' ? (
+          {paymentMethod === 'wallet' ? (
+            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs space-y-1">
+              <div className="flex justify-between font-bold text-emerald-900">
+                <span>Available Wallet Balance</span>
+                <span className="font-mono">${Number(user?.walletBalance || 0).toFixed(2)}</span>
+              </div>
+              {Number(user?.walletBalance || 0) < Number(course.price || 0) && (
+                <p className="text-rose-700 font-semibold">
+                  Insufficient wallet balance for this course (${Number(course.price || 0).toFixed(2)} needed).
+                </p>
+              )}
+            </div>
+          ) : paymentMethod === 'card' || paymentMethod === 'stripe' ? (
             <div>
               <label className="block text-xs font-semibold text-dark-700 mb-1">
                 Card Number (Demo Simulation)
@@ -944,11 +1006,18 @@ const CourseDetail = () => {
 
           <button
             type="submit"
-            disabled={processingPayment}
-            className="btn-accent w-full py-3"
+            disabled={
+              processingPayment ||
+              (settings && !settings.allowPaymentReceive) ||
+              (paymentMethod === 'wallet' &&
+                Number(user?.walletBalance || 0) < Number(course.price || 0))
+            }
+            className="btn-accent w-full py-3 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {processingPayment
               ? 'Processing Transaction...'
+              : settings?.requireAdminPaymentApproval
+              ? `Submit Payment ($${course.price}) →`
               : `Complete Checkout ($${course.price}) →`}
           </button>
         </form>

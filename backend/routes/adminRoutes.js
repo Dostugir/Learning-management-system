@@ -18,6 +18,10 @@ const {
   toggleUserStatus,
   deleteUser,
   getAllCoursesAdmin,
+  getAdminSettings,
+  updateAdminSettings,
+  updateUserPermissions,
+  decideCourseApproval,
 } = require('../controllers/adminController');
 const { protect, authorize } = require('../middleware/auth');
 
@@ -25,10 +29,14 @@ const { protect, authorize } = require('../middleware/auth');
 router.use(protect, authorize('admin'));
 
 router.get('/dashboard', getDashboardStats);
+router.get('/settings', getAdminSettings);
+router.put('/settings', updateAdminSettings);
 router.get('/users', getAllUsers);
 router.put('/users/:id/role', updateUserRole);
+router.put('/users/:id/permissions', updateUserPermissions);
 router.put('/users/:id/toggle-status', toggleUserStatus);
 router.delete('/users/:id', deleteUser);
 router.get('/courses', getAllCoursesAdmin);
+router.put('/courses/:id/approval', decideCourseApproval);
 
 module.exports = router;

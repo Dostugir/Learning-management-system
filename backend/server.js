@@ -110,6 +110,8 @@ app.use('/api/submissions', require('./routes/submissionRoutes'));
 app.use('/api/discussions', require('./routes/discussionRoutes'));
 app.use('/api/notifications', require('./routes/notificationRoutes'));
 app.use('/api/admin', require('./routes/adminRoutes'));
+app.use('/api/settings', require('./routes/settingsRoutes'));
+app.use('/api/withdrawals', require('./routes/withdrawalRoutes'));
 app.use('/api/ai', require('./routes/aiRoutes'));
 app.use('/api/orders', require('./routes/orderRoutes'));
 app.use('/api/programs', require('./routes/programRoutes'));

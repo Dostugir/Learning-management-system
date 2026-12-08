@@ -238,6 +238,22 @@ const Navbar = () => {
     } catch {}
   };
 
+  const handleNotificationClick = async (n) => {
+    if (!n.isRead) {
+      try {
+        await API.put(`/notifications/${n._id}/read`);
+        setUnreadCount((c) => Math.max(0, c - 1));
+        setNotifications((prev) =>
+          prev.map((item) => (item._id === n._id ? { ...item, isRead: true } : item))
+        );
+      } catch {}
+    }
+    setOpenMenu(null);
+    if (n.link) {
+      navigate(n.link);
+    }
+  };
+
   const handleSearchSubmit = (e) => {
     e.preventDefault();
     const q = searchQuery.trim();
@@ -710,8 +726,8 @@ const Navbar = () => {
                             notifications.map((n) => (
                               <div
                                 key={n._id}
-                                onClick={() => n.link && navigate(n.link)}
-                                className={`p-3 text-xs ${n.link ? 'cursor-pointer hover:bg-surface-canvas' : ''} ${
+                                onClick={() => handleNotificationClick(n)}
+                                className={`p-3 text-xs cursor-pointer hover:bg-surface-canvas ${
                                   n.isRead ? 'bg-white' : 'bg-primary-50/60'
                                 }`}
                               >

@@ -27,13 +27,15 @@ import {
 } from 'react-icons/hi';
 
 const Dashboard = () => {
-  const { user, isStudent, isInstructor, isAdmin } = useAuth();
+  const { user, isStudent, isInstructor, isAdmin, refreshUser } = useAuth();
 
   const [loading, setLoading] = useState(true);
   const [enrollments, setEnrollments] = useState([]);
   const [bookmarks, setBookmarks] = useState([]);
   const [certificates, setCertificates] = useState([]);
   const [instructorCourses, setInstructorCourses] = useState([]);
+  const [instructorWithdrawals, setInstructorWithdrawals] = useState([]);
+  const [decidingWdId, setDecidingWdId] = useState(null);
   const [adminStats, setAdminStats] = useState(null);
   const [inquiries, setInquiries] = useState([]);
 
@@ -45,6 +47,15 @@ const Dashboard = () => {
   // AI Study Recommendations
   const [aiRecs, setAiRecs] = useState(null);
   const [loadingRecs, setLoadingRecs] = useState(false);
+
+  const loadInstructorData = async () => {
+    const [crsRes, wdRes] = await Promise.all([
+      API.get('/courses/instructor/my-courses'),
+      API.get('/withdrawals/instructor').catch(() => ({ data: { withdrawals: [] } })),
+    ]);
+    setInstructorCourses(crsRes.data.courses || []);
+    setInstructorWithdrawals(wdRes.data.withdrawals || []);
+  };
 
   useEffect(() => {
     const fetchDashboardData = async () => {
@@ -63,9 +74,9 @@ const Dashboard = () => {
           if (enrList[0]?.weeklyGoalLessons) {
             setWeeklyGoal(enrList[0].weeklyGoalLessons);
           }
+          refreshUser?.();
         } else if (isInstructor) {
-          const { data } = await API.get('/courses/instructor/my-courses');
-          setInstructorCourses(data.courses || []);
+          await loadInstructorData();
         } else if (isAdmin) {
           const [admRes, inqRes] = await Promise.all([
             API.get('/admin/dashboard'),
@@ -83,6 +94,26 @@ const Dashboard = () => {
 
     fetchDashboardData();
   }, [isStudent, isInstructor, isAdmin]);
+
+  const handleInstructorWithdrawalDecision = async (withdrawalId, decision) => {
+    const note =
+      decision === 'reject'
+        ? window.prompt('Optional reason for declining withdrawal:', '') || ''
+        : '';
+    try {
+      setDecidingWdId(withdrawalId);
+      const { data } = await API.put(`/withdrawals/${withdrawalId}/instructor-decision`, {
+        decision,
+        note,
+      });
+      toast.success(data.message);
+      await loadInstructorData();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to submit decision.');
+    } finally {
+      setDecidingWdId(null);
+    }
+  };
 
   const handleSaveWeeklyGoal = async (newGoal) => {
     try {
@@ -112,11 +143,13 @@ const Dashboard = () => {
 
   if (loading) return <LoadingSpinner text="Loading your workspace..." />;
 
-  const totalCompletedUnits = enrollments.reduce(
+  const activeEnrollments = enrollments.filter((e) => e.status !== 'dropped');
+  const totalCompletedUnits = activeEnrollments.reduce(
     (sum, e) => sum + (Array.isArray(e.completedLessons) ? e.completedLessons.length : 0),
     0
   );
-  const spotlightEnrollment = enrollments.find((e) => e.status === 'active') || enrollments[0];
+  const spotlightEnrollment =
+    activeEnrollments.find((e) => e.status === 'active') || activeEnrollments[0];
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
@@ -195,8 +228,8 @@ const Dashboard = () => {
         <>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
             <StatCard
-              title="Enrolled Courses"
-              value={enrollments.length}
+              title="Active Enrollments"
+              value={activeEnrollments.length}
               icon={HiOutlineBookOpen}
               color="teal"
             />
@@ -213,9 +246,9 @@ const Dashboard = () => {
               color="gold"
             />
             <StatCard
-              title="Saved Courses"
-              value={bookmarks.length}
-              icon={HiOutlineBookmark}
+              title="Wallet Refunds Balance"
+              value={`$${Number(user?.walletBalance || 0).toFixed(2)}`}
+              icon={HiOutlineCurrencyDollar}
               color="accent"
             />
           </div>
@@ -338,7 +371,7 @@ const Dashboard = () => {
           {/* Student Tab Navigation */}
           <div className="flex border-b border-surface-border gap-6 overflow-x-auto">
             {[
-              { id: 'active', label: `My Courses (${enrollments.length})` },
+              { id: 'active', label: `My Courses (${activeEnrollments.length})` },
               { id: 'saved', label: `Saved Library (${bookmarks.length})` },
               { id: 'certificates', label: `Certificates (${certificates.length})` },
               { id: 'ai', label: 'Adaptive AI Study Path' },
@@ -360,9 +393,9 @@ const Dashboard = () => {
 
           {/* Tab: My Active Courses */}
           {studentTab === 'active' && (
-            enrollments.length > 0 ? (
+            activeEnrollments.length > 0 ? (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {enrollments.map((enr) => (
+                {activeEnrollments.map((enr) => (
                   <div
                     key={enr._id}
                     className="bg-white rounded-xl border border-surface-border shadow-card p-5 flex flex-col justify-between"
@@ -497,10 +530,10 @@ const Dashboard = () => {
                     Personalized AI Study Path &amp; Focus Areas
                   </h3>
                 </div>
-                {enrollments.length > 0 && (
+                {activeEnrollments.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => handleFetchAIRecommendations(enrollments[0]?.course?._id)}
+                    onClick={() => handleFetchAIRecommendations(activeEnrollments[0]?.course?._id)}
                     disabled={loadingRecs}
                     className="px-5 py-2.5 rounded-lg bg-white text-ai-900 font-bold text-xs hover:bg-ai-50 transition disabled:opacity-50"
                   >
@@ -562,6 +595,67 @@ const Dashboard = () => {
             />
           </div>
 
+          {/* Student Withdrawal Requests Awaiting Instructor Acceptance */}
+          {instructorWithdrawals.filter((w) => w.status === 'pending_instructor').length > 0 && (
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6 space-y-4">
+              <div className="flex flex-wrap justify-between items-center gap-2">
+                <div>
+                  <h2 className="text-lg font-bold text-amber-900">
+                    Course Withdrawal Requests Awaiting Your Acceptance (
+                    {instructorWithdrawals.filter((w) => w.status === 'pending_instructor').length})
+                  </h2>
+                  <p className="text-xs text-amber-800">
+                    Step 1 of 2: Accept a student&apos;s withdrawal here to forward it to Admin for final allowance and student refund.
+                  </p>
+                </div>
+                <Link to="/instructor/earnings" className="text-xs font-bold text-amber-900 underline">
+                  View Full Withdrawal &amp; Earnings History →
+                </Link>
+              </div>
+
+              <div className="space-y-3">
+                {instructorWithdrawals
+                  .filter((w) => w.status === 'pending_instructor')
+                  .map((w) => (
+                    <div
+                      key={w._id}
+                      className="bg-white rounded-xl p-4 border border-amber-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3"
+                    >
+                      <div className="space-y-0.5 text-xs">
+                        <p className="font-bold text-sm text-dark-900">
+                          {w.student?.firstName} {w.student?.lastName} — {w.course?.title}
+                        </p>
+                        <p className="text-dark-600">
+                          Reason: &quot;{w.reason}&quot; • Refund Amount:{' '}
+                          <span className="font-mono font-bold text-emerald-700">
+                            ${Number(w.refundAmount || 0).toFixed(2)}
+                          </span>
+                        </p>
+                      </div>
+                      <div className="flex gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={decidingWdId === w._id}
+                          onClick={() => handleInstructorWithdrawalDecision(w._id, 'approve')}
+                          className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition disabled:opacity-50"
+                        >
+                          Accept Withdrawal
+                        </button>
+                        <button
+                          type="button"
+                          disabled={decidingWdId === w._id}
+                          onClick={() => handleInstructorWithdrawalDecision(w._id, 'reject')}
+                          className="px-3.5 py-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition disabled:opacity-50"
+                        >
+                          Decline
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
+
           <div>
             <div className="flex flex-wrap justify-between items-center gap-3 mb-5">
               <h2 className="font-display text-2xl font-semibold text-dark-900">
@@ -588,15 +682,32 @@ const Dashboard = () => {
                     className="bg-white rounded-xl border border-surface-border shadow-card p-5 flex flex-col justify-between"
                   >
                     <div>
-                      <span
-                        className={`px-2 py-0.5 text-[10px] font-bold rounded uppercase ${
-                          c.status === 'published'
-                            ? 'bg-secondary-50 text-secondary-700'
-                            : 'bg-gold-50 text-gold-700'
-                        }`}
-                      >
-                        {c.status}
-                      </span>
+                      <div className="flex flex-wrap gap-1.5 items-center">
+                        <span
+                          className={`px-2 py-0.5 text-[10px] font-bold rounded uppercase ${
+                            c.status === 'published'
+                              ? 'bg-secondary-50 text-secondary-700'
+                              : 'bg-gold-50 text-gold-700'
+                          }`}
+                        >
+                          {c.status}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 text-[10px] font-bold rounded uppercase ${
+                            c.approvalStatus === 'rejected'
+                              ? 'bg-rose-100 text-rose-800'
+                              : c.approvalStatus === 'pending'
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-emerald-50 text-emerald-700'
+                          }`}
+                        >
+                          {c.approvalStatus === 'pending'
+                            ? 'Pending Admin'
+                            : c.approvalStatus === 'rejected'
+                            ? 'Rejected'
+                            : 'Approved'}
+                        </span>
+                      </div>
                       <h3 className="text-base font-bold text-dark-900 line-clamp-2 mt-2 mb-1.5">
                         {c.title}
                       </h3>
@@ -630,20 +741,20 @@ const Dashboard = () => {
         <>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
             <StatCard title="Total Users" value={adminStats.totalUsers} icon={HiOutlineUserGroup} color="teal" />
-            <StatCard title="Total Courses" value={adminStats.totalCourses} icon={HiOutlineBookOpen} color="ai" />
-            <StatCard title="Enrollments" value={adminStats.totalEnrollments} icon={HiOutlineAcademicCap} color="emerald" />
-            <StatCard title="Team Inquiries" value={inquiries.length} icon={HiOutlineBadgeCheck} color="gold" />
+            <StatCard title="Pending Course Approvals" value={adminStats.pendingCourseApprovals || 0} icon={HiOutlineBookOpen} color="gold" />
+            <StatCard title="Pending Payments" value={adminStats.pendingPaymentApprovals || 0} icon={HiOutlineCurrencyDollar} color="ai" />
+            <StatCard title="Open Withdrawals" value={adminStats.pendingWithdrawals || 0} icon={HiOutlineBadgeCheck} color="emerald" />
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="bg-white rounded-xl p-6 border border-surface-border shadow-card">
               <h3 className="text-base font-bold text-dark-900 mb-4">Quick Admin Controls</h3>
               <div className="flex gap-3 flex-wrap">
-                <Link to="/admin/users" className="btn-primary text-xs">
-                  Manage All Users
+                <Link to="/admin" className="btn-primary text-xs">
+                  Dynamic Switches &amp; Approvals
                 </Link>
-                <Link to="/admin" className="btn-outline text-xs">
-                  Full Analytics Panel
+                <Link to="/admin/users" className="btn-outline text-xs">
+                  Manage Users &amp; Permissions
                 </Link>
                 <Link to="/courses" className="btn-outline text-xs">
                   Inspect Public Catalog

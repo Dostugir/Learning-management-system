@@ -14,6 +14,11 @@ const Course = require('../models/Course');
 const Enrollment = require('../models/Enrollment');
 const Assessment = require('../models/Assessment');
 const Submission = require('../models/Submission');
+const Order = require('../models/Order');
+const WithdrawalRequest = require('../models/WithdrawalRequest');
+const PlatformSetting = require('../models/PlatformSetting');
+const { getPlatformSettings, SETTING_KEYS } = require('../utils/settingsHelper');
+const { createNotification } = require('../utils/helpers');
 
 /**
  * Get comprehensive system statistics and KPI metrics
@@ -30,6 +35,11 @@ const getDashboardStats = async (req, res) => {
     const totalCourses = await Course.countDocuments();
     const publishedCourses = await Course.countDocuments({ status: 'published' });
     const draftCourses = await Course.countDocuments({ status: 'draft' });
+    const pendingCourseApprovals = await Course.countDocuments({ approvalStatus: 'pending' });
+    const pendingPaymentApprovals = await Order.countDocuments({ status: 'pending' });
+    const pendingWithdrawals = await WithdrawalRequest.countDocuments({
+      status: { $in: ['pending_instructor', 'pending_admin'] },
+    });
 
     const totalEnrollments = await Enrollment.countDocuments();
     const completedEnrollments = await Enrollment.countDocuments({ status: 'completed' });
@@ -53,6 +63,9 @@ const getDashboardStats = async (req, res) => {
         totalCourses,
         publishedCourses,
         draftCourses,
+        pendingCourseApprovals,
+        pendingPaymentApprovals,
+        pendingWithdrawals,
         totalEnrollments,
         completedEnrollments,
         totalAssessments,
@@ -218,7 +231,7 @@ const deleteUser = async (req, res) => {
 const getAllCoursesAdmin = async (req, res) => {
   try {
     const courses = await Course.find()
-      .populate('instructor', 'firstName lastName email')
+      .populate('instructor', 'firstName lastName email canCreateCourse canUploadModule canReceivePayment')
       .sort({ createdAt: -1 });
 
     res.status(200).json({
@@ -235,6 +248,158 @@ const getAllCoursesAdmin = async (req, res) => {
   }
 };
 
+/**
+ * Get dynamic ON/OFF permission switches
+ * @route GET /api/admin/settings
+ * @access Private (Admin)
+ */
+const getAdminSettings = async (req, res) => {
+  try {
+    const settings = await getPlatformSettings();
+    res.status(200).json({ success: true, settings });
+  } catch (error) {
+    console.error('Error in getAdminSettings:', error);
+    res.status(500).json({ success: false, message: 'Failed to retrieve platform settings.' });
+  }
+};
+
+/**
+ * Update dynamic ON/OFF permission switches
+ * @route PUT /api/admin/settings
+ * @access Private (Admin)
+ */
+const updateAdminSettings = async (req, res) => {
+  try {
+    await getPlatformSettings();
+    const doc = await PlatformSetting.findOne({ settingKey: 'global' });
+
+    for (const key of SETTING_KEYS) {
+      if (req.body[key] !== undefined) {
+        doc[key] = Boolean(req.body[key]);
+      }
+    }
+    doc.updatedBy = req.user._id;
+    await doc.save();
+
+    const updated = await getPlatformSettings();
+    res.status(200).json({
+      success: true,
+      message: 'Platform permission toggles updated successfully.',
+      settings: updated,
+    });
+  } catch (error) {
+    console.error('Error in updateAdminSettings:', error);
+    res.status(500).json({ success: false, message: 'Failed to update platform settings.' });
+  }
+};
+
+/**
+ * Update per-user dynamic permissions (course creation, module upload, payment receive)
+ * @route PUT /api/admin/users/:id/permissions
+ * @access Private (Admin)
+ */
+const updateUserPermissions = async (req, res) => {
+  try {
+    const { canCreateCourse, canUploadModule, canReceivePayment } = req.body;
+    const user = await User.findById(req.params.id);
+
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found.' });
+    }
+
+    if (canCreateCourse !== undefined) user.canCreateCourse = Boolean(canCreateCourse);
+    if (canUploadModule !== undefined) user.canUploadModule = Boolean(canUploadModule);
+    if (canReceivePayment !== undefined) user.canReceivePayment = Boolean(canReceivePayment);
+    await user.save();
+
+    await createNotification(
+      user._id,
+      'Account Permissions Updated by Admin',
+      `Your instructor permissions were updated: Course Creation (${user.canCreateCourse ? 'ON' : 'OFF'}), Module Upload (${user.canUploadModule ? 'ON' : 'OFF'}), Payment Receive (${user.canReceivePayment ? 'ON' : 'OFF'}).`,
+      'info',
+      '/dashboard'
+    );
+
+    res.status(200).json({
+      success: true,
+      message: `Permissions updated for ${user.firstName} ${user.lastName}.`,
+      user: {
+        _id: user._id,
+        id: user._id,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        email: user.email,
+        role: user.role,
+        isActive: user.isActive,
+        canCreateCourse: Boolean(user.canCreateCourse),
+        canUploadModule: Boolean(user.canUploadModule),
+        canReceivePayment: Boolean(user.canReceivePayment),
+        walletBalance: Number(user.walletBalance) || 0,
+      },
+    });
+  } catch (error) {
+    console.error('Error in updateUserPermissions:', error);
+    res.status(500).json({ success: false, message: 'Failed to update user permissions.' });
+  }
+};
+
+/**
+ * Admin approves or rejects a course creation request (enables module uploads on approval)
+ * @route PUT /api/admin/courses/:id/approval
+ * @access Private (Admin)
+ */
+const decideCourseApproval = async (req, res) => {
+  try {
+    const { decision, note = '', publishImmediately = false } = req.body;
+    if (!['approve', 'reject'].includes(decision)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Decision must be either "approve" or "reject".',
+      });
+    }
+
+    const course = await Course.findById(req.params.id);
+    if (!course) {
+      return res.status(404).json({ success: false, message: 'Course not found.' });
+    }
+
+    course.approvalStatus = decision === 'approve' ? 'approved' : 'rejected';
+    course.approvalNote = note;
+    course.approvedBy = req.user._id;
+    course.approvedAt = new Date();
+
+    if (decision === 'reject') {
+      course.status = 'draft';
+    } else if (publishImmediately) {
+      course.status = 'published';
+    }
+
+    await course.save();
+
+    await createNotification(
+      course.instructor,
+      decision === 'approve' ? 'Course Creation Accepted!' : 'Course Creation Declined',
+      decision === 'approve'
+        ? `Admin accepted "${course.title}". You can now upload modules, add lessons, and publish the course!`
+        : `Admin declined "${course.title}"${note ? `: ${note}` : ''}. Update the course details and re-submit for acceptance.`,
+      decision === 'approve' ? 'success' : 'error',
+      `/edit-course/${course._id}`
+    );
+
+    res.status(200).json({
+      success: true,
+      message:
+        decision === 'approve'
+          ? 'Course approved! Instructor can now upload modules and publish.'
+          : 'Course rejected and instructor notified.',
+      course,
+    });
+  } catch (error) {
+    console.error('Error in decideCourseApproval:', error);
+    res.status(500).json({ success: false, message: 'Failed to update course approval status.' });
+  }
+};
+
 module.exports = {
   getDashboardStats,
   getAllUsers,
@@ -242,4 +407,8 @@ module.exports = {
   toggleUserStatus,
   deleteUser,
   getAllCoursesAdmin,
+  getAdminSettings,
+  updateAdminSettings,
+  updateUserPermissions,
+  decideCourseApproval,
 };

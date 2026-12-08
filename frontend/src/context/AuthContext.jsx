@@ -43,30 +43,34 @@ export const AuthProvider = ({ children }) => {
    * localStorage, try to fetch the user's profile from the
    * backend to restore the session.
    * ──────────────────────────────────────────────────────── */
-  useEffect(() => {
-    const loadUser = async () => {
-      if (!token) {
-        setLoading(false);
-        return;
-      }
+  const refreshUser = useCallback(async () => {
+    if (!token) {
+      setLoading(false);
+      return null;
+    }
 
-      try {
-        const { data } = await API.get('/auth/profile');
-        setUser(data.user || data);
-      } catch (err) {
-        // Token is invalid / expired — clear everything
-        console.error('Failed to load user profile:', err);
-        localStorage.removeItem('smartlearn_token');
-        localStorage.removeItem('smartlearn_user');
-        setToken(null);
-        setUser(null);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    loadUser();
+    try {
+      const { data } = await API.get('/auth/profile');
+      const nextUser = data.user || data;
+      setUser(nextUser);
+      localStorage.setItem('smartlearn_user', JSON.stringify(nextUser));
+      return nextUser;
+    } catch (err) {
+      // Token is invalid / expired — clear everything
+      console.error('Failed to load user profile:', err);
+      localStorage.removeItem('smartlearn_token');
+      localStorage.removeItem('smartlearn_user');
+      setToken(null);
+      setUser(null);
+      return null;
+    } finally {
+      setLoading(false);
+    }
   }, [token]);
+
+  useEffect(() => {
+    refreshUser();
+  }, [refreshUser]);
 
   /* ────────────────────────────────────────────────────────
    * login — POST credentials, persist token + user.
@@ -160,6 +164,7 @@ export const AuthProvider = ({ children }) => {
     register,
     logout,
     updateProfile,
+    refreshUser,
     isAuthenticated,
     isAdmin,
     isInstructor,

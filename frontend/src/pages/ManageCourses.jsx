@@ -95,11 +95,26 @@ const ManageCourses = () => {
                   </td>
                   <td className="px-6 py-4 text-gray-600">{c.category}</td>
                   <td className="px-6 py-4">
-                    <span className={`px-2.5 py-1 text-xs font-bold rounded-lg uppercase ${
-                      c.status === 'published' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-                    }`}>
-                      {c.status}
-                    </span>
+                    <div className="flex flex-wrap gap-1.5 items-center">
+                      <span className={`px-2.5 py-1 text-xs font-bold rounded-lg uppercase ${
+                        c.status === 'published' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                      }`}>
+                        {c.status}
+                      </span>
+                      <span className={`px-2.5 py-1 text-[11px] font-bold rounded-lg uppercase ${
+                        c.approvalStatus === 'rejected'
+                          ? 'bg-rose-100 text-rose-800'
+                          : c.approvalStatus === 'pending'
+                          ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                          : 'bg-teal-50 text-teal-800'
+                      }`}>
+                        {c.approvalStatus === 'pending'
+                          ? 'Pending Admin'
+                          : c.approvalStatus === 'rejected'
+                          ? 'Rejected'
+                          : 'Admin Approved'}
+                      </span>
+                    </div>
                   </td>
                   <td className="px-6 py-4 text-gray-600 font-semibold">{c.enrollmentCount || 0}</td>
                   <td className="px-6 py-4 text-right space-x-2">

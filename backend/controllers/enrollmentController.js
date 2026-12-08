@@ -12,7 +12,9 @@ const Certificate = require('../models/Certificate');
 const Grade = require('../models/Grade');
 const User = require('../models/User');
 const LessonNote = require('../models/LessonNote');
+const Order = require('../models/Order');
 const { createNotification, generateCertificateNumber } = require('../utils/helpers');
+const { getPlatformSettings } = require('../utils/settingsHelper');
 
 /**
  * Enroll student in a course (supports Free Audit or Verified Track for free courses)
@@ -32,7 +34,11 @@ const enrollInCourse = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Course not found.' });
     }
 
-    if (course.status !== 'published') {
+    const settings = await getPlatformSettings();
+    if (
+      course.status !== 'published' ||
+      (settings.requireAdminCourseApproval && course.approvalStatus !== 'approved')
+    ) {
       return res.status(400).json({
         success: false,
         message: 'This course is currently not accepting enrollments.',
@@ -60,22 +66,30 @@ const enrollInCourse = async (req, res) => {
       course: courseId,
     });
 
-    if (existing) {
+    if (existing && existing.status !== 'dropped') {
       return res.status(400).json({
         success: false,
         message: 'You are already enrolled in this course.',
       });
     }
 
-    const enrollment = await Enrollment.create({
-      user: req.user._id,
-      course: courseId,
-      status: 'active',
-      progress: 0,
-      completedLessons: [],
-      trackType: normalizedTrack,
-      weeklyGoalLessons: 3,
-    });
+    let enrollment;
+    if (existing && existing.status === 'dropped') {
+      existing.status = 'active';
+      existing.trackType = normalizedTrack;
+      await existing.save();
+      enrollment = existing;
+    } else {
+      enrollment = await Enrollment.create({
+        user: req.user._id,
+        course: courseId,
+        status: 'active',
+        progress: 0,
+        completedLessons: [],
+        trackType: normalizedTrack,
+        weeklyGoalLessons: 3,
+      });
+    }
 
     course.enrollmentCount = (course.enrollmentCount || 0) + 1;
     await course.save();
@@ -378,19 +392,48 @@ const dropCourse = async (req, res) => {
   try {
     const { courseId } = req.params;
 
+    const settings = await getPlatformSettings();
+    if (!settings.allowStudentWithdrawals) {
+      return res.status(403).json({
+        success: false,
+        message: 'Student course withdrawals are currently turned OFF by the Admin.',
+      });
+    }
+
     const enrollment = await Enrollment.findOne({
       user: req.user._id,
       course: courseId,
     });
 
-    if (!enrollment) {
-      return res.status(404).json({ success: false, message: 'Enrollment not found.' });
+    if (!enrollment || enrollment.status === 'dropped') {
+      return res.status(404).json({ success: false, message: 'Active enrollment not found.' });
+    }
+
+    const completedOrder = await Order.findOne({
+      user: req.user._id,
+      course: courseId,
+      status: 'completed',
+    });
+
+    if (
+      settings.requireTwoStepWithdrawalApproval ||
+      (completedOrder && Number(completedOrder.amount || 0) > 0)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message:
+          'Course withdrawal requires Instructor acceptance and Admin approval. Submit a Withdrawal Request so Instructor & Admin are notified and any refund is processed.',
+      });
     }
 
     enrollment.status = 'dropped';
     await enrollment.save();
 
-    await Course.findByIdAndUpdate(courseId, { $inc: { enrollmentCount: -1 } });
+    const course = await Course.findById(courseId);
+    if (course) {
+      course.enrollmentCount = Math.max(0, Number(course.enrollmentCount || 0) - 1);
+      await course.save();
+    }
 
     res.status(200).json({
       success: true,

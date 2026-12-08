@@ -4,9 +4,10 @@
  * ============================================================
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import API from '../api/axios';
+import { useAuth } from '../context/AuthContext';
 import toast from 'react-hot-toast';
 
 const categories = [
@@ -20,6 +21,8 @@ const categories = [
 
 const CreateCourse = () => {
   const navigate = useNavigate();
+  const { user, isAdmin } = useAuth();
+  const [settings, setSettings] = useState(null);
   const [formData, setFormData] = useState({
     title: '',
     description: '',
@@ -39,6 +42,20 @@ const CreateCourse = () => {
   });
   const [loading, setLoading] = useState(false);
 
+  useEffect(() => {
+    const loadSettings = async () => {
+      try {
+        const { data } = await API.get('/settings');
+        setSettings(data.settings);
+      } catch {}
+    };
+    loadSettings();
+  }, []);
+
+  const courseCreationBlocked =
+    !isAdmin &&
+    ((settings && !settings.allowCourseCreation) || user?.canCreateCourse === false);
+
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
     setFormData({ ...formData, [name]: type === 'checkbox' ? checked : value });
@@ -46,6 +63,10 @@ const CreateCourse = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (courseCreationBlocked) {
+      toast.error('Course creation permission is currently turned OFF by Admin.');
+      return;
+    }
     if (!formData.title || !formData.description) {
       toast.error('Title and description are required.');
       return;
@@ -54,7 +75,7 @@ const CreateCourse = () => {
     try {
       setLoading(true);
       const { data } = await API.post('/courses', formData);
-      toast.success('Course created! Now add modules, lessons, and AI quizzes.');
+      toast.success(data.message || 'Course created! Now add modules, lessons, and AI quizzes.');
       navigate(`/edit-course/${data.course._id}`);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to create course.');
@@ -75,6 +96,18 @@ const CreateCourse = () => {
         <p className="text-dark-500 text-sm mb-6">
           Configure syllabus metadata, credential format, and learning outcomes before adding modules and AI assessments.
         </p>
+
+        {courseCreationBlocked ? (
+          <div className="mb-6 p-4 rounded-xl border border-rose-200 bg-rose-50 text-rose-800 text-xs font-semibold">
+            {settings && !settings.allowCourseCreation
+              ? 'Global Course Creation is currently turned OFF by the Admin.'
+              : 'Your instructor account does not currently have Admin permission to create courses.'}
+          </div>
+        ) : !isAdmin && settings?.requireAdminCourseApproval ? (
+          <div className="mb-6 p-4 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs font-medium">
+            <strong>Admin Acceptance Required:</strong> New courses start as Pending Drafts. Once the Admin accepts your course creation request, module and lesson uploads will unlock.
+          </div>
+        ) : null}
 
         <form onSubmit={handleSubmit} className="space-y-5">
           <div>
@@ -292,7 +325,11 @@ const CreateCourse = () => {
             >
               Cancel
             </button>
-            <button type="submit" disabled={loading} className="btn-accent text-xs">
+            <button
+              type="submit"
+              disabled={loading || courseCreationBlocked}
+              className="btn-accent text-xs disabled:opacity-50 disabled:cursor-not-allowed"
+            >
               {loading ? 'Creating...' : 'Save & Build Syllabus →'}
             </button>
           </div>

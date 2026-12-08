@@ -13,6 +13,8 @@ const Course = require('../models/Course');
 const Module = require('../models/Module');
 const Lesson = require('../models/Lesson');
 const Review = require('../models/Review');
+const { getPlatformSettings, notifyAdmins } = require('../utils/settingsHelper');
+const { createNotification } = require('../utils/helpers');
 
 const normalizeListField = (val) => {
   if (Array.isArray(val)) return val.map((v) => String(v).trim()).filter(Boolean);
@@ -23,6 +25,53 @@ const normalizeListField = (val) => {
       .filter(Boolean);
   }
   return [];
+};
+
+/**
+ * Shared permission and approval guard for adding, editing, or deleting
+ * course modules and lessons.
+ */
+const verifyModuleUploadAccess = async (req, courseId) => {
+  const course = await Course.findById(courseId);
+  if (!course) {
+    return { ok: false, status: 404, message: 'Course not found.' };
+  }
+
+  const ownerId = String(course.instructor?._id || course.instructor);
+  if (ownerId !== String(req.user._id) && req.user.role !== 'admin') {
+    return { ok: false, status: 403, message: 'Not authorized to modify this course curriculum.' };
+  }
+
+  if (req.user.role === 'admin') {
+    return { ok: true, course };
+  }
+
+  const settings = await getPlatformSettings();
+  if (!settings.allowModuleUpload) {
+    return {
+      ok: false,
+      status: 403,
+      message: 'Module and lesson uploads are currently turned OFF by the Admin.',
+    };
+  }
+
+  if (req.user.canUploadModule === false) {
+    return {
+      ok: false,
+      status: 403,
+      message: 'Your instructor account does not have Admin permission to upload or edit modules.',
+    };
+  }
+
+  if (settings.requireAdminCourseApproval && course.approvalStatus !== 'approved') {
+    const reasonMsg =
+      course.approvalStatus === 'rejected'
+        ? `This course was rejected by Admin${course.approvalNote ? `: ${course.approvalNote}` : ''}. Module uploads are locked.`
+        : 'Course creation is pending Admin acceptance. You can upload modules once Admin approves this course.';
+    return { ok: false, status: 403, message: reasonMsg };
+  }
+
+  return { ok: true, course };
 };
 
 /**
@@ -57,13 +106,34 @@ const createCourse = async (req, res) => {
       });
     }
 
+    const settings = await getPlatformSettings();
+
+    if (req.user.role !== 'admin') {
+      if (!settings.allowCourseCreation) {
+        return res.status(403).json({
+          success: false,
+          message: 'Course creation is currently turned OFF by the Admin.',
+        });
+      }
+      if (req.user.canCreateCourse === false) {
+        return res.status(403).json({
+          success: false,
+          message: 'Your instructor account does not have Admin permission to create courses.',
+        });
+      }
+    }
+
+    const requiresApproval = req.user.role !== 'admin' && settings.requireAdminCourseApproval;
+    const approvalStatus = requiresApproval ? 'pending' : 'approved';
+    const initialStatus = requiresApproval ? 'draft' : (status || 'draft');
+
     const course = await Course.create({
       title,
       description,
       category,
       price: price ? Number(price) : 0,
       thumbnail: thumbnail || '',
-      status: status || 'draft',
+      status: initialStatus,
       instructor: req.user._id,
       level: level || 'Introductory',
       durationWeeks: durationWeeks ? Number(durationWeeks) : 4,
@@ -74,11 +144,34 @@ const createCourse = async (req, res) => {
       learningOutcomes: normalizeListField(learningOutcomes),
       skills: normalizeListField(skills),
       auditAvailable: auditAvailable !== undefined ? Boolean(auditAvailable) : true,
+      approvalStatus,
+      approvalNote: '',
+      approvedBy: requiresApproval ? null : req.user._id,
+      approvedAt: requiresApproval ? null : new Date(),
     });
+
+    if (requiresApproval) {
+      await notifyAdmins(
+        'Course Creation Approval Needed',
+        `${req.user.firstName} ${req.user.lastName} requested Admin acceptance for new course "${course.title}".`,
+        'warning',
+        '/admin'
+      );
+      await createNotification(
+        req.user._id,
+        'Course Awaiting Admin Acceptance',
+        `"${course.title}" was saved as a draft. Once Admin approves it, you can upload modules and publish.`,
+        'info',
+        `/edit-course/${course._id}`
+      );
+    }
 
     res.status(201).json({
       success: true,
-      message: 'Course created successfully.',
+      requiresApproval,
+      message: requiresApproval
+        ? 'Course submitted for Admin acceptance. Once Admin accepts, you can upload modules.'
+        : 'Course created successfully.',
       course,
     });
   } catch (error) {
@@ -98,8 +191,12 @@ const createCourse = async (req, res) => {
 const getAllCourses = async (req, res) => {
   try {
     const { search, category, level, credentialType, access, minRating, sort } = req.query;
+    const settings = await getPlatformSettings();
 
     const query = { status: 'published' };
+    if (settings.requireAdminCourseApproval) {
+      query.approvalStatus = 'approved';
+    }
 
     if (search) {
       query.$or = [
@@ -268,14 +365,40 @@ const updateCourse = async (req, res) => {
       learningOutcomes,
       skills,
       auditAvailable,
+      resubmitForApproval,
     } = req.body;
+
+    const settings = await getPlatformSettings();
+
+    if (req.user.role !== 'admin') {
+      if (status === 'published' && settings.requireAdminCourseApproval && course.approvalStatus !== 'approved') {
+        return res.status(403).json({
+          success: false,
+          message: 'Course cannot be published until Admin approves course creation.',
+        });
+      }
+
+      if (resubmitForApproval && course.approvalStatus === 'rejected') {
+        if (!settings.allowCourseCreation || req.user.canCreateCourse === false) {
+          return res.status(403).json({
+            success: false,
+            message: 'Course creation permission is disabled for your account or platform.',
+          });
+        }
+        course.approvalStatus = settings.requireAdminCourseApproval ? 'pending' : 'approved';
+        course.approvalNote = '';
+        course.status = 'draft';
+      }
+    }
 
     if (title) course.title = title;
     if (description) course.description = description;
     if (category) course.category = category;
     if (price !== undefined) course.price = Number(price);
     if (thumbnail !== undefined) course.thumbnail = thumbnail;
-    if (status) course.status = status;
+    if (status && (req.user.role === 'admin' || !settings.requireAdminCourseApproval || course.approvalStatus === 'approved' || status !== 'published')) {
+      course.status = status;
+    }
     if (level) course.level = level;
     if (durationWeeks !== undefined) course.durationWeeks = Number(durationWeeks);
     if (effortHours !== undefined) course.effortHours = Number(effortHours);
@@ -287,6 +410,15 @@ const updateCourse = async (req, res) => {
     if (auditAvailable !== undefined) course.auditAvailable = Boolean(auditAvailable);
 
     await course.save();
+
+    if (req.user.role !== 'admin' && resubmitForApproval && course.approvalStatus === 'pending') {
+      await notifyAdmins(
+        'Course Re-submitted for Approval',
+        `${req.user.firstName} ${req.user.lastName} updated and re-submitted "${course.title}" for Admin acceptance.`,
+        'warning',
+        '/admin'
+      );
+    }
 
     res.status(200).json({
       success: true,
@@ -377,13 +509,9 @@ const addModule = async (req, res) => {
     const { courseId } = req.params;
     const { title, description, order } = req.body;
 
-    const course = await Course.findById(courseId);
-    if (!course) {
-      return res.status(404).json({ success: false, message: 'Course not found.' });
-    }
-
-    if (course.instructor.toString() !== req.user._id.toString() && req.user.role !== 'admin') {
-      return res.status(403).json({ success: false, message: 'Not authorized.' });
+    const access = await verifyModuleUploadAccess(req, courseId);
+    if (!access.ok) {
+      return res.status(access.status).json({ success: false, message: access.message });
     }
 
     const count = await Module.countDocuments({ course: courseId });
@@ -419,6 +547,11 @@ const updateModule = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Module not found.' });
     }
 
+    const access = await verifyModuleUploadAccess(req, mod.course);
+    if (!access.ok) {
+      return res.status(access.status).json({ success: false, message: access.message });
+    }
+
     if (title) mod.title = title;
     if (description !== undefined) mod.description = description;
     if (order !== undefined) mod.order = order;
@@ -447,6 +580,11 @@ const deleteModule = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Module not found.' });
     }
 
+    const access = await verifyModuleUploadAccess(req, mod.course);
+    if (!access.ok) {
+      return res.status(access.status).json({ success: false, message: access.message });
+    }
+
     await Lesson.deleteMany({ module: moduleId });
     await Module.findByIdAndDelete(moduleId);
 
@@ -471,6 +609,11 @@ const addLesson = async (req, res) => {
     const mod = await Module.findById(moduleId);
     if (!mod) {
       return res.status(404).json({ success: false, message: 'Module not found.' });
+    }
+
+    const access = await verifyModuleUploadAccess(req, mod.course);
+    if (!access.ok) {
+      return res.status(access.status).json({ success: false, message: access.message });
     }
 
     const count = await Lesson.countDocuments({ module: moduleId });
@@ -512,6 +655,16 @@ const updateLesson = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Lesson not found.' });
     }
 
+    const mod = await Module.findById(lesson.module);
+    if (!mod) {
+      return res.status(404).json({ success: false, message: 'Parent module not found.' });
+    }
+
+    const access = await verifyModuleUploadAccess(req, mod.course);
+    if (!access.ok) {
+      return res.status(access.status).json({ success: false, message: access.message });
+    }
+
     if (title) lesson.title = title;
     if (content !== undefined) lesson.content = content;
     if (contentType) lesson.contentType = contentType;
@@ -543,10 +696,22 @@ const updateLesson = async (req, res) => {
 const deleteLesson = async (req, res) => {
   try {
     const { lessonId } = req.params;
-    const lesson = await Lesson.findByIdAndDelete(lessonId);
+    const lesson = await Lesson.findById(lessonId);
     if (!lesson) {
       return res.status(404).json({ success: false, message: 'Lesson not found.' });
     }
+
+    const mod = await Module.findById(lesson.module);
+    if (!mod) {
+      return res.status(404).json({ success: false, message: 'Parent module not found.' });
+    }
+
+    const access = await verifyModuleUploadAccess(req, mod.course);
+    if (!access.ok) {
+      return res.status(access.status).json({ success: false, message: access.message });
+    }
+
+    await Lesson.findByIdAndDelete(lessonId);
 
     res.status(200).json({
       success: true,

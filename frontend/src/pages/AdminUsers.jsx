@@ -64,6 +64,21 @@ const AdminUsers = () => {
     }
   };
 
+  const handleTogglePermission = async (userObj, permKey) => {
+    const current = userObj[permKey] !== false;
+    try {
+      const { data } = await API.put(`/admin/users/${userObj._id}/permissions`, {
+        [permKey]: !current,
+      });
+      toast.success(data.message || 'Permission updated.');
+      setUsers((prev) =>
+        prev.map((u) => (u._id === userObj._id ? { ...u, [permKey]: !current } : u))
+      );
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to update permission.');
+    }
+  };
+
   const handleDeleteUser = async (userId) => {
     if (!window.confirm('Delete this user? This action cannot be undone.')) return;
     try {
@@ -127,6 +142,7 @@ const AdminUsers = () => {
                 <th className="px-6 py-4">Email</th>
                 <th className="px-6 py-4">Role</th>
                 <th className="px-6 py-4">Status</th>
+                <th className="px-6 py-4">Permissions &amp; Wallet</th>
                 <th className="px-6 py-4 text-right">Actions</th>
               </tr>
             </thead>
@@ -157,6 +173,40 @@ const AdminUsers = () => {
                     }`}>
                       {u.isActive ? 'Active' : 'Suspended'}
                     </span>
+                  </td>
+                  <td className="px-6 py-4">
+                    {u.role === 'instructor' ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {[
+                          { key: 'canCreateCourse', label: 'Create Course' },
+                          { key: 'canUploadModule', label: 'Upload Modules' },
+                          { key: 'canReceivePayment', label: 'Receive Pay' },
+                        ].map((perm) => {
+                          const enabled = u[perm.key] !== false;
+                          return (
+                            <button
+                              key={perm.key}
+                              type="button"
+                              onClick={() => handleTogglePermission(u, perm.key)}
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-bold border transition ${
+                                enabled
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                                  : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                              }`}
+                              title={`Click to turn ${perm.label} ${enabled ? 'OFF' : 'ON'}`}
+                            >
+                              {perm.label}: {enabled ? 'ON' : 'OFF'}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : u.role === 'student' ? (
+                      <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-teal-50 text-teal-800 text-xs font-mono font-bold">
+                        Wallet: ${Number(u.walletBalance || 0).toFixed(2)}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-gray-400">Full Admin Access</span>
+                    )}
                   </td>
                   <td className="px-6 py-4 text-right space-x-2">
                     <button
