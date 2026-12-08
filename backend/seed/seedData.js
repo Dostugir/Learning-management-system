@@ -43,29 +43,32 @@ const seedDatabase = async () => {
     await connectDB();
     console.log('✅ Connected to MySQL XAMPP for seeding.');
 
-    console.log('🧹 Clearing old collections...');
-    await Promise.all([
-      EnterpriseInquiry.deleteMany(),
-      LessonNote.deleteMany(),
-      Bookmark.deleteMany(),
-      Review.deleteMany(),
-      ProgramCourse.deleteMany(),
-      Program.deleteMany(),
-      Notification.deleteMany(),
-      Reply.deleteMany(),
-      Discussion.deleteMany(),
-      Certificate.deleteMany(),
-      Order.deleteMany(),
-      Grade.deleteMany(),
-      Submission.deleteMany(),
-      Question.deleteMany(),
-      Assessment.deleteMany(),
-      Enrollment.deleteMany(),
-      Lesson.deleteMany(),
-      Module.deleteMany(),
-      Course.deleteMany(),
-      User.deleteMany(),
-    ]);
+    console.log('🧹 Clearing old tables...');
+    const modelsToClear = [
+      EnterpriseInquiry,
+      LessonNote,
+      Bookmark,
+      Review,
+      ProgramCourse,
+      Program,
+      Notification,
+      Reply,
+      Discussion,
+      Certificate,
+      Order,
+      Grade,
+      Submission,
+      Question,
+      Assessment,
+      Enrollment,
+      Lesson,
+      Module,
+      Course,
+      User,
+    ];
+    for (const Model of modelsToClear) {
+      await Model.deleteMany();
+    }
 
     console.log('🌱 Seeding Users...');
     await User.create({

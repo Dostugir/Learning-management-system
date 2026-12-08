@@ -35,6 +35,7 @@ class Document {
     this._model = model;
     this._isNew = !data._id;
     this._originalPassword = data.password;
+    this._originalTitle = data.title;
 
     Object.assign(this, data);
 
@@ -71,8 +72,17 @@ class Document {
     }
 
     if (model.tableName === 'courses' || model.tableName === 'programs') {
-      if (!this.slug || (this.title && !this._originalTitle) || (this._originalTitle && this.title !== this._originalTitle)) {
-        this.slug = slugify(this.title || '', { lower: true, strict: true, trim: true });
+      if (!this.slug || (this.title && this.title !== this._originalTitle)) {
+        const baseSlug = slugify(this.title || '', { lower: true, strict: true, trim: true }) || this._id;
+        let candidateSlug = baseSlug;
+        const [existingSlug] = await pool.query(
+          `SELECT \`_id\` FROM \`${model.tableName}\` WHERE \`slug\` = ? AND \`_id\` != ? LIMIT 1`,
+          [candidateSlug, this._id]
+        );
+        if (existingSlug.length > 0) {
+          candidateSlug = `${baseSlug}-${this._id.slice(-6)}`;
+        }
+        this.slug = candidateSlug;
         this._originalTitle = this.title;
       }
     }
@@ -239,6 +249,10 @@ class QueryBuilder {
   lean() {
     this._lean = true;
     return this;
+  }
+
+  getFilter() {
+    return this.filter;
   }
 
   async exec() {
@@ -578,26 +592,97 @@ class BaseModel {
   }
 
   /**
-   * Find and update by _id
+   * Find and update by _id (supports chaining .select())
    */
-  async findByIdAndUpdate(id, update, options = {}) {
-    const doc = await this.findById(id).select('+password').exec();
+  findByIdAndUpdate(id, update, options = {}) {
+    return this._buildSingleActionQuery(() => this._execFindAndUpdate({ _id: id ? id.toString() : '__nonexistent__' }, update, options));
+  }
+
+  /**
+   * Find one matching filter and update (supports chaining .select())
+   */
+  findOneAndUpdate(filter = {}, update = {}, options = {}) {
+    return this._buildSingleActionQuery(() => this._execFindAndUpdate(filter, update, options));
+  }
+
+  /**
+   * Find one matching filter and delete
+   */
+  async findOneAndDelete(filter = {}) {
+    const doc = await this.findOne(filter).exec();
     if (!doc) return null;
 
-    if (update.$inc) {
-      for (const [k, incVal] of Object.entries(update.$inc)) {
+    const pool = getPool();
+    await pool.query(`DELETE FROM \`${this.tableName}\` WHERE \`_id\` = ?`, [doc._id.toString()]);
+    return doc;
+  }
+
+  _buildSingleActionQuery(runner) {
+    let excludeFields = [];
+    let selectFields = null;
+
+    const wrapper = {
+      select(fields) {
+        if (!fields) return wrapper;
+        const parts = typeof fields === 'string' ? fields.trim().split(/\s+/) : fields;
+        for (const part of parts) {
+          if (part.startsWith('-')) {
+            excludeFields.push(part.substring(1));
+          } else if (part !== '+password') {
+            if (!selectFields) selectFields = [];
+            selectFields.push(part);
+          }
+        }
+        return wrapper;
+      },
+      async exec() {
+        const doc = await runner();
+        if (!doc) return null;
+        for (const f of excludeFields) {
+          delete doc[f];
+        }
+        if (selectFields && selectFields.length > 0) {
+          const allowed = new Set(['_id', 'id', ...selectFields]);
+          for (const k of Object.keys(doc)) {
+            if (!k.startsWith('_') && !allowed.has(k)) {
+              delete doc[k];
+            }
+          }
+        }
+        return doc;
+      },
+      then(onFulfilled, onRejected) {
+        return wrapper.exec().then(onFulfilled, onRejected);
+      },
+      catch(onRejected) {
+        return wrapper.exec().catch(onRejected);
+      },
+    };
+    return wrapper;
+  }
+
+  async _execFindAndUpdate(filter, update, options = {}) {
+    const doc = await this.findOne(filter).select('+password').exec();
+    if (!doc) return null;
+
+    const patch = { ...update };
+    if (patch.$inc) {
+      for (const [k, incVal] of Object.entries(patch.$inc)) {
         doc[k] = (Number(doc[k]) || 0) + Number(incVal);
       }
-      delete update.$inc;
+      delete patch.$inc;
     }
 
-    for (const [k, v] of Object.entries(update)) {
+    for (const [k, v] of Object.entries(patch)) {
       if (k !== '_id') {
         doc[k] = v;
       }
     }
 
     await doc.save();
+    if (this.tableName === 'users') {
+      delete doc.password;
+    }
     return options.new === false ? doc : doc;
   }
 

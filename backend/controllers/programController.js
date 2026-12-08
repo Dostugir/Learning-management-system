@@ -41,7 +41,7 @@ const getAllPrograms = async (req, res) => {
     const enriched = programs.map((prog) => {
       const pObj = prog.toObject();
       const attachedCourses = links
-        .filter((l) => l.program.toString() === prog._id.toString() && l.course)
+        .filter((l) => l.program.toString() === prog._id.toString() && l.course && typeof l.course === 'object' && l.course._id)
         .map((l) => l.course);
       pObj.courses = attachedCourses;
       pObj.courseCount = attachedCourses.length;
@@ -98,7 +98,7 @@ const getProgramById = async (req, res) => {
     }
 
     const courses = links
-      .filter((l) => l.course)
+      .filter((l) => l.course && typeof l.course === 'object' && l.course._id)
       .map((l) => {
         const c = l.course;
         const cId = c._id.toString();

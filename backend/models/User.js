@@ -15,7 +15,8 @@ class UserModel extends BaseModel {
   constructor() {
     super('users', {
       modelName: 'User',
-      booleanFields: ['isActive'],
+      booleanFields: ['isActive', 'canCreateCourse', 'canUploadModule', 'canReceivePayment'],
+      numericFields: ['walletBalance'],
     });
   }
 }

@@ -21,8 +21,8 @@ const { protect } = require('../middleware/auth');
 router.use(protect);
 
 router.get('/', getMyNotifications);
-router.put('/:id/read', markAsRead);
 router.put('/read-all', markAllAsRead);
+router.put('/:id/read', markAsRead);
 router.delete('/:id', deleteNotification);
 
 module.exports = router;

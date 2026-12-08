@@ -62,6 +62,10 @@ const register = async (req, res) => {
         role: user.role,
         avatar: user.avatar,
         bio: user.bio,
+        walletBalance: Number(user.walletBalance) || 0,
+        canCreateCourse: user.canCreateCourse !== false,
+        canUploadModule: user.canUploadModule !== false,
+        canReceivePayment: user.canReceivePayment !== false,
       },
     });
   } catch (error) {
@@ -129,6 +133,10 @@ const login = async (req, res) => {
         role: user.role,
         avatar: user.avatar,
         bio: user.bio,
+        walletBalance: Number(user.walletBalance) || 0,
+        canCreateCourse: user.canCreateCourse !== false,
+        canUploadModule: user.canUploadModule !== false,
+        canReceivePayment: user.canReceivePayment !== false,
       },
     });
   } catch (error) {
@@ -165,6 +173,10 @@ const getMe = async (req, res) => {
         role: user.role,
         avatar: user.avatar,
         bio: user.bio,
+        walletBalance: Number(user.walletBalance) || 0,
+        canCreateCourse: user.canCreateCourse !== false,
+        canUploadModule: user.canUploadModule !== false,
+        canReceivePayment: user.canReceivePayment !== false,
         createdAt: user.createdAt,
       },
     });
@@ -209,6 +221,10 @@ const updateProfile = async (req, res) => {
         role: user.role,
         avatar: user.avatar,
         bio: user.bio,
+        walletBalance: Number(user.walletBalance) || 0,
+        canCreateCourse: user.canCreateCourse !== false,
+        canUploadModule: user.canUploadModule !== false,
+        canReceivePayment: user.canReceivePayment !== false,
       },
     });
   } catch (error) {

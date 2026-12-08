@@ -39,38 +39,50 @@ const CourseList = () => {
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [bookmarkedIds, setBookmarkedIds] = useState(new Set());
 
+  const normalizeList = (raw, validList) => {
+    if (!raw) return [];
+    return raw
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .map((item) => validList.find((v) => v.toLowerCase() === item.toLowerCase()) || item);
+  };
+
   const [search, setSearch] = useState(searchParams.get('search') || '');
-  const [selectedCategories, setSelectedCategories] = useState(() => {
-    const c = searchParams.get('category');
-    return c ? c.split(',').filter(Boolean) : [];
-  });
-  const [selectedLevels, setSelectedLevels] = useState(() => {
-    const l = searchParams.get('level');
-    return l ? l.split(',').filter(Boolean) : [];
-  });
-  const [selectedCredentials, setSelectedCredentials] = useState(() => {
-    const ct = searchParams.get('credentialType');
-    return ct ? ct.split(',').filter(Boolean) : [];
-  });
+  const [submittedSearch, setSubmittedSearch] = useState(searchParams.get('search') || '');
+  const [selectedCategories, setSelectedCategories] = useState(() =>
+    normalizeList(searchParams.get('category'), CATEGORIES)
+  );
+  const [selectedLevels, setSelectedLevels] = useState(() =>
+    normalizeList(searchParams.get('level'), LEVELS)
+  );
+  const [selectedCredentials, setSelectedCredentials] = useState(() =>
+    normalizeList(searchParams.get('credentialType'), CREDENTIAL_TYPES)
+  );
   const [access, setAccess] = useState(searchParams.get('access') || 'all');
   const [minRating, setMinRating] = useState(searchParams.get('minRating') || '');
   const [sort, setSort] = useState(searchParams.get('sort') || 'popular');
 
-  // Sync URL query params when navigated via Navbar mega menu
+  // Sync URL query params when navigated via Navbar mega menu / Home links
   useEffect(() => {
     const urlSearch = searchParams.get('search') || '';
     const urlCat = searchParams.get('category');
+    const urlLevel = searchParams.get('level');
     const urlCred = searchParams.get('credentialType');
+    const urlAccess = searchParams.get('access');
     setSearch(urlSearch);
-    setSelectedCategories(urlCat ? urlCat.split(',').filter(Boolean) : []);
-    setSelectedCredentials(urlCred ? urlCred.split(',').filter(Boolean) : []);
+    setSubmittedSearch(urlSearch);
+    setSelectedCategories(normalizeList(urlCat, CATEGORIES));
+    setSelectedLevels(normalizeList(urlLevel, LEVELS));
+    setSelectedCredentials(normalizeList(urlCred, CREDENTIAL_TYPES));
+    if (urlAccess) setAccess(urlAccess);
   }, [searchParams]);
 
   const fetchCourses = useCallback(async () => {
     try {
       setLoading(true);
       const params = new URLSearchParams();
-      if (search.trim()) params.append('search', search.trim());
+      if (submittedSearch.trim()) params.append('search', submittedSearch.trim());
       if (selectedCategories.length > 0) params.append('category', selectedCategories.join(','));
       if (selectedLevels.length > 0) params.append('level', selectedLevels.join(','));
       if (selectedCredentials.length > 0) params.append('credentialType', selectedCredentials.join(','));
@@ -85,11 +97,11 @@ const CourseList = () => {
     } finally {
       setLoading(false);
     }
-  }, [search, selectedCategories, selectedLevels, selectedCredentials, access, minRating, sort]);
+  }, [submittedSearch, selectedCategories, selectedLevels, selectedCredentials, access, minRating, sort]);
 
   useEffect(() => {
     fetchCourses();
-  }, [selectedCategories, selectedLevels, selectedCredentials, access, minRating, sort]);
+  }, [fetchCourses]);
 
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -108,6 +120,7 @@ const CourseList = () => {
 
   const resetAllFilters = () => {
     setSearch('');
+    setSubmittedSearch('');
     setSelectedCategories([]);
     setSelectedLevels([]);
     setSelectedCredentials([]);
@@ -280,7 +293,11 @@ const CourseList = () => {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              fetchCourses();
+              if (submittedSearch === search) {
+                fetchCourses();
+              } else {
+                setSubmittedSearch(search);
+              }
             }}
             className="relative flex-1"
           >

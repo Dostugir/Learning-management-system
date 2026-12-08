@@ -15,6 +15,7 @@ class CourseModel extends BaseModel {
       numericFields: ['price', 'enrollmentCount', 'rating', 'durationWeeks', 'effortHours'],
       relations: {
         instructor: 'User',
+        approvedBy: 'User',
       },
     });
   }

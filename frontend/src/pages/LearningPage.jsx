@@ -167,8 +167,8 @@ const LearningPage = () => {
       } else {
         toast.success('Unit marked complete!');
       }
-    } catch {
-      toast.error('Failed to update progress.');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to update progress.');
     }
   };
 
@@ -666,22 +666,45 @@ const LearningPage = () => {
                 <span>Assessments &amp; Quizzes</span>
               </h4>
               <div className="space-y-2">
-                {assessments.map((a) => (
-                  <Link
-                    key={a._id}
-                    to={`/course/${course._id}/quiz/${a._id}`}
-                    className={`block p-3 rounded-xl border text-xs font-semibold transition ${
-                      isDark
-                        ? 'bg-[#142025] border-slate-700 hover:border-primary-500'
-                        : 'bg-surface-canvas border-surface-border hover:border-primary-500'
-                    }`}
-                  >
-                    <div className="font-bold">{a.title}</div>
-                    <div className="text-[11px] opacity-70 font-mono mt-0.5">
-                      {a.duration} mins • {a.totalMarks} pts
-                    </div>
-                  </Link>
-                ))}
+                {assessments.map((a) => {
+                  const isAuditLocked = trackType === 'audit' && Number(course.price) > 0;
+                  return isAuditLocked ? (
+                    <Link
+                      key={a._id}
+                      to={`/courses/${course._id}`}
+                      className={`block p-3 rounded-xl border text-xs font-semibold transition ${
+                        isDark
+                          ? 'bg-[#142025] border-slate-700 hover:border-accent-500'
+                          : 'bg-surface-canvas border-surface-border hover:border-accent-500'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold">{a.title}</span>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-accent-50 text-accent-700 font-bold">
+                          Verified Only
+                        </span>
+                      </div>
+                      <div className="text-[11px] opacity-70 mt-0.5">
+                        Upgrade to Verified Track to attempt graded exams
+                      </div>
+                    </Link>
+                  ) : (
+                    <Link
+                      key={a._id}
+                      to={`/course/${course._id}/quiz/${a._id}`}
+                      className={`block p-3 rounded-xl border text-xs font-semibold transition ${
+                        isDark
+                          ? 'bg-[#142025] border-slate-700 hover:border-primary-500'
+                          : 'bg-surface-canvas border-surface-border hover:border-primary-500'
+                      }`}
+                    >
+                      <div className="font-bold">{a.title}</div>
+                      <div className="text-[11px] opacity-70 font-mono mt-0.5">
+                        {a.duration} mins • {a.totalMarks} pts
+                      </div>
+                    </Link>
+                  );
+                })}
               </div>
             </div>
           )}

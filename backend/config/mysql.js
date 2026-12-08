@@ -25,6 +25,10 @@ const tableSchemas = [
     avatar TEXT,
     bio TEXT,
     isActive TINYINT(1) DEFAULT 1,
+    walletBalance DECIMAL(10,2) DEFAULT 0.00,
+    canCreateCourse TINYINT(1) DEFAULT 1,
+    canUploadModule TINYINT(1) DEFAULT 1,
+    canReceivePayment TINYINT(1) DEFAULT 1,
     createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
     updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_user_role (role),
@@ -53,12 +57,18 @@ const tableSchemas = [
     learningOutcomes LONGTEXT,
     skills LONGTEXT,
     auditAvailable TINYINT(1) DEFAULT 1,
+    approvalStatus ENUM('pending', 'approved', 'rejected') DEFAULT 'approved',
+    approvalNote TEXT,
+    approvedBy VARCHAR(36) NULL,
+    approvedAt DATETIME NULL,
     createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
     updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_course_instructor (instructor),
     INDEX idx_course_status (status),
     INDEX idx_course_category (category),
-    CONSTRAINT fk_course_instructor FOREIGN KEY (instructor) REFERENCES users(_id) ON DELETE CASCADE ON UPDATE CASCADE
+    INDEX idx_course_approval (approvalStatus),
+    CONSTRAINT fk_course_instructor FOREIGN KEY (instructor) REFERENCES users(_id) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT fk_course_approved_by FOREIGN KEY (approvedBy) REFERENCES users(_id) ON DELETE SET NULL ON UPDATE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
 
   // ───────────────────────── 3. MODULES ─────────────────────────
@@ -203,8 +213,11 @@ const tableSchemas = [
     amount DECIMAL(10,2) NOT NULL DEFAULT 0.00,
     instructorEarnings DECIMAL(10,2) DEFAULT 0.00,
     platformFee DECIMAL(10,2) DEFAULT 0.00,
-    paymentMethod ENUM('card', 'bkash', 'nagad', 'stripe', 'free') DEFAULT 'card',
+    paymentMethod ENUM('card', 'bkash', 'nagad', 'stripe', 'wallet', 'free') DEFAULT 'card',
     status ENUM('completed', 'pending', 'failed', 'refunded') DEFAULT 'completed',
+    approvalNote TEXT,
+    approvedBy VARCHAR(36) NULL,
+    approvedAt DATETIME NULL,
     createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
     updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_order_user (\`user\`),
@@ -212,7 +225,8 @@ const tableSchemas = [
     INDEX idx_order_instructor (instructor),
     CONSTRAINT fk_order_user FOREIGN KEY (\`user\`) REFERENCES users(_id) ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT fk_order_course FOREIGN KEY (course) REFERENCES courses(_id) ON DELETE CASCADE ON UPDATE CASCADE,
-    CONSTRAINT fk_order_instructor FOREIGN KEY (instructor) REFERENCES users(_id) ON DELETE CASCADE ON UPDATE CASCADE
+    CONSTRAINT fk_order_instructor FOREIGN KEY (instructor) REFERENCES users(_id) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT fk_order_approved_by FOREIGN KEY (approvedBy) REFERENCES users(_id) ON DELETE SET NULL ON UPDATE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
 
   // ───────────────────────── 11. CERTIFICATES ─────────────────────────
@@ -377,57 +391,121 @@ const tableSchemas = [
     updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_ent_status (status)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  // ───────────────────────── 21. PLATFORM_SETTINGS ─────────────────────────
+  `CREATE TABLE IF NOT EXISTS platform_settings (
+    _id VARCHAR(36) PRIMARY KEY,
+    settingKey VARCHAR(60) NOT NULL UNIQUE,
+    allowCourseCreation TINYINT(1) DEFAULT 1,
+    requireAdminCourseApproval TINYINT(1) DEFAULT 1,
+    allowModuleUpload TINYINT(1) DEFAULT 1,
+    allowPaymentReceive TINYINT(1) DEFAULT 1,
+    requireAdminPaymentApproval TINYINT(1) DEFAULT 1,
+    allowStudentWithdrawals TINYINT(1) DEFAULT 1,
+    requireTwoStepWithdrawalApproval TINYINT(1) DEFAULT 1,
+    updatedBy VARCHAR(36) NULL,
+    createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_settings_updated_by FOREIGN KEY (updatedBy) REFERENCES users(_id) ON DELETE SET NULL ON UPDATE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  // ───────────────────────── 22. WITHDRAWAL_REQUESTS ─────────────────────────
+  `CREATE TABLE IF NOT EXISTS withdrawal_requests (
+    _id VARCHAR(36) PRIMARY KEY,
+    student VARCHAR(36) NOT NULL,
+    course VARCHAR(36) NOT NULL,
+    instructor VARCHAR(36) NOT NULL,
+    enrollment VARCHAR(36) NOT NULL,
+    orderId VARCHAR(36) NULL,
+    refundAmount DECIMAL(10,2) DEFAULT 0.00,
+    reason TEXT NOT NULL,
+    status ENUM('pending_instructor', 'pending_admin', 'approved', 'rejected_by_instructor', 'rejected_by_admin') DEFAULT 'pending_instructor',
+    instructorNote TEXT,
+    instructorDecidedBy VARCHAR(36) NULL,
+    instructorDecidedAt DATETIME NULL,
+    adminNote TEXT,
+    adminDecidedBy VARCHAR(36) NULL,
+    adminDecidedAt DATETIME NULL,
+    refundedAt DATETIME NULL,
+    createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_wr_student (student),
+    INDEX idx_wr_instructor (instructor),
+    INDEX idx_wr_course (course),
+    INDEX idx_wr_status (status),
+    CONSTRAINT fk_wr_student FOREIGN KEY (student) REFERENCES users(_id) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT fk_wr_course FOREIGN KEY (course) REFERENCES courses(_id) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT fk_wr_instructor FOREIGN KEY (instructor) REFERENCES users(_id) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT fk_wr_enrollment FOREIGN KEY (enrollment) REFERENCES enrollments(_id) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT fk_wr_order FOREIGN KEY (orderId) REFERENCES orders(_id) ON DELETE SET NULL ON UPDATE CASCADE,
+    CONSTRAINT fk_wr_inst_decider FOREIGN KEY (instructorDecidedBy) REFERENCES users(_id) ON DELETE SET NULL ON UPDATE CASCADE,
+    CONSTRAINT fk_wr_admin_decider FOREIGN KEY (adminDecidedBy) REFERENCES users(_id) ON DELETE SET NULL ON UPDATE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
 ];
 
 const columnPatches = [
-  // Existing patches
-  'ALTER TABLE `modules` ADD COLUMN IF NOT EXISTS `description` TEXT;',
-  'ALTER TABLE `lessons` ADD COLUMN IF NOT EXISTS `contentType` VARCHAR(50) DEFAULT "text";',
-  'ALTER TABLE `lessons` ADD COLUMN IF NOT EXISTS `contentUrl` TEXT;',
+  { table: 'modules', column: 'description', sql: 'ALTER TABLE \`modules\` ADD COLUMN \`description\` TEXT;' },
+  { table: 'users', column: 'walletBalance', sql: 'ALTER TABLE \`users\` ADD COLUMN \`walletBalance\` DECIMAL(10,2) DEFAULT 0.00;' },
+  { table: 'users', column: 'canCreateCourse', sql: 'ALTER TABLE \`users\` ADD COLUMN \`canCreateCourse\` TINYINT(1) DEFAULT 1;' },
+  { table: 'users', column: 'canUploadModule', sql: 'ALTER TABLE \`users\` ADD COLUMN \`canUploadModule\` TINYINT(1) DEFAULT 1;' },
+  { table: 'users', column: 'canReceivePayment', sql: 'ALTER TABLE \`users\` ADD COLUMN \`canReceivePayment\` TINYINT(1) DEFAULT 1;' },
+  { table: 'courses', column: 'approvalStatus', sql: "ALTER TABLE \`courses\` ADD COLUMN \`approvalStatus\` ENUM('pending', 'approved', 'rejected') DEFAULT 'approved';" },
+  { table: 'courses', column: 'approvalNote', sql: 'ALTER TABLE \`courses\` ADD COLUMN \`approvalNote\` TEXT;' },
+  { table: 'courses', column: 'approvedBy', sql: 'ALTER TABLE \`courses\` ADD COLUMN \`approvedBy\` VARCHAR(36) NULL;' },
+  { table: 'courses', column: 'approvedAt', sql: 'ALTER TABLE \`courses\` ADD COLUMN \`approvedAt\` DATETIME NULL;' },
+  { table: 'orders', column: 'approvalNote', sql: "ALTER TABLE \`orders\` ADD COLUMN \`approvalNote\` TEXT, MODIFY COLUMN \`paymentMethod\` ENUM('card', 'bkash', 'nagad', 'stripe', 'wallet', 'free') DEFAULT 'card';" },
+  { table: 'orders', column: 'approvedBy', sql: 'ALTER TABLE \`orders\` ADD COLUMN \`approvedBy\` VARCHAR(36) NULL;' },
+  { table: 'orders', column: 'approvedAt', sql: 'ALTER TABLE \`orders\` ADD COLUMN \`approvedAt\` DATETIME NULL;' },
+  { table: 'lessons', column: 'contentType', sql: 'ALTER TABLE `lessons` ADD COLUMN `contentType` VARCHAR(50) DEFAULT "text";' },
+  { table: 'lessons', column: 'contentUrl', sql: 'ALTER TABLE `lessons` ADD COLUMN `contentUrl` TEXT;' },
 
   // Course metadata extensions
-  'ALTER TABLE `courses` ADD COLUMN IF NOT EXISTS `level` VARCHAR(40) DEFAULT "Introductory";',
-  'ALTER TABLE `courses` ADD COLUMN IF NOT EXISTS `durationWeeks` INT DEFAULT 4;',
-  'ALTER TABLE `courses` ADD COLUMN IF NOT EXISTS `effortHours` INT DEFAULT 5;',
-  'ALTER TABLE `courses` ADD COLUMN IF NOT EXISTS `language` VARCHAR(60) DEFAULT "English";',
-  'ALTER TABLE `courses` ADD COLUMN IF NOT EXISTS `institutionName` VARCHAR(150) DEFAULT "SmartLearn Faculty";',
-  'ALTER TABLE `courses` ADD COLUMN IF NOT EXISTS `credentialType` VARCHAR(50) DEFAULT "Course";',
-  'ALTER TABLE `courses` ADD COLUMN IF NOT EXISTS `learningOutcomes` LONGTEXT;',
-  'ALTER TABLE `courses` ADD COLUMN IF NOT EXISTS `skills` LONGTEXT;',
-  'ALTER TABLE `courses` ADD COLUMN IF NOT EXISTS `auditAvailable` TINYINT(1) DEFAULT 1;',
+  { table: 'courses', column: 'level', sql: 'ALTER TABLE `courses` ADD COLUMN `level` VARCHAR(40) DEFAULT "Introductory";' },
+  { table: 'courses', column: 'durationWeeks', sql: 'ALTER TABLE `courses` ADD COLUMN `durationWeeks` INT DEFAULT 4;' },
+  { table: 'courses', column: 'effortHours', sql: 'ALTER TABLE `courses` ADD COLUMN `effortHours` INT DEFAULT 5;' },
+  { table: 'courses', column: 'language', sql: 'ALTER TABLE `courses` ADD COLUMN `language` VARCHAR(60) DEFAULT "English";' },
+  { table: 'courses', column: 'institutionName', sql: 'ALTER TABLE `courses` ADD COLUMN `institutionName` VARCHAR(150) DEFAULT "SmartLearn Faculty";' },
+  { table: 'courses', column: 'credentialType', sql: 'ALTER TABLE `courses` ADD COLUMN `credentialType` VARCHAR(50) DEFAULT "Course";' },
+  { table: 'courses', column: 'learningOutcomes', sql: 'ALTER TABLE `courses` ADD COLUMN `learningOutcomes` LONGTEXT;' },
+  { table: 'courses', column: 'skills', sql: 'ALTER TABLE `courses` ADD COLUMN `skills` LONGTEXT;' },
+  { table: 'courses', column: 'auditAvailable', sql: 'ALTER TABLE `courses` ADD COLUMN `auditAvailable` TINYINT(1) DEFAULT 1;' },
 
   // Enrollment extensions
-  'ALTER TABLE `enrollments` ADD COLUMN IF NOT EXISTS `trackType` VARCHAR(30) DEFAULT "verified";',
-  'ALTER TABLE `enrollments` ADD COLUMN IF NOT EXISTS `weeklyGoalLessons` INT DEFAULT 3;',
-  'ALTER TABLE `enrollments` ADD COLUMN IF NOT EXISTS `lastAccessedLesson` VARCHAR(36) NULL;',
+  { table: 'enrollments', column: 'trackType', sql: 'ALTER TABLE `enrollments` ADD COLUMN `trackType` VARCHAR(30) DEFAULT "verified";' },
+  { table: 'enrollments', column: 'weeklyGoalLessons', sql: 'ALTER TABLE `enrollments` ADD COLUMN `weeklyGoalLessons` INT DEFAULT 3;' },
+  { table: 'enrollments', column: 'lastAccessedLesson', sql: 'ALTER TABLE `enrollments` ADD COLUMN `lastAccessedLesson` VARCHAR(36) NULL;' },
+];
 
-  // Foreign key safety patches
-  'ALTER TABLE `courses` ADD CONSTRAINT `fk_course_instructor` FOREIGN KEY (`instructor`) REFERENCES `users`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;',
-  'ALTER TABLE `modules` ADD CONSTRAINT `fk_module_course` FOREIGN KEY (`course`) REFERENCES `courses`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;',
-  'ALTER TABLE `lessons` ADD CONSTRAINT `fk_lesson_module` FOREIGN KEY (`module`) REFERENCES `modules`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;',
-  'ALTER TABLE `assessments` ADD CONSTRAINT `fk_assessment_course` FOREIGN KEY (`course`) REFERENCES `courses`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;',
-  'ALTER TABLE `questions` ADD CONSTRAINT `fk_question_assessment` FOREIGN KEY (`assessment`) REFERENCES `assessments`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;',
-  'ALTER TABLE `submissions` ADD CONSTRAINT `fk_sub_assessment` FOREIGN KEY (`assessment`) REFERENCES `assessments`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;',
-  'ALTER TABLE `submissions` ADD CONSTRAINT `fk_sub_user` FOREIGN KEY (`user`) REFERENCES `users`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;',
-  'ALTER TABLE `grades` ADD CONSTRAINT `fk_grade_submission` FOREIGN KEY (`submission`) REFERENCES `submissions`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;',
-  'ALTER TABLE `grades` ADD CONSTRAINT `fk_grade_user` FOREIGN KEY (`user`) REFERENCES `users`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;',
-  'ALTER TABLE `grades` ADD CONSTRAINT `fk_grade_course` FOREIGN KEY (`course`) REFERENCES `courses`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;',
-  'ALTER TABLE `grades` ADD CONSTRAINT `fk_grade_gradedBy` FOREIGN KEY (`gradedBy`) REFERENCES `users`(`_id`) ON DELETE SET NULL ON UPDATE CASCADE;',
-  'ALTER TABLE `enrollments` ADD CONSTRAINT `fk_enroll_user` FOREIGN KEY (`user`) REFERENCES `users`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;',
-  'ALTER TABLE `enrollments` ADD CONSTRAINT `fk_enroll_course` FOREIGN KEY (`course`) REFERENCES `courses`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;',
-  'ALTER TABLE `orders` ADD CONSTRAINT `fk_order_user` FOREIGN KEY (`user`) REFERENCES `users`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;',
-  'ALTER TABLE `orders` ADD CONSTRAINT `fk_order_course` FOREIGN KEY (`course`) REFERENCES `courses`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;',
-  'ALTER TABLE `orders` ADD CONSTRAINT `fk_order_instructor` FOREIGN KEY (`instructor`) REFERENCES `users`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;',
-  'ALTER TABLE `certificates` ADD CONSTRAINT `fk_cert_user` FOREIGN KEY (`user`) REFERENCES `users`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;',
-  'ALTER TABLE `certificates` ADD CONSTRAINT `fk_cert_course` FOREIGN KEY (`course`) REFERENCES `courses`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;',
-  'ALTER TABLE `discussions` ADD CONSTRAINT `fk_disc_course` FOREIGN KEY (`course`) REFERENCES `courses`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;',
-  'ALTER TABLE `discussions` ADD CONSTRAINT `fk_disc_user` FOREIGN KEY (`user`) REFERENCES `users`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;',
-  'ALTER TABLE `replies` ADD CONSTRAINT `fk_reply_discussion` FOREIGN KEY (`discussion`) REFERENCES `discussions`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;',
-  'ALTER TABLE `replies` ADD CONSTRAINT `fk_reply_user` FOREIGN KEY (`user`) REFERENCES `users`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;',
-  'ALTER TABLE `notifications` ADD CONSTRAINT `fk_notif_user` FOREIGN KEY (`user`) REFERENCES `users`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;',
-  'ALTER TABLE `enrollments` ADD UNIQUE KEY `uq_enrollment_user_course` (`user`, `course`);',
-  'ALTER TABLE `certificates` ADD UNIQUE KEY `uq_certificate_user_course` (`user`, `course`);',
-  'ALTER TABLE `grades` ADD INDEX `idx_grade_submission` (`submission`);',
+const constraintPatches = [
+  { table: 'courses', name: 'fk_course_instructor', sql: 'ALTER TABLE `courses` ADD CONSTRAINT `fk_course_instructor` FOREIGN KEY (`instructor`) REFERENCES `users`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;' },
+  { table: 'modules', name: 'fk_module_course', sql: 'ALTER TABLE `modules` ADD CONSTRAINT `fk_module_course` FOREIGN KEY (`course`) REFERENCES `courses`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;' },
+  { table: 'lessons', name: 'fk_lesson_module', sql: 'ALTER TABLE `lessons` ADD CONSTRAINT `fk_lesson_module` FOREIGN KEY (`module`) REFERENCES `modules`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;' },
+  { table: 'assessments', name: 'fk_assessment_course', sql: 'ALTER TABLE `assessments` ADD CONSTRAINT `fk_assessment_course` FOREIGN KEY (`course`) REFERENCES `courses`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;' },
+  { table: 'questions', name: 'fk_question_assessment', sql: 'ALTER TABLE `questions` ADD CONSTRAINT `fk_question_assessment` FOREIGN KEY (`assessment`) REFERENCES `assessments`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;' },
+  { table: 'submissions', name: 'fk_sub_assessment', sql: 'ALTER TABLE `submissions` ADD CONSTRAINT `fk_sub_assessment` FOREIGN KEY (`assessment`) REFERENCES `assessments`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;' },
+  { table: 'submissions', name: 'fk_sub_user', sql: 'ALTER TABLE `submissions` ADD CONSTRAINT `fk_sub_user` FOREIGN KEY (`user`) REFERENCES `users`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;' },
+  { table: 'grades', name: 'fk_grade_submission', sql: 'ALTER TABLE `grades` ADD CONSTRAINT `fk_grade_submission` FOREIGN KEY (`submission`) REFERENCES `submissions`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;' },
+  { table: 'grades', name: 'fk_grade_user', sql: 'ALTER TABLE `grades` ADD CONSTRAINT `fk_grade_user` FOREIGN KEY (`user`) REFERENCES `users`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;' },
+  { table: 'grades', name: 'fk_grade_course', sql: 'ALTER TABLE `grades` ADD CONSTRAINT `fk_grade_course` FOREIGN KEY (`course`) REFERENCES `courses`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;' },
+  { table: 'grades', name: 'fk_grade_gradedBy', sql: 'ALTER TABLE `grades` ADD CONSTRAINT `fk_grade_gradedBy` FOREIGN KEY (`gradedBy`) REFERENCES `users`(`_id`) ON DELETE SET NULL ON UPDATE CASCADE;' },
+  { table: 'enrollments', name: 'fk_enroll_user', sql: 'ALTER TABLE `enrollments` ADD CONSTRAINT `fk_enroll_user` FOREIGN KEY (`user`) REFERENCES `users`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;' },
+  { table: 'enrollments', name: 'fk_enroll_course', sql: 'ALTER TABLE `enrollments` ADD CONSTRAINT `fk_enroll_course` FOREIGN KEY (`course`) REFERENCES `courses`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;' },
+  { table: 'orders', name: 'fk_order_user', sql: 'ALTER TABLE `orders` ADD CONSTRAINT `fk_order_user` FOREIGN KEY (`user`) REFERENCES `users`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;' },
+  { table: 'orders', name: 'fk_order_course', sql: 'ALTER TABLE `orders` ADD CONSTRAINT `fk_order_course` FOREIGN KEY (`course`) REFERENCES `courses`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;' },
+  { table: 'orders', name: 'fk_order_instructor', sql: 'ALTER TABLE `orders` ADD CONSTRAINT `fk_order_instructor` FOREIGN KEY (`instructor`) REFERENCES `users`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;' },
+  { table: 'certificates', name: 'fk_cert_user', sql: 'ALTER TABLE `certificates` ADD CONSTRAINT `fk_cert_user` FOREIGN KEY (`user`) REFERENCES `users`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;' },
+  { table: 'certificates', name: 'fk_cert_course', sql: 'ALTER TABLE `certificates` ADD CONSTRAINT `fk_cert_course` FOREIGN KEY (`course`) REFERENCES `courses`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;' },
+  { table: 'discussions', name: 'fk_disc_course', sql: 'ALTER TABLE `discussions` ADD CONSTRAINT `fk_disc_course` FOREIGN KEY (`course`) REFERENCES `courses`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;' },
+  { table: 'discussions', name: 'fk_disc_user', sql: 'ALTER TABLE `discussions` ADD CONSTRAINT `fk_disc_user` FOREIGN KEY (`user`) REFERENCES `users`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;' },
+  { table: 'replies', name: 'fk_reply_discussion', sql: 'ALTER TABLE `replies` ADD CONSTRAINT `fk_reply_discussion` FOREIGN KEY (`discussion`) REFERENCES `discussions`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;' },
+  { table: 'replies', name: 'fk_reply_user', sql: 'ALTER TABLE `replies` ADD CONSTRAINT `fk_reply_user` FOREIGN KEY (`user`) REFERENCES `users`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;' },
+  { table: 'notifications', name: 'fk_notif_user', sql: 'ALTER TABLE `notifications` ADD CONSTRAINT `fk_notif_user` FOREIGN KEY (`user`) REFERENCES `users`(`_id`) ON DELETE CASCADE ON UPDATE CASCADE;' },
+  { table: 'enrollments', name: 'uq_enrollment_user_course', sql: 'ALTER TABLE `enrollments` ADD UNIQUE KEY `uq_enrollment_user_course` (`user`, `course`);' },
+  { table: 'certificates', name: 'uq_certificate_user_course', sql: 'ALTER TABLE `certificates` ADD UNIQUE KEY `uq_certificate_user_course` (`user`, `course`);' },
+];
+
+const indexPatches = [
+  { table: 'grades', name: 'idx_grade_submission', sql: 'ALTER TABLE `grades` ADD INDEX `idx_grade_submission` (`submission`);' },
 ];
 
 const initMySQL = async () => {
@@ -470,15 +548,60 @@ const initMySQL = async () => {
       await pool.query(sql);
     }
 
+    // Apply only genuinely missing columns (avoid unnecessary table rebuilds on every boot)
+    const [existingCols] = await pool.query(
+      `SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ?`,
+      [database]
+    );
+    const colSet = new Set(existingCols.map((r) => `${r.TABLE_NAME}.${r.COLUMN_NAME}`));
+
     for (const patch of columnPatches) {
-      try {
-        await pool.query(patch);
-      } catch {
-        // Ignored if column/constraint already exists
+      if (!colSet.has(`${patch.table}.${patch.column}`)) {
+        try {
+          await pool.query(patch.sql);
+        } catch {
+          // Ignore if concurrently added
+        }
       }
     }
 
-    console.log('📗 All 20 MySQL tables with FK/PK constraints verified/initialized.');
+    // Apply only genuinely missing constraints
+    const [existingConstraints] = await pool.query(
+      `SELECT TABLE_NAME, CONSTRAINT_NAME FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = ?`,
+      [database]
+    );
+    const constraintSet = new Set(
+      existingConstraints.map((r) => `${r.TABLE_NAME}.${r.CONSTRAINT_NAME}`)
+    );
+
+    for (const patch of constraintPatches) {
+      if (!constraintSet.has(`${patch.table}.${patch.name}`)) {
+        try {
+          await pool.query(patch.sql);
+        } catch {
+          // Ignore if incompatible existing data or index exists
+        }
+      }
+    }
+
+    // Apply only genuinely missing indexes
+    const [existingIndexes] = await pool.query(
+      `SELECT TABLE_NAME, INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ?`,
+      [database]
+    );
+    const indexSet = new Set(existingIndexes.map((r) => `${r.TABLE_NAME}.${r.INDEX_NAME}`));
+
+    for (const patch of indexPatches) {
+      if (!indexSet.has(`${patch.table}.${patch.name}`)) {
+        try {
+          await pool.query(patch.sql);
+        } catch {
+          // Ignore if already exists
+        }
+      }
+    }
+
+    console.log('📗 All 22 MySQL tables with FK/PK constraints verified/initialized.');
 
     return pool;
   } catch (error) {

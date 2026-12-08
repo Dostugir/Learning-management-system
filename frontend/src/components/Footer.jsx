@@ -87,7 +87,7 @@ const Footer = () => {
                 </Link>
               </li>
               <li>
-                <Link to="/courses?credentialType=executive" className="hover:text-white transition">
+                <Link to="/courses?credentialType=Executive" className="hover:text-white transition">
                   Executive Tracks
                 </Link>
               </li>

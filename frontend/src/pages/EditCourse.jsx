@@ -158,8 +158,35 @@ const EditCourse = () => {
     }
   };
 
+  const handleToggleCourseStatus = async () => {
+    if (!course) return;
+    const nextStatus = course.status === 'published' ? 'draft' : 'published';
+    try {
+      const { data } = await API.put(`/courses/${id}`, { status: nextStatus });
+      setCourse((prev) => ({ ...prev, status: data.course?.status || nextStatus }));
+      toast.success(`Course is now ${nextStatus}.`);
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to update course status.');
+    }
+  };
+
   if (loading) {
     return <LoadingSpinner text="Loading curriculum builder..." />;
+  }
+
+  if (!course) {
+    return (
+      <div className="max-w-3xl mx-auto px-4 py-20 text-center">
+        <h2 className="text-2xl font-bold text-gray-900 mb-2">Course not found</h2>
+        <button
+          type="button"
+          onClick={() => navigate('/manage-courses')}
+          className="px-5 py-2.5 rounded-xl bg-blue-600 text-white text-xs font-bold"
+        >
+          Back to Manage Courses
+        </button>
+      </div>
+    );
   }
 
   return (
@@ -167,13 +194,35 @@ const EditCourse = () => {
       {/* Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center pb-6 border-b border-gray-200 gap-4 mb-8">
         <div>
-          <span className="text-xs font-bold uppercase tracking-wider text-blue-600 bg-blue-50 px-2.5 py-1 rounded-md">
-            Course Editor
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-bold uppercase tracking-wider text-blue-600 bg-blue-50 px-2.5 py-1 rounded-md">
+              Course Editor
+            </span>
+            <span
+              className={`text-xs font-bold uppercase px-2.5 py-1 rounded-md ${
+                course.status === 'published'
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : 'bg-amber-100 text-amber-800'
+              }`}
+            >
+              {course.status}
+            </span>
+          </div>
           <h1 className="text-3xl font-black text-gray-900 mt-2">{course?.title}</h1>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={handleToggleCourseStatus}
+            className={`px-4 py-2.5 rounded-xl font-bold text-xs shadow-sm border transition ${
+              course.status === 'published'
+                ? 'bg-white border-amber-300 text-amber-700 hover:bg-amber-50'
+                : 'bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700'
+            }`}
+          >
+            {course.status === 'published' ? 'Move to Draft' : 'Publish Course'}
+          </button>
           {/* AI Quiz Generator Trigger */}
           <button
             onClick={() => setQuizModalOpen(true)}

@@ -9,8 +9,8 @@
  * @page
  */
 
-import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useParams, Link } from 'react-router-dom';
 import API from '../api/axios';
 import QuizQuestion from '../components/QuizQuestion';
 import LoadingSpinner from '../components/LoadingSpinner';
@@ -18,13 +18,11 @@ import toast from 'react-hot-toast';
 import {
   HiOutlineClock,
   HiOutlineBadgeCheck,
-  HiOutlineExclamationCircle,
   HiOutlineArrowLeft,
 } from 'react-icons/hi';
 
 const TakeQuiz = () => {
   const { courseId, assessmentId } = useParams();
-  const navigate = useNavigate();
 
   const [assessment, setAssessment] = useState(null);
   const [questions, setQuestions] = useState([]);
@@ -35,6 +33,11 @@ const TakeQuiz = () => {
 
   // Timer in seconds
   const [timeLeft, setTimeLeft] = useState(0);
+  const [timerStarted, setTimerStarted] = useState(false);
+
+  const answersRef = useRef(answers);
+  answersRef.current = answers;
+  const submittingRef = useRef(false);
 
   useEffect(() => {
     const fetchAssessment = async () => {
@@ -44,6 +47,7 @@ const TakeQuiz = () => {
         setAssessment(data.assessment);
         setQuestions(data.assessment.questions || []);
         setTimeLeft((data.assessment.duration || 30) * 60);
+        setTimerStarted(true);
       } catch (err) {
         console.error('Error fetching assessment:', err);
         toast.error('Failed to load quiz questions.');
@@ -55,14 +59,36 @@ const TakeQuiz = () => {
     fetchAssessment();
   }, [assessmentId]);
 
-  // Countdown timer
+  const handleSubmit = useCallback(async () => {
+    if (submittingRef.current || submissionResult) return;
+
+    try {
+      submittingRef.current = true;
+      setSubmitting(true);
+      const answersPayload = Object.values(answersRef.current);
+
+      const { data } = await API.post('/submissions', {
+        assessmentId,
+        answers: answersPayload,
+      });
+
+      setSubmissionResult(data);
+      toast.success('Assessment submitted successfully!');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to submit quiz.');
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
+  }, [assessmentId, submissionResult]);
+
+  // Countdown timer (single stable interval)
   useEffect(() => {
-    if (timeLeft <= 0 || submissionResult) return;
+    if (!timerStarted || submissionResult) return;
     const interval = setInterval(() => {
       setTimeLeft((prev) => {
         if (prev <= 1) {
           clearInterval(interval);
-          handleSubmit(); // Auto-submit when time expires
           return 0;
         }
         return prev - 1;
@@ -70,7 +96,14 @@ const TakeQuiz = () => {
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [timeLeft, submissionResult]);
+  }, [timerStarted, submissionResult]);
+
+  // Auto-submit cleanly when timer hits 0
+  useEffect(() => {
+    if (timerStarted && timeLeft === 0 && !submissionResult && !submittingRef.current) {
+      handleSubmit();
+    }
+  }, [timerStarted, timeLeft, submissionResult, handleSubmit]);
 
   const handleSelectOption = (questionId, optIndex) => {
     setAnswers((prev) => ({
@@ -90,27 +123,6 @@ const TakeQuiz = () => {
         textAnswer: text,
       },
     }));
-  };
-
-  const handleSubmit = async () => {
-    if (submitting || submissionResult) return;
-
-    try {
-      setSubmitting(true);
-      const answersPayload = Object.values(answers);
-
-      const { data } = await API.post('/submissions', {
-        assessmentId,
-        answers: answersPayload,
-      });
-
-      setSubmissionResult(data);
-      toast.success('Assessment submitted successfully!');
-    } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to submit quiz.');
-    } finally {
-      setSubmitting(false);
-    }
   };
 
   const formatTimer = (seconds) => {

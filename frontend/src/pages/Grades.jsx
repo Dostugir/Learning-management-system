@@ -64,7 +64,13 @@ const Grades = () => {
             <tbody className="divide-y divide-gray-100">
               {submissions.map((sub) => {
                 const percentage = Math.round((sub.score / (sub.totalMarks || 1)) * 100);
-                const isPassed = percentage >= (sub.assessment?.passingMarks || 40);
+                const passingMarks = sub.assessment?.passingMarks;
+                const assessmentTotal = sub.assessment?.totalMarks || sub.totalMarks || 100;
+                const passingPercentage =
+                  passingMarks !== undefined && passingMarks !== null
+                    ? Math.round((passingMarks / assessmentTotal) * 100)
+                    : 40;
+                const isPassed = percentage >= passingPercentage;
 
                 return (
                   <tr key={sub._id} className="hover:bg-gray-50/50 transition">

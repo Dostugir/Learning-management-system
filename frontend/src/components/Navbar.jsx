@@ -1,13 +1,17 @@
 /**
  * ============================================================
- * SmartLearn Academy - Global Navigation Bar
+ * SmartLearn Academy - Adaptive Fluid Navigation Bar
  * ============================================================
  *
- * Institutional navigation shell featuring:
- * - "Explore" mega-menu (Subjects, Credentials, Career Goals)
- * - Predictive course search bar with keyboard shortcut (/)
- * - Role-aware compact utility navigation
- * - Real-time notifications & account menu
+ * Features:
+ * - Fluid typography & spacing using CSS clamp() across viewports
+ * - Flex-aligned predictive search bar (zero button/text overlap)
+ * - Hover-activated dropdown menus (auto-open on cursor hover with
+ *   smooth hover-bridge & click/keyboard fallback):
+ *   1. Explore Mega-Menu (Subjects & Credentials)
+ *   2. Discover Dropdown (Programs, For Teams, Honor Roll, Catalog)
+ *   3. Role Workspace Dropdown (Dashboard & role-specific tools)
+ *   4. Notifications Popover & User Account Dropdown
  */
 
 import React, { useState, useRef, useEffect } from 'react';
@@ -35,6 +39,7 @@ import {
   HiOutlineOfficeBuilding,
   HiOutlineArrowRight,
   HiOutlineBookmark,
+  HiOutlinePlusCircle,
 } from 'react-icons/hi';
 
 const EXPLORE_SUBJECTS = [
@@ -63,7 +68,38 @@ const EXPLORE_CREDENTIALS = [
     title: 'Executive Education',
     badge: 'Leadership',
     desc: 'Applied frameworks for senior engineers, managers, and founders.',
-    to: '/courses?credentialType=executive',
+    to: '/courses?credentialType=Executive',
+  },
+];
+
+const DISCOVER_ITEMS = [
+  {
+    to: '/programs',
+    title: 'Programs & Certificates',
+    desc: 'Multi-course stackable career pathways',
+    icon: HiOutlineBadgeCheck,
+    iconColor: 'text-gold-600',
+  },
+  {
+    to: '/enterprise',
+    title: 'For Teams & Enterprise',
+    desc: 'Cohort training for organizations & campuses',
+    icon: HiOutlineOfficeBuilding,
+    iconColor: 'text-primary-600',
+  },
+  {
+    to: '/leaderboard',
+    title: 'Academic Honor Roll',
+    desc: 'Top learners & verified achievement standings',
+    icon: HiOutlineAcademicCap,
+    iconColor: 'text-gold-600',
+  },
+  {
+    to: '/courses',
+    title: 'Full Course Catalog',
+    desc: 'Browse all subjects, levels & audit tracks',
+    icon: HiOutlineBookOpen,
+    iconColor: 'text-primary-600',
   },
 ];
 
@@ -73,9 +109,8 @@ const Navbar = () => {
   const location = useLocation();
 
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [exploreOpen, setExploreOpen] = useState(false);
-  const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [notifOpen, setNotifOpen] = useState(false);
+  // Single active hover/click dropdown: 'explore' | 'discover' | 'workspace' | 'notif' | 'account' | null
+  const [openMenu, setOpenMenu] = useState(null);
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
 
@@ -85,25 +120,53 @@ const Navbar = () => {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searching, setSearching] = useState(false);
 
-  const exploreRef = useRef(null);
+  const navContainerRef = useRef(null);
   const searchRef = useRef(null);
   const searchInputRef = useRef(null);
-  const dropdownRef = useRef(null);
-  const notifRef = useRef(null);
+  const closeTimerRef = useRef(null);
 
-  // Close popovers on outside click
+  const clearCloseTimer = () => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  };
+
+  const handleMenuEnter = (menuName) => {
+    clearCloseTimer();
+    setOpenMenu(menuName);
+  };
+
+  const handleMenuLeave = () => {
+    clearCloseTimer();
+    closeTimerRef.current = setTimeout(() => {
+      setOpenMenu(null);
+    }, 150);
+  };
+
+  const handleMenuToggle = (menuName) => {
+    clearCloseTimer();
+    setOpenMenu((prev) => (prev === menuName ? null : menuName));
+  };
+
+  // Close menus on outside click
   useEffect(() => {
     const handleClickOutside = (e) => {
-      if (exploreRef.current && !exploreRef.current.contains(e.target)) setExploreOpen(false);
-      if (searchRef.current && !searchRef.current.contains(e.target)) setSearchOpen(false);
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) setDropdownOpen(false);
-      if (notifRef.current && !notifRef.current.contains(e.target)) setNotifOpen(false);
+      if (navContainerRef.current && !navContainerRef.current.contains(e.target)) {
+        setOpenMenu(null);
+      }
+      if (searchRef.current && !searchRef.current.contains(e.target)) {
+        setSearchOpen(false);
+      }
     };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      clearCloseTimer();
+    };
   }, []);
 
-  // '/' keyboard shortcut to focus search
+  // '/' keyboard shortcut to focus search & Escape to close menus
   useEffect(() => {
     const onKeyDown = (e) => {
       if (
@@ -115,10 +178,9 @@ const Navbar = () => {
         e.preventDefault();
         searchInputRef.current?.focus();
       } else if (e.key === 'Escape') {
-        setExploreOpen(false);
+        setOpenMenu(null);
         setSearchOpen(false);
-        setDropdownOpen(false);
-        setNotifOpen(false);
+        setMobileOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -127,10 +189,8 @@ const Navbar = () => {
 
   useEffect(() => {
     setMobileOpen(false);
-    setExploreOpen(false);
+    setOpenMenu(null);
     setSearchOpen(false);
-    setDropdownOpen(false);
-    setNotifOpen(false);
   }, [location.pathname, location.search]);
 
   // Debounced predictive search
@@ -190,145 +250,237 @@ const Navbar = () => {
   };
 
   const handleLogout = () => {
+    setOpenMenu(null);
     logout();
     navigate('/');
   };
 
   const getRoleLinks = () => {
     if (!isAuthenticated) return [];
-    const links = [{ to: '/dashboard', label: 'Dashboard', icon: HiOutlineChartBar }];
+    const links = [
+      {
+        to: '/dashboard',
+        label: 'Dashboard',
+        desc: 'Overview, progress & quick actions',
+        icon: HiOutlineChartBar,
+      },
+    ];
     if (isStudent) {
-      links.push({ to: '/my-courses', label: 'My Learning', icon: HiOutlineCollection });
-      links.push({ to: '/ai-chat', label: 'AI Tutor', icon: HiOutlineSparkles, isAI: true });
+      links.push(
+        {
+          to: '/my-courses',
+          label: 'My Learning',
+          desc: 'Active courses & saved library',
+          icon: HiOutlineCollection,
+        },
+        {
+          to: '/ai-chat',
+          label: 'AI Course Tutor',
+          desc: '24/7 context-aware study assistant',
+          icon: HiOutlineSparkles,
+          isAI: true,
+        },
+        {
+          to: '/grades',
+          label: 'Grades & Credentials',
+          desc: 'Quiz results & earned certificates',
+          icon: HiOutlineBadgeCheck,
+        }
+      );
     }
     if (isInstructor) {
-      links.push({ to: '/manage-courses', label: 'Studio', icon: HiOutlineCollection });
-      links.push({ to: '/ai-grader', label: 'AI Grader', icon: HiOutlineSparkles, isAI: true });
-      links.push({ to: '/instructor/earnings', label: 'Earnings', icon: HiOutlineCurrencyDollar });
+      links.push(
+        {
+          to: '/manage-courses',
+          label: 'Course Studio',
+          desc: 'Manage & publish your curriculum',
+          icon: HiOutlineCollection,
+        },
+        {
+          to: '/create-course',
+          label: 'Create New Course',
+          desc: 'Build a syllabus & AI quizzes',
+          icon: HiOutlinePlusCircle,
+        },
+        {
+          to: '/ai-grader',
+          label: 'AI Essay Grader',
+          desc: 'Rubric grading & originality check',
+          icon: HiOutlineSparkles,
+          isAI: true,
+        },
+        {
+          to: '/instructor/earnings',
+          label: 'Earnings Ledger',
+          desc: '80% revenue split & sales analytics',
+          icon: HiOutlineCurrencyDollar,
+        }
+      );
     }
     if (isAdmin) {
-      links.push({ to: '/admin', label: 'Admin', icon: HiOutlineCog });
-      links.push({ to: '/admin/users', label: 'Users', icon: HiOutlineUserGroup });
+      links.push(
+        {
+          to: '/admin',
+          label: 'Admin Analytics',
+          desc: 'Platform metrics & team inquiries',
+          icon: HiOutlineCog,
+        },
+        {
+          to: '/admin/users',
+          label: 'Manage Users',
+          desc: 'Roles, account status & access',
+          icon: HiOutlineUserGroup,
+        },
+        {
+          to: '/manage-courses',
+          label: 'Course Studio',
+          desc: 'Manage & edit curriculum',
+          icon: HiOutlineCollection,
+        },
+        {
+          to: '/ai-grader',
+          label: 'AI Grader Suite',
+          desc: 'Automated essay & plagiarism tools',
+          icon: HiOutlineSparkles,
+          isAI: true,
+        }
+      );
     }
     return links;
   };
 
   const roleLinks = getRoleLinks();
+  const workspaceLabel = isAdmin ? 'Admin' : isInstructor ? 'Studio' : 'My Learning';
 
   return (
-    <header className="sticky top-0 z-40 bg-white border-b border-surface-border shadow-sm">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-16 gap-3">
-          {/* Left: Brand + Explore Mega-Menu */}
-          <div className="flex items-center gap-4">
-            <Link to="/" className="flex items-center gap-2.5 flex-shrink-0">
-              <div className="w-9 h-9 rounded-lg bg-primary-900 flex items-center justify-center text-white shadow-sm">
+    <header
+      ref={navContainerRef}
+      className="sticky top-0 z-40 bg-white border-b border-surface-border shadow-sm"
+    >
+      <div className="max-w-7xl mx-auto px-3 sm:px-5 lg:px-8">
+        <div className="flex items-center justify-between h-16 gap-2 sm:gap-3 lg:gap-4">
+          {/* Left: Fluid Brand + Hover Explore Mega-Menu */}
+          <div className="flex items-center gap-2 sm:gap-3 lg:gap-4 flex-shrink-0">
+            <Link to="/" className="flex items-center gap-2 flex-shrink-0">
+              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-primary-900 flex items-center justify-center text-white shadow-sm">
                 <HiOutlineAcademicCap className="w-5 h-5 text-gold-300" />
               </div>
               <div className="leading-none">
-                <span className="text-lg font-extrabold text-primary-900 tracking-tight block">
+                <span className="text-[clamp(0.92rem,1.3vw,1.125rem)] font-extrabold text-primary-900 tracking-tight block whitespace-nowrap">
                   SmartLearn
                 </span>
-                <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-primary-600 block">
+                <span className="text-[clamp(0.55rem,0.68vw,0.625rem)] font-semibold uppercase tracking-[0.18em] text-primary-600 block whitespace-nowrap">
                   Academy
                 </span>
               </div>
             </Link>
 
-            {/* Explore Mega Menu Trigger */}
-            <div className="relative hidden md:block" ref={exploreRef}>
+            {/* Explore Mega Menu (Auto-opens on cursor hover + click) */}
+            <div
+              className="relative hidden md:block"
+              onMouseEnter={() => handleMenuEnter('explore')}
+              onMouseLeave={handleMenuLeave}
+            >
               <button
                 type="button"
-                onClick={() => setExploreOpen((prev) => !prev)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-sm font-semibold border transition ${
-                  exploreOpen
+                aria-expanded={openMenu === 'explore'}
+                onClick={() => handleMenuToggle('explore')}
+                className={`inline-flex items-center gap-1.5 px-2.5 lg:px-3.5 py-2 rounded-lg text-[clamp(0.76rem,0.9vw,0.875rem)] font-semibold border whitespace-nowrap transition ${
+                  openMenu === 'explore'
                     ? 'bg-primary-900 text-white border-primary-900'
                     : 'bg-primary-50 text-primary-700 border-primary-200 hover:bg-primary-100'
                 }`}
               >
                 <span>Explore</span>
                 <HiOutlineChevronDown
-                  className={`w-4 h-4 transition-transform ${exploreOpen ? 'rotate-180' : ''}`}
+                  className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                    openMenu === 'explore' ? 'rotate-180' : ''
+                  }`}
                 />
               </button>
 
-              {exploreOpen && (
-                <div className="absolute left-0 mt-3 w-[680px] bg-white rounded-2xl border border-surface-border shadow-modal p-6 grid grid-cols-12 gap-6 z-50 animate-fade-in">
-                  <div className="col-span-7 border-r border-surface-border pr-5">
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-dark-500 mb-3">
-                      Explore by Subject
-                    </p>
-                    <div className="grid grid-cols-1 gap-1.5">
-                      {EXPLORE_SUBJECTS.map((subj) => (
-                        <Link
-                          key={subj.name}
-                          to={`/courses?category=${encodeURIComponent(subj.query)}`}
-                          className="group flex items-center justify-between p-2.5 rounded-lg hover:bg-primary-50 transition"
-                        >
-                          <div>
-                            <div className="text-sm font-semibold text-dark-900 group-hover:text-primary-700">
-                              {subj.name}
-                            </div>
-                            <div className="text-xs text-dark-500">{subj.desc}</div>
-                          </div>
-                          <HiOutlineArrowRight className="w-4 h-4 text-dark-400 group-hover:text-primary-600 group-hover:translate-x-0.5 transition" />
-                        </Link>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="col-span-5 flex flex-col justify-between">
-                    <div>
+              {openMenu === 'explore' && (
+                <div className="absolute left-0 top-full pt-2.5 z-50">
+                  <div className="w-[min(680px,90vw)] bg-white rounded-2xl border border-surface-border shadow-modal p-6 grid grid-cols-12 gap-6 animate-fade-in">
+                    <div className="col-span-7 border-r border-surface-border pr-5">
                       <p className="text-[11px] font-bold uppercase tracking-wider text-dark-500 mb-3">
-                        Credentials & Formats
+                        Explore by Subject
                       </p>
-                      <div className="space-y-2.5">
-                        {EXPLORE_CREDENTIALS.map((item) => (
+                      <div className="grid grid-cols-1 gap-1.5">
+                        {EXPLORE_SUBJECTS.map((subj) => (
                           <Link
-                            key={item.title}
-                            to={item.to}
-                            className="block p-3 rounded-xl border border-surface-border hover:border-primary-400 hover:bg-surface-canvas transition"
+                            key={subj.name}
+                            to={`/courses?category=${encodeURIComponent(subj.query)}`}
+                            className="group flex items-center justify-between p-2.5 rounded-lg hover:bg-primary-50 transition"
                           >
-                            <div className="flex items-center justify-between gap-2 mb-1">
-                              <span className="text-xs font-bold text-dark-900">{item.title}</span>
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-gold-50 text-gold-700">
-                                {item.badge}
-                              </span>
+                            <div>
+                              <div className="text-sm font-semibold text-dark-900 group-hover:text-primary-700">
+                                {subj.name}
+                              </div>
+                              <div className="text-xs text-dark-500">{subj.desc}</div>
                             </div>
-                            <p className="text-[11px] text-dark-500 leading-snug">{item.desc}</p>
+                            <HiOutlineArrowRight className="w-4 h-4 text-dark-400 group-hover:text-primary-600 group-hover:translate-x-0.5 transition" />
                           </Link>
                         ))}
                       </div>
                     </div>
 
-                    <Link
-                      to="/courses"
-                      className="mt-4 w-full py-2.5 px-3 rounded-lg bg-primary-900 text-white text-xs font-semibold text-center hover:bg-primary-800 transition"
-                    >
-                      Browse Full Catalog →
-                    </Link>
+                    <div className="col-span-5 flex flex-col justify-between">
+                      <div>
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-dark-500 mb-3">
+                          Credentials &amp; Formats
+                        </p>
+                        <div className="space-y-2.5">
+                          {EXPLORE_CREDENTIALS.map((item) => (
+                            <Link
+                              key={item.title}
+                              to={item.to}
+                              className="block p-3 rounded-xl border border-surface-border hover:border-primary-400 hover:bg-surface-canvas transition"
+                            >
+                              <div className="flex items-center justify-between gap-2 mb-1">
+                                <span className="text-xs font-bold text-dark-900">{item.title}</span>
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-gold-50 text-gold-700">
+                                  {item.badge}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-dark-500 leading-snug">{item.desc}</p>
+                            </Link>
+                          ))}
+                        </div>
+                      </div>
+
+                      <Link
+                        to="/courses"
+                        className="mt-4 w-full py-2.5 px-3 rounded-lg bg-primary-900 text-white text-xs font-semibold text-center hover:bg-primary-800 transition"
+                      >
+                        Browse Full Catalog →
+                      </Link>
+                    </div>
                   </div>
                 </div>
               )}
             </div>
           </div>
 
-          {/* Center: Global Predictive Search Bar */}
-          <div className="hidden sm:block flex-1 max-w-md relative" ref={searchRef}>
-            <form onSubmit={handleSearchSubmit} className="relative">
-              <HiOutlineSearch className="w-4 h-4 text-dark-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          {/* Center: Fluid Flex Search Bar (Zero text/button overlap at any width) */}
+          <div className="hidden sm:block flex-1 min-w-[160px] max-w-md relative" ref={searchRef}>
+            <form
+              onSubmit={handleSearchSubmit}
+              className="flex items-center w-full bg-surface-canvas border border-surface-border rounded-lg p-1 pl-3 gap-1.5 focus-within:bg-white focus-within:border-primary-600 focus-within:ring-2 focus-within:ring-primary-100 transition"
+            >
+              <HiOutlineSearch className="w-4 h-4 text-dark-500 flex-shrink-0 pointer-events-none" />
               <input
                 ref={searchInputRef}
                 type="text"
                 value={searchQuery}
                 onFocus={() => searchResults.length > 0 && setSearchOpen(true)}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="What do you want to learn? (Press /)"
-                className="w-full pl-9 pr-14 py-2 bg-surface-canvas border border-surface-border rounded-lg text-sm text-dark-900 placeholder:text-dark-500 focus:bg-white focus:border-primary-600 focus:ring-2 focus:ring-primary-100 outline-none transition"
+                placeholder="Search courses... ( / )"
+                className="flex-1 min-w-0 bg-transparent py-1 text-[clamp(0.75rem,0.9vw,0.875rem)] text-dark-900 placeholder:text-dark-500 outline-none truncate"
               />
               <button
                 type="submit"
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md bg-primary-600 hover:bg-primary-800 text-white text-[11px] font-semibold transition"
+                className="flex-shrink-0 px-2.5 py-1 rounded-md bg-primary-600 hover:bg-primary-800 text-white text-[clamp(0.68rem,0.78vw,0.75rem)] font-semibold whitespace-nowrap transition"
               >
                 Search
               </button>
@@ -377,74 +529,160 @@ const Navbar = () => {
             )}
           </div>
 
-          {/* Right: Public Links + Role Nav + Auth */}
-          <div className="flex items-center gap-1.5">
-            <nav className="hidden xl:flex items-center gap-1 mr-1">
-              <Link
-                to="/programs"
-                className={`px-3 py-2 rounded-lg text-xs font-semibold transition ${
-                  location.pathname.startsWith('/programs')
-                    ? 'bg-primary-50 text-primary-700'
-                    : 'text-dark-700 hover:bg-surface-sand'
-                }`}
+          {/* Right: Compact Hover Dropdowns + Notifications + Account */}
+          <div className="flex items-center gap-1 sm:gap-2 flex-shrink-0">
+            <nav className="hidden lg:flex items-center gap-1">
+              {/* Discover Hover Dropdown (Groups Programs, For Teams, Honor Roll, Catalog) */}
+              <div
+                className="relative"
+                onMouseEnter={() => handleMenuEnter('discover')}
+                onMouseLeave={handleMenuLeave}
               >
-                Programs
-              </Link>
-              <Link
-                to="/enterprise"
-                className={`px-3 py-2 rounded-lg text-xs font-semibold transition ${
-                  location.pathname === '/enterprise'
-                    ? 'bg-primary-50 text-primary-700'
-                    : 'text-dark-700 hover:bg-surface-sand'
-                }`}
-              >
-                For Teams
-              </Link>
-              {!isAuthenticated && (
-                <Link
-                  to="/leaderboard"
-                  className={`px-3 py-2 rounded-lg text-xs font-semibold transition ${
+                <button
+                  type="button"
+                  aria-expanded={openMenu === 'discover'}
+                  onClick={() => handleMenuToggle('discover')}
+                  className={`inline-flex items-center gap-1 px-2.5 xl:px-3 py-2 rounded-lg text-[clamp(0.75rem,0.88vw,0.85rem)] font-semibold whitespace-nowrap transition ${
+                    openMenu === 'discover' ||
+                    location.pathname.startsWith('/programs') ||
+                    location.pathname === '/enterprise' ||
                     location.pathname === '/leaderboard'
                       ? 'bg-primary-50 text-primary-700'
                       : 'text-dark-700 hover:bg-surface-sand'
                   }`}
                 >
-                  Honor Roll
-                </Link>
-              )}
+                  <span>Discover</span>
+                  <HiOutlineChevronDown
+                    className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                      openMenu === 'discover' ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
 
-              {roleLinks.map((link) => {
-                const IconComp = link.icon;
-                const active = location.pathname === link.to;
-                return (
+                {openMenu === 'discover' && (
+                  <div className="absolute right-0 top-full pt-2.5 z-50">
+                    <div className="w-72 bg-white rounded-xl border border-surface-border shadow-modal p-2 animate-fade-in">
+                      <p className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-dark-400">
+                        Pathways &amp; Community
+                      </p>
+                      <div className="space-y-0.5">
+                        {DISCOVER_ITEMS.map((item) => {
+                          const IconComp = item.icon;
+                          const isActive = location.pathname === item.to;
+                          return (
+                            <Link
+                              key={item.to}
+                              to={item.to}
+                              className={`flex items-start gap-3 p-2.5 rounded-lg transition ${
+                                isActive ? 'bg-primary-50 text-primary-800' : 'hover:bg-surface-canvas'
+                              }`}
+                            >
+                              <IconComp className={`w-4 h-4 mt-0.5 flex-shrink-0 ${item.iconColor}`} />
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold text-dark-900">{item.title}</div>
+                                <div className="text-[11px] text-dark-500 leading-snug">{item.desc}</div>
+                              </div>
+                            </Link>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Authenticated Role Workspace Hover Dropdown */}
+              {isAuthenticated && roleLinks.length > 0 && (
+                <div
+                  className="relative"
+                  onMouseEnter={() => handleMenuEnter('workspace')}
+                  onMouseLeave={handleMenuLeave}
+                >
                   <Link
-                    key={link.to}
-                    to={link.to}
-                    className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition ${
-                      active
-                        ? link.isAI
-                          ? 'bg-ai-50 text-ai-600'
-                          : 'bg-primary-50 text-primary-700'
-                        : link.isAI
-                        ? 'text-ai-600 hover:bg-ai-50'
+                    to="/dashboard"
+                    aria-expanded={openMenu === 'workspace'}
+                    onClick={() => setOpenMenu(null)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 xl:px-3 py-2 rounded-lg text-[clamp(0.75rem,0.88vw,0.85rem)] font-semibold whitespace-nowrap transition ${
+                      openMenu === 'workspace' ||
+                      location.pathname === '/dashboard' ||
+                      location.pathname.startsWith('/admin') ||
+                      location.pathname.startsWith('/manage-courses') ||
+                      location.pathname === '/my-courses'
+                        ? 'bg-primary-50 text-primary-700'
                         : 'text-dark-700 hover:bg-surface-sand'
                     }`}
                   >
-                    <IconComp className="w-4 h-4" />
-                    <span>{link.label}</span>
+                    <HiOutlineChartBar className="w-4 h-4 text-primary-600 flex-shrink-0" />
+                    <span>{workspaceLabel}</span>
+                    <HiOutlineChevronDown
+                      className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                        openMenu === 'workspace' ? 'rotate-180' : ''
+                      }`}
+                    />
                   </Link>
-                );
-              })}
+
+                  {openMenu === 'workspace' && (
+                    <div className="absolute right-0 top-full pt-2.5 z-50">
+                      <div className="w-72 bg-white rounded-xl border border-surface-border shadow-modal p-2 animate-fade-in">
+                        <p className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-dark-400">
+                          {user?.role} Workspace
+                        </p>
+                        <div className="space-y-0.5">
+                          {roleLinks.map((link) => {
+                            const IconComp = link.icon;
+                            const active = location.pathname === link.to;
+                            return (
+                              <Link
+                                key={link.to}
+                                to={link.to}
+                                className={`flex items-start gap-3 p-2.5 rounded-lg transition ${
+                                  active
+                                    ? link.isAI
+                                      ? 'bg-ai-50 text-ai-700'
+                                      : 'bg-primary-50 text-primary-800'
+                                    : 'hover:bg-surface-canvas'
+                                }`}
+                              >
+                                <IconComp
+                                  className={`w-4 h-4 mt-0.5 flex-shrink-0 ${
+                                    link.isAI ? 'text-ai-600' : 'text-primary-600'
+                                  }`}
+                                />
+                                <div className="min-w-0">
+                                  <div className="text-xs font-bold text-dark-900">{link.label}</div>
+                                  <div className="text-[11px] text-dark-500 leading-snug">
+                                    {link.desc}
+                                  </div>
+                                </div>
+                              </Link>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </nav>
 
             {isAuthenticated ? (
-              <div className="flex items-center gap-2">
-                {/* Notification Bell */}
-                <div className="relative" ref={notifRef}>
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                {/* Notification Bell (Hover + Click) */}
+                <div
+                  className="relative"
+                  onMouseEnter={() => handleMenuEnter('notif')}
+                  onMouseLeave={handleMenuLeave}
+                >
                   <button
-                    onClick={() => setNotifOpen(!notifOpen)}
-                    className="p-2 rounded-lg text-dark-600 hover:text-dark-900 hover:bg-surface-sand relative transition"
+                    type="button"
+                    onClick={() => handleMenuToggle('notif')}
+                    className={`p-2 rounded-lg relative transition ${
+                      openMenu === 'notif'
+                        ? 'bg-surface-sand text-dark-900'
+                        : 'text-dark-600 hover:text-dark-900 hover:bg-surface-sand'
+                    }`}
                     title="Notifications"
+                    aria-label="Notifications"
                   >
                     <HiOutlineBell className="w-5 h-5" />
                     {unreadCount > 0 && (
@@ -454,133 +692,154 @@ const Navbar = () => {
                     )}
                   </button>
 
-                  {notifOpen && (
-                    <div className="absolute right-0 mt-2 w-80 bg-white rounded-xl shadow-modal border border-surface-border py-2 z-50">
-                      <div className="px-4 py-2 border-b border-surface-border flex justify-between items-center">
-                        <span className="text-xs font-bold text-dark-900">Notifications</span>
-                        <button
-                          onClick={handleMarkAllRead}
-                          className="text-[11px] text-primary-600 hover:underline font-semibold"
-                        >
-                          Mark all read
-                        </button>
-                      </div>
-                      <div className="divide-y divide-surface-border max-h-72 overflow-y-auto">
-                        {notifications.length > 0 ? (
-                          notifications.map((n) => (
-                            <div
-                              key={n._id}
-                              className={`p-3 text-xs ${
-                                n.isRead ? 'bg-white' : 'bg-primary-50/60'
-                              }`}
-                            >
-                              <div className="font-bold text-dark-900">{n.title}</div>
-                              <p className="text-dark-500 text-[11px] mt-0.5">{n.message}</p>
+                  {openMenu === 'notif' && (
+                    <div className="absolute right-0 top-full pt-2.5 z-50">
+                      <div className="w-80 bg-white rounded-xl shadow-modal border border-surface-border py-2 animate-fade-in">
+                        <div className="px-4 py-2 border-b border-surface-border flex justify-between items-center">
+                          <span className="text-xs font-bold text-dark-900">Notifications</span>
+                          <button
+                            type="button"
+                            onClick={handleMarkAllRead}
+                            className="text-[11px] text-primary-600 hover:underline font-semibold"
+                          >
+                            Mark all read
+                          </button>
+                        </div>
+                        <div className="divide-y divide-surface-border max-h-72 overflow-y-auto">
+                          {notifications.length > 0 ? (
+                            notifications.map((n) => (
+                              <div
+                                key={n._id}
+                                onClick={() => n.link && navigate(n.link)}
+                                className={`p-3 text-xs ${n.link ? 'cursor-pointer hover:bg-surface-canvas' : ''} ${
+                                  n.isRead ? 'bg-white' : 'bg-primary-50/60'
+                                }`}
+                              >
+                                <div className="font-bold text-dark-900">{n.title}</div>
+                                <p className="text-dark-500 text-[11px] mt-0.5">{n.message}</p>
+                              </div>
+                            ))
+                          ) : (
+                            <div className="p-4 text-center text-xs text-dark-500">
+                              You are all caught up.
                             </div>
-                          ))
-                        ) : (
-                          <div className="p-4 text-center text-xs text-dark-500">
-                            You are all caught up.
-                          </div>
-                        )}
+                          )}
+                        </div>
                       </div>
                     </div>
                   )}
                 </div>
 
-                {/* User Account Dropdown */}
-                <div className="relative" ref={dropdownRef}>
+                {/* User Account Dropdown (Auto-opens on cursor hover + click) */}
+                <div
+                  className="relative"
+                  onMouseEnter={() => handleMenuEnter('account')}
+                  onMouseLeave={handleMenuLeave}
+                >
                   <button
-                    onClick={() => setDropdownOpen(!dropdownOpen)}
-                    className="flex items-center gap-2 p-1 pr-2 rounded-lg border border-surface-border hover:bg-surface-canvas transition"
+                    type="button"
+                    aria-expanded={openMenu === 'account'}
+                    onClick={() => handleMenuToggle('account')}
+                    className={`flex items-center gap-1.5 sm:gap-2 p-1 pr-2 rounded-lg border transition whitespace-nowrap ${
+                      openMenu === 'account'
+                        ? 'bg-surface-canvas border-primary-300'
+                        : 'border-surface-border hover:bg-surface-canvas'
+                    }`}
                   >
-                    <div className="w-7 h-7 rounded-md bg-primary-900 text-white flex items-center justify-center font-bold text-xs">
+                    <div className="w-7 h-7 rounded-md bg-primary-900 text-white flex items-center justify-center font-bold text-xs flex-shrink-0">
                       {getInitials(user?.firstName, user?.lastName)}
                     </div>
-                    <span className="hidden sm:block text-xs font-semibold text-dark-900">
+                    <span className="hidden sm:block text-[clamp(0.74rem,0.85vw,0.82rem)] font-semibold text-dark-900 max-w-[90px] truncate">
                       {user?.firstName}
                     </span>
-                    <HiOutlineChevronDown className="w-3.5 h-3.5 text-dark-500" />
+                    <HiOutlineChevronDown
+                      className={`w-3.5 h-3.5 text-dark-500 transition-transform duration-200 ${
+                        openMenu === 'account' ? 'rotate-180' : ''
+                      }`}
+                    />
                   </button>
 
-                  {dropdownOpen && (
-                    <div className="absolute right-0 mt-2 w-60 bg-white rounded-xl shadow-modal border border-surface-border py-2 z-50">
-                      <div className="px-4 py-2.5 border-b border-surface-border">
-                        <p className="text-xs font-bold text-dark-900">
-                          {user?.firstName} {user?.lastName}
-                        </p>
-                        <p className="text-[11px] text-dark-500 truncate">{user?.email}</p>
-                        <span className="inline-block mt-1.5 px-2 py-0.5 rounded bg-primary-50 text-primary-700 font-bold text-[10px] uppercase tracking-wider">
-                          {user?.role}
-                        </span>
-                      </div>
+                  {openMenu === 'account' && (
+                    <div className="absolute right-0 top-full pt-2.5 z-50">
+                      <div className="w-60 bg-white rounded-xl shadow-modal border border-surface-border py-2 animate-fade-in">
+                        <div className="px-4 py-2.5 border-b border-surface-border">
+                          <p className="text-xs font-bold text-dark-900">
+                            {user?.firstName} {user?.lastName}
+                          </p>
+                          <p className="text-[11px] text-dark-500 truncate">{user?.email}</p>
+                          <span className="inline-block mt-1.5 px-2 py-0.5 rounded bg-primary-50 text-primary-700 font-bold text-[10px] uppercase tracking-wider">
+                            {user?.role}
+                          </span>
+                        </div>
 
-                      <div className="py-1">
-                        <Link
-                          to="/dashboard"
-                          className="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-dark-700 hover:bg-surface-canvas"
-                        >
-                          <HiOutlineChartBar className="w-4 h-4 text-primary-600" />
-                          <span>Learning Dashboard</span>
-                        </Link>
-                        {isStudent && (
-                          <>
-                            <Link
-                              to="/my-courses"
-                              className="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-dark-700 hover:bg-surface-canvas"
-                            >
-                              <HiOutlineBookmark className="w-4 h-4 text-primary-600" />
-                              <span>Enrolled & Saved</span>
-                            </Link>
-                            <Link
-                              to="/grades"
-                              className="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-dark-700 hover:bg-surface-canvas"
-                            >
-                              <HiOutlineBadgeCheck className="w-4 h-4 text-gold-500" />
-                              <span>Grades & Credentials</span>
-                            </Link>
-                          </>
-                        )}
-                        <Link
-                          to="/leaderboard"
-                          className="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-dark-700 hover:bg-surface-canvas"
-                        >
-                          <HiOutlineAcademicCap className="w-4 h-4 text-gold-500" />
-                          <span>Academic Honor Roll</span>
-                        </Link>
-                        <Link
-                          to="/profile"
-                          className="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-dark-700 hover:bg-surface-canvas"
-                        >
-                          <HiOutlineUser className="w-4 h-4 text-dark-500" />
-                          <span>Profile & Security</span>
-                        </Link>
-                      </div>
+                        <div className="py-1">
+                          <Link
+                            to="/dashboard"
+                            className="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-dark-700 hover:bg-surface-canvas"
+                          >
+                            <HiOutlineChartBar className="w-4 h-4 text-primary-600" />
+                            <span>Learning Dashboard</span>
+                          </Link>
+                          {isStudent && (
+                            <>
+                              <Link
+                                to="/my-courses"
+                                className="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-dark-700 hover:bg-surface-canvas"
+                              >
+                                <HiOutlineBookmark className="w-4 h-4 text-primary-600" />
+                                <span>Enrolled &amp; Saved</span>
+                              </Link>
+                              <Link
+                                to="/grades"
+                                className="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-dark-700 hover:bg-surface-canvas"
+                              >
+                                <HiOutlineBadgeCheck className="w-4 h-4 text-gold-500" />
+                                <span>Grades &amp; Credentials</span>
+                              </Link>
+                            </>
+                          )}
+                          <Link
+                            to="/leaderboard"
+                            className="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-dark-700 hover:bg-surface-canvas"
+                          >
+                            <HiOutlineAcademicCap className="w-4 h-4 text-gold-500" />
+                            <span>Academic Honor Roll</span>
+                          </Link>
+                          <Link
+                            to="/profile"
+                            className="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-dark-700 hover:bg-surface-canvas"
+                          >
+                            <HiOutlineUser className="w-4 h-4 text-dark-500" />
+                            <span>Profile &amp; Security</span>
+                          </Link>
+                        </div>
 
-                      <div className="border-t border-surface-border pt-1">
-                        <button
-                          onClick={handleLogout}
-                          className="w-full flex items-center gap-2.5 px-4 py-2 text-xs text-rose-700 hover:bg-rose-50 text-left font-semibold"
-                        >
-                          <HiOutlineLogout className="w-4 h-4" />
-                          <span>Sign Out</span>
-                        </button>
+                        <div className="border-t border-surface-border pt-1">
+                          <button
+                            type="button"
+                            onClick={handleLogout}
+                            className="w-full flex items-center gap-2.5 px-4 py-2 text-xs text-rose-700 hover:bg-rose-50 text-left font-semibold"
+                          >
+                            <HiOutlineLogout className="w-4 h-4" />
+                            <span>Sign Out</span>
+                          </button>
+                        </div>
                       </div>
                     </div>
                   )}
                 </div>
               </div>
             ) : (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2">
                 <Link
                   to="/login"
-                  className="px-3.5 py-2 text-xs font-semibold text-dark-900 hover:bg-surface-sand rounded-lg transition"
+                  className="px-3 py-2 text-[clamp(0.74rem,0.85vw,0.82rem)] font-semibold text-dark-900 hover:bg-surface-sand rounded-lg whitespace-nowrap transition"
                 >
                   Sign In
                 </Link>
                 <Link
                   to="/register"
-                  className="px-4 py-2 text-xs font-bold text-white bg-accent-600 hover:bg-accent-700 rounded-lg shadow-sm transition"
+                  className="px-3.5 py-2 text-[clamp(0.74rem,0.85vw,0.82rem)] font-bold text-white bg-accent-600 hover:bg-accent-700 rounded-lg shadow-sm whitespace-nowrap transition"
                 >
                   Register Free
                 </Link>
@@ -589,8 +848,9 @@ const Navbar = () => {
 
             {/* Mobile Hamburger */}
             <button
+              type="button"
               onClick={() => setMobileOpen(!mobileOpen)}
-              className="xl:hidden p-2 rounded-lg text-dark-700 hover:bg-surface-sand"
+              className="lg:hidden p-2 rounded-lg text-dark-700 hover:bg-surface-sand"
               aria-label="Toggle Menu"
             >
               {mobileOpen ? <HiOutlineX className="w-6 h-6" /> : <HiOutlineMenu className="w-6 h-6" />}
@@ -601,35 +861,38 @@ const Navbar = () => {
 
       {/* Mobile Drawer */}
       {mobileOpen && (
-        <div className="xl:hidden px-4 pt-3 pb-5 space-y-3 bg-white border-t border-surface-border">
-          <form onSubmit={handleSearchSubmit} className="relative sm:hidden">
-            <HiOutlineSearch className="w-4 h-4 text-dark-500 absolute left-3 top-1/2 -translate-y-1/2" />
+        <div className="lg:hidden px-4 pt-3 pb-5 space-y-3 bg-white border-t border-surface-border">
+          <form onSubmit={handleSearchSubmit} className="flex items-center gap-2 sm:hidden bg-surface-canvas border border-surface-border rounded-lg p-1 pl-3">
+            <HiOutlineSearch className="w-4 h-4 text-dark-500 flex-shrink-0" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search courses..."
-              className="w-full pl-9 pr-3 py-2 bg-surface-canvas border border-surface-border rounded-lg text-sm outline-none"
+              className="flex-1 min-w-0 bg-transparent py-1.5 text-sm outline-none"
             />
+            <button
+              type="submit"
+              className="px-3 py-1.5 rounded-md bg-primary-600 text-white text-xs font-semibold flex-shrink-0"
+            >
+              Go
+            </button>
           </form>
 
           <div className="grid grid-cols-2 gap-2">
-            <Link to="/courses" className="flex items-center gap-2 px-3 py-2 text-xs font-semibold text-dark-900 bg-surface-canvas rounded-lg">
-              <HiOutlineBookOpen className="w-4 h-4 text-primary-600" />
-              <span>Catalog</span>
-            </Link>
-            <Link to="/programs" className="flex items-center gap-2 px-3 py-2 text-xs font-semibold text-dark-900 bg-surface-canvas rounded-lg">
-              <HiOutlineBadgeCheck className="w-4 h-4 text-gold-500" />
-              <span>Programs</span>
-            </Link>
-            <Link to="/enterprise" className="flex items-center gap-2 px-3 py-2 text-xs font-semibold text-dark-900 bg-surface-canvas rounded-lg">
-              <HiOutlineOfficeBuilding className="w-4 h-4 text-primary-600" />
-              <span>For Teams</span>
-            </Link>
-            <Link to="/leaderboard" className="flex items-center gap-2 px-3 py-2 text-xs font-semibold text-dark-900 bg-surface-canvas rounded-lg">
-              <HiOutlineAcademicCap className="w-4 h-4 text-gold-500" />
-              <span>Honor Roll</span>
-            </Link>
+            {DISCOVER_ITEMS.map((item) => {
+              const IconComp = item.icon;
+              return (
+                <Link
+                  key={item.to}
+                  to={item.to}
+                  className="flex items-center gap-2 px-3 py-2 text-xs font-semibold text-dark-900 bg-surface-canvas rounded-lg"
+                >
+                  <IconComp className={`w-4 h-4 flex-shrink-0 ${item.iconColor}`} />
+                  <span className="truncate">{item.title}</span>
+                </Link>
+              );
+            })}
           </div>
 
           {roleLinks.length > 0 && (
@@ -642,7 +905,7 @@ const Navbar = () => {
                     to={link.to}
                     className="flex items-center gap-2.5 px-3 py-2 text-sm font-semibold text-dark-800 hover:bg-surface-canvas rounded-lg"
                   >
-                    <IconComp className="w-4 h-4 text-primary-600" />
+                    <IconComp className={`w-4 h-4 ${link.isAI ? 'text-ai-600' : 'text-primary-600'}`} />
                     <span>{link.label}</span>
                   </Link>
                 );
