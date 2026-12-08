@@ -10,7 +10,7 @@ const DEFAULT_GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1bet
 
 const generateContent = async ({
   apiKey,
-  modelName = 'gemini-2.0-flash',
+  modelName = 'gemini-3.5-flash-lite',
   baseUrl,
   temperature = 0.7,
   maxTokens = 2048,
@@ -23,7 +23,7 @@ const generateContent = async ({
   }
 
   const rootUrl = (baseUrl || DEFAULT_GEMINI_BASE_URL).replace(/\/+$/, '');
-  const cleanModel = String(modelName || 'gemini-2.0-flash').replace(/^models\//, '');
+  const cleanModel = String(modelName || 'gemini-3.5-flash-lite').replace(/^models\//, '');
   const url = `${rootUrl}/models/${encodeURIComponent(cleanModel)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
 
   const payload = {
@@ -59,12 +59,16 @@ const generateContent = async ({
   }
 
   const data = await response.json();
-  const text = data?.candidates?.[0]?.content?.parts
+  const candidate = data?.candidates?.[0];
+  const text = candidate?.content?.parts
     ?.map((p) => p.text || '')
     .join('')
     .trim();
 
   if (!text) {
+    if (candidate?.finishReason === 'MAX_TOKENS') {
+      throw new Error('Gemini hit Max Output Tokens before emitting text. Increase Max Output Tokens (e.g. 512+).');
+    }
     throw new Error('Empty response returned from Gemini API');
   }
 

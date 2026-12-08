@@ -33,7 +33,7 @@ const COMPATIBLE_PRESETS = [
 const EMPTY_FORM = {
   name: '',
   providerType: 'gemini',
-  modelName: 'gemini-2.0-flash',
+  modelName: 'gemini-3.5-flash-lite',
   apiKey: '',
   baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
   temperature: 0.7,
@@ -148,14 +148,11 @@ const AdminAIManager = () => {
     try {
       setTestingUnsaved(true);
       setUnsavedDiag(null);
-      if (editingId && !form.apiKey.trim()) {
-        const { data } = await API.post(`/admin/ai/providers/${editingId}/test`);
-        setUnsavedDiag(data);
-        await fetchOverview();
-      } else {
-        const { data } = await API.post('/admin/ai/providers/test-unsaved', form);
-        setUnsavedDiag(data);
-      }
+      const { data } = await API.post('/admin/ai/providers/test-unsaved', {
+        ...form,
+        providerId: editingId || undefined,
+      });
+      setUnsavedDiag(data);
     } catch (err) {
       setUnsavedDiag({ connected: false, error: err.response?.data?.message || 'Test request failed.' });
     } finally {
@@ -598,7 +595,7 @@ const AdminAIManager = () => {
                 required
                 value={form.modelName}
                 onChange={(e) => setForm({ ...form, modelName: e.target.value })}
-                placeholder="e.g. gemini-2.0-flash or gpt-4o"
+                placeholder="e.g. gemini-3.5-flash-lite or gpt-4o"
                 className="w-full px-3 py-2 border border-surface-border rounded-lg text-sm font-mono outline-none focus:border-primary-600"
               />
             </div>
@@ -631,6 +628,7 @@ const AdminAIManager = () => {
             <div className="relative">
               <input
                 type={showKey ? 'text' : 'password'}
+                autoComplete="new-password"
                 value={form.apiKey}
                 onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
                 placeholder={editingId ? 'Enter new API key or leave blank...' : 'Paste secret API key...'}

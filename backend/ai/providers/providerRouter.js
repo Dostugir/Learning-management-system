@@ -35,7 +35,7 @@ const ensureInitialProviders = async () => {
       await AIProvider.create({
         name: 'Default Gemini (.env)',
         providerType: 'gemini',
-        modelName: 'gemini-2.0-flash',
+        modelName: 'gemini-3.5-flash-lite',
         apiKey: process.env.GEMINI_API_KEY.trim(),
         baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
         temperature: 0.7,
@@ -78,7 +78,7 @@ const resolveEffectiveProvider = async ({ preferredProviderId = null, overridePr
       _id: 'env-gemini',
       name: 'Environment Gemini Key',
       providerType: 'gemini',
-      modelName: 'gemini-2.0-flash',
+      modelName: 'gemini-3.5-flash-lite',
       apiKey: process.env.GEMINI_API_KEY.trim(),
       baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
       temperature: 0.7,
@@ -154,8 +154,8 @@ const testProviderConnection = async (providerDoc) => {
       systemInstruction: 'You are performing a health check.',
       overrideProvider: providerDoc,
       temperature: 0,
-      maxTokens: 32,
-      timeoutMs: 15000,
+      maxTokens: 512,
+      timeoutMs: 25000,
     });
 
     const latencyMs = Date.now() - startedAt;
@@ -174,7 +174,7 @@ const testProviderConnection = async (providerDoc) => {
     };
   } catch (error) {
     const latencyMs = Date.now() - startedAt;
-    const message = error.name === 'AbortError' ? 'Request timed out (15s)' : error.message;
+    const message = error.name === 'AbortError' ? 'Request timed out (25s)' : error.message;
 
     if (providerDoc && typeof providerDoc.save === 'function') {
       providerDoc.lastTestStatus = 'failed';

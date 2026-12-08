@@ -143,15 +143,29 @@ const updateAIProvider = async (req, res) => {
       isEnabled,
     } = req.body;
 
+    let connectionConfigChanged = false;
     if (providerType !== undefined) {
       if (!VALID_PROVIDER_TYPES.has(providerType)) {
         return res.status(400).json({ success: false, message: 'Invalid providerType.' });
       }
+      if (provider.providerType !== providerType) connectionConfigChanged = true;
       provider.providerType = providerType;
     }
     if (name !== undefined && String(name).trim()) provider.name = String(name).trim();
-    if (modelName !== undefined && String(modelName).trim()) provider.modelName = String(modelName).trim();
-    if (baseUrl !== undefined) provider.baseUrl = String(baseUrl || '').trim();
+    if (modelName !== undefined && String(modelName).trim()) {
+      const nextModel = String(modelName).trim();
+      if (provider.modelName !== nextModel) connectionConfigChanged = true;
+      provider.modelName = nextModel;
+    }
+    if (baseUrl !== undefined) {
+      const nextBaseUrl = String(baseUrl || '').trim();
+      if ((provider.baseUrl || '') !== nextBaseUrl) connectionConfigChanged = true;
+      provider.baseUrl = nextBaseUrl;
+    }
+    if (connectionConfigChanged) {
+      provider.lastTestStatus = 'untested';
+      provider.lastTestMessage = '';
+    }
     if (temperature !== undefined) {
       provider.temperature = Math.min(2, Math.max(0, Number(temperature)));
     }
@@ -254,19 +268,38 @@ const testAIProvider = async (req, res) => {
  */
 const testUnsavedAIProvider = async (req, res) => {
   try {
-    const { providerType = 'gemini', modelName, apiKey = '', baseUrl = '', extraHeaders = {} } = req.body;
-    if (!modelName) {
+    const {
+      providerId,
+      providerType = 'gemini',
+      modelName,
+      apiKey = '',
+      baseUrl = '',
+      temperature = 0.7,
+      maxTokens = 2048,
+      extraHeaders = {},
+    } = req.body;
+    if (!modelName || !String(modelName).trim()) {
       return res.status(400).json({ success: false, message: 'modelName is required to test.' });
     }
 
+    let resolvedApiKey = isMaskedApiKey(apiKey) ? '' : String(apiKey).trim();
+    if (!resolvedApiKey && providerId) {
+      const existing = await AIProvider.findById(providerId);
+      if (existing?.apiKey) {
+        resolvedApiKey = existing.apiKey;
+      }
+    }
+
     const diagnostics = await testProviderConnection({
-      _id: 'unsaved-test',
+      _id: providerId || 'unsaved-test',
       name: 'Unsaved Test Provider',
       providerType,
-      modelName,
-      apiKey,
-      baseUrl,
-      extraHeaders,
+      modelName: String(modelName).trim(),
+      apiKey: resolvedApiKey,
+      baseUrl: String(baseUrl || '').trim(),
+      temperature: Number(temperature ?? 0.7),
+      maxTokens: Number(maxTokens || 2048),
+      extraHeaders: extraHeaders && typeof extraHeaders === 'object' ? extraHeaders : {},
     });
 
     res.status(200).json({
