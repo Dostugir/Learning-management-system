@@ -26,6 +26,8 @@ const AIChatbot = () => {
 
   const [courses, setCourses] = useState([]);
   const [selectedCourseId, setSelectedCourseId] = useState('');
+  const [aiStatus, setAiStatus] = useState(null);
+  const [useTutorAgent, setUseTutorAgent] = useState(true);
   const [messages, setMessages] = useState([
     {
       sender: 'ai',
@@ -39,19 +41,25 @@ const AIChatbot = () => {
   const messagesEndRef = useRef(null);
 
   useEffect(() => {
-    const fetchCourses = async () => {
+    const fetchCoursesAndAI = async () => {
       try {
-        const { data } = await API.get('/courses');
-        setCourses(data.courses || []);
-        if (data.courses?.length > 0) {
-          setSelectedCourseId(data.courses[0]._id);
+        const [crsRes, capRes] = await Promise.all([
+          API.get('/courses'),
+          API.get('/ai/capabilities').catch(() => ({ data: null })),
+        ]);
+        setCourses(crsRes.data.courses || []);
+        if (crsRes.data.courses?.length > 0) {
+          setSelectedCourseId(crsRes.data.courses[0]._id);
+        }
+        if (capRes.data) {
+          setAiStatus(capRes.data);
         }
       } catch (err) {
         console.error('Failed to load courses for AI chat:', err);
       }
     };
 
-    fetchCourses();
+    fetchCoursesAndAI();
   }, []);
 
   useEffect(() => {
@@ -73,25 +81,39 @@ const AIChatbot = () => {
     setLoading(true);
 
     try {
-      const { data } = await API.post('/ai/chat', {
-        courseId: selectedCourseId,
-        message: textToSend,
-      });
+      const endpoint = useTutorAgent ? '/ai/agents/run' : '/ai/chat';
+      const payload = useTutorAgent
+        ? {
+            agentKey: 'tutor',
+            input: {
+              courseId: selectedCourseId,
+              message: textToSend,
+              includeStudyTips: false,
+            },
+          }
+        : {
+            courseId: selectedCourseId,
+            message: textToSend,
+          };
+
+      const { data } = await API.post(endpoint, payload);
 
       const aiReply = {
         sender: 'ai',
         text: data.reply,
+        meta: data.meta,
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
 
       setMessages((prev) => [...prev, aiReply]);
     } catch (err) {
-      toast.error('Failed to get answer from AI tutor.');
+      const errMsg = err.response?.data?.message || 'Failed to get answer from AI tutor.';
+      toast.error(errMsg);
       setMessages((prev) => [
         ...prev,
         {
           sender: 'ai',
-          text: 'I encountered an issue connecting to the learning model. Please verify your connection or try again shortly.',
+          text: errMsg,
           time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         },
       ]);
@@ -115,12 +137,31 @@ const AIChatbot = () => {
             <HiOutlineSparkles className="w-6 h-6" />
           </div>
           <div>
-            <h1 className="font-display text-xl font-semibold text-dark-900">SmartLearn AI Course Tutor</h1>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="font-display text-xl font-semibold text-dark-900">SmartLearn AI Course Tutor</h1>
+              {aiStatus?.activeModel && (
+                <span className="px-2 py-0.5 rounded-full bg-ai-50 text-ai-700 border border-ai-200 text-[10px] font-mono font-bold">
+                  {aiStatus.activeModel.modelName}
+                </span>
+              )}
+            </div>
             <p className="text-xs text-dark-500">Context-grounded academic explanations &amp; Q&amp;A</p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={() => setUseTutorAgent((v) => !v)}
+            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition ${
+              useTutorAgent
+                ? 'bg-ai-50 text-ai-700 border-ai-200'
+                : 'bg-surface-canvas text-dark-600 border-surface-border'
+            }`}
+            title="Switch between Tutor Agent and RAG Skill"
+          >
+            {useTutorAgent ? 'Agent: Tutor' : 'Skill: Chat'}
+          </button>
           <HiOutlineBookOpen className="w-5 h-5 text-primary-600" />
           <select
             value={selectedCourseId}

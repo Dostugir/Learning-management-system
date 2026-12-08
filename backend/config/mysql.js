@@ -441,6 +441,48 @@ const tableSchemas = [
     CONSTRAINT fk_wr_inst_decider FOREIGN KEY (instructorDecidedBy) REFERENCES users(_id) ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT fk_wr_admin_decider FOREIGN KEY (adminDecidedBy) REFERENCES users(_id) ON DELETE SET NULL ON UPDATE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  // ───────────────────────── 23. AI_PROVIDERS ─────────────────────────
+  `CREATE TABLE IF NOT EXISTS ai_providers (
+    _id VARCHAR(36) PRIMARY KEY,
+    name VARCHAR(120) NOT NULL,
+    providerType ENUM('gemini', 'openai', 'anthropic', 'openai_compatible') DEFAULT 'gemini',
+    modelName VARCHAR(120) NOT NULL,
+    apiKey TEXT,
+    baseUrl VARCHAR(255) DEFAULT '',
+    temperature DECIMAL(3,2) DEFAULT 0.70,
+    maxTokens INT DEFAULT 2048,
+    extraHeaders LONGTEXT,
+    isActive TINYINT(1) DEFAULT 0,
+    isEnabled TINYINT(1) DEFAULT 1,
+    lastTestStatus VARCHAR(30) DEFAULT 'untested',
+    lastTestMessage TEXT,
+    lastTestedAt DATETIME NULL,
+    createdBy VARCHAR(36) NULL,
+    createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_ai_provider_active (isActive),
+    INDEX idx_ai_provider_type (providerType),
+    CONSTRAINT fk_ai_provider_creator FOREIGN KEY (createdBy) REFERENCES users(_id) ON DELETE SET NULL ON UPDATE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  // ───────────────────────── 24. AI_CAPABILITIES (Skills & Agents) ─────────────────────────
+  `CREATE TABLE IF NOT EXISTS ai_capabilities (
+    _id VARCHAR(36) PRIMARY KEY,
+    capabilityKey VARCHAR(80) NOT NULL UNIQUE,
+    kind ENUM('skill', 'agent') DEFAULT 'skill',
+    name VARCHAR(120) NOT NULL,
+    description TEXT,
+    isEnabled TINYINT(1) DEFAULT 1,
+    preferredProviderId VARCHAR(36) NULL,
+    systemPromptOverride LONGTEXT,
+    updatedBy VARCHAR(36) NULL,
+    createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_ai_cap_kind (kind),
+    CONSTRAINT fk_ai_cap_provider FOREIGN KEY (preferredProviderId) REFERENCES ai_providers(_id) ON DELETE SET NULL ON UPDATE CASCADE,
+    CONSTRAINT fk_ai_cap_updater FOREIGN KEY (updatedBy) REFERENCES users(_id) ON DELETE SET NULL ON UPDATE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
 ];
 
 const columnPatches = [
@@ -601,7 +643,7 @@ const initMySQL = async () => {
       }
     }
 
-    console.log('📗 All 22 MySQL tables with FK/PK constraints verified/initialized.');
+    console.log('📗 All 24 MySQL tables with FK/PK constraints verified/initialized.');
 
     return pool;
   } catch (error) {

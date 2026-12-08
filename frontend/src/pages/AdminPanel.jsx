@@ -9,6 +9,7 @@ import { Link } from 'react-router-dom';
 import API from '../api/axios';
 import StatCard from '../components/StatCard';
 import LoadingSpinner from '../components/LoadingSpinner';
+import AdminAIManager from '../components/AdminAIManager';
 import toast from 'react-hot-toast';
 import {
   HiOutlineUserGroup,
@@ -23,6 +24,7 @@ import {
   HiOutlineCreditCard,
   HiOutlineRefresh,
   HiOutlineShieldCheck,
+  HiOutlineSparkles,
 } from 'react-icons/hi';
 
 const SWITCH_DEFINITIONS = [
@@ -264,6 +266,7 @@ const AdminPanel = () => {
             icon: HiOutlineShieldCheck,
             badge: pendingAdminWithdrawals.length,
           },
+          { id: 'ai', label: 'AI Models, Keys & Agents', icon: HiOutlineSparkles },
           { id: 'overview', label: 'Analytics & Inquiries', icon: HiOutlineAcademicCap },
         ].map((t) => {
           const Icon = t.icon;
@@ -681,7 +684,10 @@ const AdminPanel = () => {
         </div>
       )}
 
-      {/* TAB 5: ANALYTICS & ENTERPRISE INQUIRIES */}
+      {/* TAB 5: AI SYSTEM, API KEYS, SKILLS & AGENTS */}
+      {activeTab === 'ai' && <AdminAIManager />}
+
+      {/* TAB 6: ANALYTICS & ENTERPRISE INQUIRIES */}
       {activeTab === 'overview' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
