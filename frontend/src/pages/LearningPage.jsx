@@ -19,6 +19,7 @@ import { useParams, Link } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import API from '../api/axios';
 import LoadingSpinner from '../components/LoadingSpinner';
+import VideoTranscriptPlayer from '../components/VideoTranscriptPlayer';
 import toast from 'react-hot-toast';
 import {
   HiOutlineCheckCircle,
@@ -34,19 +35,6 @@ import {
   HiOutlineBadgeCheck,
   HiOutlineClipboardCheck,
 } from 'react-icons/hi';
-
-const getEmbedVideoUrl = (url = '') => {
-  if (!url) return '';
-  if (url.includes('youtube.com/watch?v=')) {
-    const vid = url.split('watch?v=')[1]?.split('&')[0];
-    return `https://www.youtube.com/embed/${vid}`;
-  }
-  if (url.includes('youtu.be/')) {
-    const vid = url.split('youtu.be/')[1]?.split('?')[0];
-    return `https://www.youtube.com/embed/${vid}`;
-  }
-  return url;
-};
 
 const LearningPage = () => {
   const { courseId } = useParams();
@@ -244,7 +232,6 @@ const LearningPage = () => {
   }
 
   const isDark = focusTheme === 'dark';
-  const mediaUrl = currentLesson?.contentUrl || currentLesson?.videoUrl || '';
 
   return (
     <div
@@ -350,20 +337,22 @@ const LearningPage = () => {
                   </button>
                 </div>
 
-                {/* Video Player */}
-                {currentLesson.contentType === 'video' && mediaUrl && (
-                  <div className="aspect-video w-full rounded-xl overflow-hidden bg-black mb-6 border border-surface-border">
-                    {mediaUrl.includes('youtube.com') || mediaUrl.includes('youtu.be') ? (
-                      <iframe
-                        src={getEmbedVideoUrl(mediaUrl)}
-                        title={currentLesson.title}
-                        className="w-full h-full border-0"
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                        allowFullScreen
-                      />
-                    ) : (
-                      <video controls src={mediaUrl} className="w-full h-full" />
-                    )}
+                {/* Video & Synchronized Line-by-Line Transcript Player */}
+                <VideoTranscriptPlayer lesson={currentLesson} isDark={isDark} />
+
+                {/* Lesson Info Card */}
+                {currentLesson.lessonInfo && (
+                  <div
+                    className={`mb-5 p-4 rounded-xl border text-xs sm:text-sm leading-relaxed ${
+                      isDark
+                        ? 'bg-[#0e171b] border-slate-800 text-slate-200'
+                        : 'bg-primary-50/60 border-primary-200 text-dark-800'
+                    }`}
+                  >
+                    <span className="block text-[10px] font-bold uppercase tracking-wider text-primary-600 mb-1">
+                      Lesson Information &amp; Overview
+                    </span>
+                    <p className="whitespace-pre-wrap">{currentLesson.lessonInfo}</p>
                   </div>
                 )}
 

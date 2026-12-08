@@ -23,12 +23,37 @@ const {
   addLesson,
   updateLesson,
   deleteLesson,
+  guardVideoUpload,
+  uploadLessonMediaVideo,
 } = require('../controllers/courseController');
 const { protect, authorize } = require('../middleware/auth');
+const upload = require('../middleware/upload');
+
+const handleVideoMulter = (req, res, next) => {
+  upload.uploadMediaVideo.single('video')(req, res, (err) => {
+    if (err) {
+      return res.status(400).json({
+        success: false,
+        message: err.message || 'Video upload failed.',
+      });
+    }
+    next();
+  });
+};
 
 // Public endpoints
 router.get('/', getAllCourses);
 router.get('/:id', getCourseById);
+
+// Media upload endpoint (saves raw video inside `backend/media/`)
+router.post(
+  '/media/upload-video',
+  protect,
+  authorize('instructor', 'admin'),
+  guardVideoUpload,
+  handleVideoMulter,
+  uploadLessonMediaVideo
+);
 
 // Instructor-specific course endpoints
 router.get('/instructor/my-courses', protect, authorize('instructor', 'admin'), getCoursesByInstructor);

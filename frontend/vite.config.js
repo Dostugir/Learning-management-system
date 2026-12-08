@@ -24,6 +24,16 @@ export default defineConfig({
         changeOrigin: true, // Set the Host header to the target
         secure: false,      // Allow self-signed certs in dev
       },
+      '/media': {
+        target: 'http://localhost:5000',
+        changeOrigin: true,
+        secure: false,
+      },
+      '/uploads': {
+        target: 'http://localhost:5000',
+        changeOrigin: true,
+        secure: false,
+      },
     },
   },
 });

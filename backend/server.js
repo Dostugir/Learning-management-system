@@ -78,8 +78,9 @@ if (process.env.NODE_ENV === 'development') {
   app.use(morgan('dev'));
 }
 
-// Serve uploaded static files
+// Serve uploaded static files & raw media videos (with byte-range seeking)
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+app.use('/media', express.static(path.join(__dirname, 'media'), { acceptRanges: true }));
 
 /* ------------------------------------------------------------
  * Root & API Health Routes

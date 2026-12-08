@@ -157,14 +157,20 @@ const generateQuiz = async (req, res) => {
 
     if (lessonId) {
       const lesson = await Lesson.findById(lessonId);
-      if (lesson) contentToAnalyze = `${lesson.title}\n${lesson.content}`;
+      if (lesson) {
+        contentToAnalyze = [lesson.title, lesson.lessonInfo, lesson.content, lesson.transcriptText]
+          .filter(Boolean)
+          .join('\n\n');
+      }
     } else if (courseId) {
       const modules = await Module.find({ course: courseId });
       const moduleIds = modules.map((m) => m._id);
       const lessons = moduleIds.length
         ? await Lesson.find({ module: { $in: moduleIds } }).limit(4)
         : [];
-      contentToAnalyze = lessons.map((l) => `${l.title}\n${l.content}`).join('\n');
+      contentToAnalyze = lessons
+        .map((l) => [l.title, l.lessonInfo, l.content, l.transcriptText].filter(Boolean).join('\n'))
+        .join('\n\n');
     }
 
     if (!contentToAnalyze) {
@@ -227,7 +233,9 @@ const summarizeContent = async (req, res) => {
     if (!content && lessonId) {
       const lesson = await Lesson.findById(lessonId);
       if (lesson) {
-        content = `${lesson.title}\n\n${lesson.content}`;
+        content = [lesson.title, lesson.lessonInfo, lesson.content, lesson.transcriptText]
+          .filter(Boolean)
+          .join('\n\n');
       }
     }
 

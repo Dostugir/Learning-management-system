@@ -91,6 +91,9 @@ const tableSchemas = [
     title VARCHAR(255) NOT NULL,
     contentType VARCHAR(50) DEFAULT 'text',
     content LONGTEXT,
+    lessonInfo LONGTEXT,
+    transcriptText LONGTEXT,
+    transcriptCues LONGTEXT,
     videoUrl TEXT,
     contentUrl TEXT,
     duration INT DEFAULT 0,
@@ -500,6 +503,9 @@ const columnPatches = [
   { table: 'orders', column: 'approvedAt', sql: 'ALTER TABLE \`orders\` ADD COLUMN \`approvedAt\` DATETIME NULL;' },
   { table: 'lessons', column: 'contentType', sql: 'ALTER TABLE `lessons` ADD COLUMN `contentType` VARCHAR(50) DEFAULT "text";' },
   { table: 'lessons', column: 'contentUrl', sql: 'ALTER TABLE `lessons` ADD COLUMN `contentUrl` TEXT;' },
+  { table: 'lessons', column: 'lessonInfo', sql: 'ALTER TABLE `lessons` ADD COLUMN `lessonInfo` LONGTEXT;' },
+  { table: 'lessons', column: 'transcriptText', sql: 'ALTER TABLE `lessons` ADD COLUMN `transcriptText` LONGTEXT;' },
+  { table: 'lessons', column: 'transcriptCues', sql: 'ALTER TABLE `lessons` ADD COLUMN `transcriptCues` LONGTEXT;' },
 
   // Course metadata extensions
   { table: 'courses', column: 'level', sql: 'ALTER TABLE `courses` ADD COLUMN `level` VARCHAR(40) DEFAULT "Introductory";' },

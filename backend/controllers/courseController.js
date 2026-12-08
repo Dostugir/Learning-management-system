@@ -9,12 +9,15 @@
  * @module controllers/courseController
  */
 
+const fs = require('fs');
+const path = require('path');
 const Course = require('../models/Course');
 const Module = require('../models/Module');
 const Lesson = require('../models/Lesson');
 const Review = require('../models/Review');
 const { getPlatformSettings, notifyAdmins } = require('../utils/settingsHelper');
 const { createNotification } = require('../utils/helpers');
+const { parseTranscript } = require('../utils/transcriptParser');
 
 const normalizeListField = (val) => {
   if (Array.isArray(val)) return val.map((v) => String(v).trim()).filter(Boolean);
@@ -601,10 +604,93 @@ const deleteModule = async (req, res) => {
   }
 };
 
+/**
+ * Pre-upload middleware checking permission & course approval before writing video to disk.
+ */
+const guardVideoUpload = async (req, res, next) => {
+  try {
+    const courseId = req.query.courseId || req.body?.courseId;
+    if (courseId) {
+      const access = await verifyModuleUploadAccess(req, courseId);
+      if (!access.ok) {
+        return res.status(access.status).json({ success: false, message: access.message });
+      }
+      return next();
+    }
+
+    if (req.user.role !== 'admin') {
+      const settings = await getPlatformSettings();
+      if (!settings.allowModuleUpload) {
+        return res.status(403).json({
+          success: false,
+          message: 'Module and lesson uploads are currently turned OFF by the Admin.',
+        });
+      }
+      if (req.user.canUploadModule === false) {
+        return res.status(403).json({
+          success: false,
+          message: 'Your instructor account does not have Admin permission to upload lesson media.',
+        });
+      }
+    }
+
+    return next();
+  } catch (error) {
+    console.error('Error in guardVideoUpload:', error);
+    return res.status(500).json({ success: false, message: 'Failed to validate upload permissions.' });
+  }
+};
+
+/**
+ * Upload raw lesson video into `backend/media/`
+ * @route POST /api/courses/media/upload-video
+ * @access Private (Instructor / Admin)
+ */
+const uploadLessonMediaVideo = async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({
+        success: false,
+        message: 'No video file uploaded. Attach a video under field "video".',
+      });
+    }
+
+    const videoUrl = `/media/${req.file.filename}`;
+    res.status(201).json({
+      success: true,
+      message: 'Raw video uploaded and saved to media folder.',
+      videoUrl,
+      filename: req.file.filename,
+      originalName: req.file.originalname,
+      size: req.file.size,
+      mimeType: req.file.mimetype,
+    });
+  } catch (error) {
+    console.error('Error in uploadLessonMediaVideo:', error);
+    res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to upload video.',
+    });
+  }
+};
+
 const addLesson = async (req, res) => {
   try {
     const { moduleId } = req.params;
-    const { title, content, contentType, contentUrl, videoUrl, duration, order, isFreePreview } = req.body;
+    const {
+      title,
+      content,
+      lessonInfo,
+      transcriptText,
+      transcriptCues,
+      durationSeconds,
+      contentType,
+      contentUrl,
+      videoUrl,
+      duration,
+      order,
+      isFreePreview,
+    } = req.body;
 
     const mod = await Module.findById(moduleId);
     if (!mod) {
@@ -618,15 +704,24 @@ const addLesson = async (req, res) => {
 
     const count = await Lesson.countDocuments({ module: moduleId });
     const resolvedUrl = contentUrl || videoUrl || '';
+    const durMins = duration ? Number(duration) : 10;
+    const totalSec = durationSeconds ? Number(durationSeconds) : durMins * 60;
+    const parsedCues = parseTranscript(transcriptText || '', {
+      durationSeconds: totalSec,
+      cues: transcriptCues,
+    });
 
     const lesson = await Lesson.create({
       module: moduleId,
       title,
       content: content || '',
+      lessonInfo: lessonInfo || '',
+      transcriptText: transcriptText || '',
+      transcriptCues: parsedCues,
       contentType: contentType || 'text',
       contentUrl: resolvedUrl,
       videoUrl: resolvedUrl,
-      duration: duration ? Number(duration) : 10,
+      duration: durMins,
       order: order !== undefined ? order : count + 1,
       isFreePreview: Boolean(isFreePreview),
     });
@@ -648,7 +743,20 @@ const addLesson = async (req, res) => {
 const updateLesson = async (req, res) => {
   try {
     const { lessonId } = req.params;
-    const { title, content, contentType, contentUrl, videoUrl, duration, order, isFreePreview } = req.body;
+    const {
+      title,
+      content,
+      lessonInfo,
+      transcriptText,
+      transcriptCues,
+      durationSeconds,
+      contentType,
+      contentUrl,
+      videoUrl,
+      duration,
+      order,
+      isFreePreview,
+    } = req.body;
 
     const lesson = await Lesson.findById(lessonId);
     if (!lesson) {
@@ -667,6 +775,7 @@ const updateLesson = async (req, res) => {
 
     if (title) lesson.title = title;
     if (content !== undefined) lesson.content = content;
+    if (lessonInfo !== undefined) lesson.lessonInfo = lessonInfo;
     if (contentType) lesson.contentType = contentType;
     if (contentUrl !== undefined || videoUrl !== undefined) {
       const resolvedUrl = contentUrl ?? videoUrl ?? '';
@@ -676,6 +785,21 @@ const updateLesson = async (req, res) => {
     if (duration !== undefined) lesson.duration = Number(duration);
     if (order !== undefined) lesson.order = order;
     if (isFreePreview !== undefined) lesson.isFreePreview = Boolean(isFreePreview);
+
+    if (transcriptText !== undefined) {
+      lesson.transcriptText = transcriptText;
+    }
+
+    if (transcriptText !== undefined || transcriptCues !== undefined || duration !== undefined || durationSeconds !== undefined) {
+      const effectiveText = transcriptText !== undefined ? transcriptText : (lesson.transcriptText || '');
+      const effectiveDurSec = durationSeconds
+        ? Number(durationSeconds)
+        : (Number(lesson.duration || 0) * 60);
+      lesson.transcriptCues = parseTranscript(effectiveText, {
+        durationSeconds: effectiveDurSec,
+        cues: transcriptCues,
+      });
+    }
 
     await lesson.save();
 
@@ -711,7 +835,17 @@ const deleteLesson = async (req, res) => {
       return res.status(access.status).json({ success: false, message: access.message });
     }
 
+    const mediaPath = lesson.videoUrl || lesson.contentUrl || '';
     await Lesson.findByIdAndDelete(lessonId);
+
+    // Clean up local raw video from `backend/media/` if no other lesson uses it
+    if (mediaPath.startsWith('/media/')) {
+      const stillUsed = await Lesson.countDocuments({ videoUrl: mediaPath });
+      if (stillUsed === 0) {
+        const diskPath = path.join(__dirname, '..', 'media', path.basename(mediaPath));
+        fs.unlink(diskPath, () => {});
+      }
+    }
 
     res.status(200).json({
       success: true,
@@ -739,4 +873,6 @@ module.exports = {
   addLesson,
   updateLesson,
   deleteLesson,
+  guardVideoUpload,
+  uploadLessonMediaVideo,
 };

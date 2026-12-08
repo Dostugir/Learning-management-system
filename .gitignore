@@ -47,6 +47,8 @@ out/
 # --- User Uploads & Media ---
 backend/uploads/*
 !backend/uploads/.gitkeep
+backend/media/*
+!backend/media/.gitkeep
 uploads/*
 !uploads/.gitkeep
 temp_uploads/

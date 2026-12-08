@@ -16,7 +16,7 @@ class LessonModel extends BaseModel {
       modelName: 'Lesson',
       booleanFields: ['isFreePreview'],
       numericFields: ['duration', 'order'],
-      jsonFields: ['attachments'],
+      jsonFields: ['attachments', 'transcriptCues'],
       relations: {
         module: 'Module',
       },
