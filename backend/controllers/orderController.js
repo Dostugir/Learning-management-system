@@ -16,6 +16,106 @@ const Certificate = require('../models/Certificate');
 const User = require('../models/User');
 const { createNotification, generateCertificateNumber } = require('../utils/helpers');
 const { getPlatformSettings, notifyAdmins } = require('../utils/settingsHelper');
+const {
+  initiateShurjoPayCheckout,
+  verifyShurjoPayOrder,
+} = require('../utils/shurjopay');
+
+const resolveTrustedClientOrigin = (req) => {
+  const allowed = (process.env.CLIENT_URL || 'http://localhost:5173')
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+  const origin = String(req.headers?.origin || '').trim().replace(/\/+$/, '');
+  if (
+    origin &&
+    (allowed.includes(origin) ||
+      /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin))
+  ) {
+    return origin;
+  }
+  return allowed[0] || 'http://localhost:5173';
+};
+
+/** Shared validation before creating or initiating a paid checkout order */
+const validateCheckoutEligibility = async (req, res, courseId) => {
+  if (!courseId) {
+    res.status(400).json({ success: false, message: 'courseId is required.' });
+    return null;
+  }
+
+  const course = await Course.findById(courseId);
+  if (!course) {
+    res.status(404).json({ success: false, message: 'Course not found.' });
+    return null;
+  }
+
+  const existingEnrollment = await Enrollment.findOne({
+    user: req.user._id,
+    course: courseId,
+  });
+
+  if (
+    existingEnrollment &&
+    existingEnrollment.status !== 'dropped' &&
+    existingEnrollment.trackType !== 'audit'
+  ) {
+    res.status(400).json({
+      success: false,
+      message: 'You already hold Verified Track access for this course.',
+    });
+    return null;
+  }
+
+  const pendingOrders = await Order.find({
+    user: req.user._id,
+    course: courseId,
+    status: 'pending',
+  });
+
+  // Allow retrying if the only pending order was an uncompleted gateway checkout attempt
+  const blockingPending = (pendingOrders || []).find(
+    (o) => !(o.paymentMethod === 'shurjopay' && o.gatewayStatus === 'initiated')
+  );
+  if (blockingPending) {
+    res.status(400).json({
+      success: false,
+      message: 'You already have a payment pending Admin acceptance for this course.',
+    });
+    return null;
+  }
+
+  // Close abandoned unverified gateway checkouts before starting a fresh one
+  for (const stale of pendingOrders || []) {
+    stale.status = 'failed';
+    stale.gatewayStatus = 'superseded';
+    await stale.save();
+  }
+
+  const amount = Number(course.price || 0);
+  const settings = await getPlatformSettings();
+
+  if (amount > 0) {
+    if (!settings.allowPaymentReceive) {
+      res.status(403).json({
+        success: false,
+        message: 'Course payment receiving is currently turned OFF by the Admin.',
+      });
+      return null;
+    }
+
+    const instructorUser = await User.findById(course.instructor);
+    if (instructorUser && instructorUser.canReceivePayment === false) {
+      res.status(403).json({
+        success: false,
+        message: 'This instructor does not currently have Admin permission to receive course payments.',
+      });
+      return null;
+    }
+  }
+
+  return { course, amount, settings };
+};
 
 /**
  * Shared helper: unlocks/upgrades Verified Track enrollment, increments course count,
@@ -108,63 +208,16 @@ const activateVerifiedEnrollmentAndNotify = async (order, course, studentId, isA
 const checkout = async (req, res) => {
   try {
     const { courseId, paymentMethod = 'card' } = req.body;
-
-    if (!courseId) {
-      return res.status(400).json({ success: false, message: 'courseId is required.' });
-    }
-
-    const course = await Course.findById(courseId);
-    if (!course) {
-      return res.status(404).json({ success: false, message: 'Course not found.' });
-    }
-
-    const existingEnrollment = await Enrollment.findOne({
-      user: req.user._id,
-      course: courseId,
-    });
-
-    if (
-      existingEnrollment &&
-      existingEnrollment.status !== 'dropped' &&
-      existingEnrollment.trackType !== 'audit'
-    ) {
+    if (paymentMethod === 'shurjopay') {
       return res.status(400).json({
         success: false,
-        message: 'You already hold Verified Track access for this course.',
+        message: 'Use /api/orders/shurjopay/initiate for shurjoPay gateway checkouts.',
       });
     }
 
-    const pendingOrder = await Order.findOne({
-      user: req.user._id,
-      course: courseId,
-      status: 'pending',
-    });
-    if (pendingOrder) {
-      return res.status(400).json({
-        success: false,
-        message: 'You already have a payment pending Admin acceptance for this course.',
-      });
-    }
-
-    const amount = Number(course.price || 0);
-    const settings = await getPlatformSettings();
-
-    if (amount > 0) {
-      if (!settings.allowPaymentReceive) {
-        return res.status(403).json({
-          success: false,
-          message: 'Course payment receiving is currently turned OFF by the Admin.',
-        });
-      }
-
-      const instructorUser = await User.findById(course.instructor);
-      if (instructorUser && instructorUser.canReceivePayment === false) {
-        return res.status(403).json({
-          success: false,
-          message: 'This instructor does not currently have Admin permission to receive course payments.',
-        });
-      }
-    }
+    const valid = await validateCheckoutEligibility(req, res, courseId);
+    if (!valid) return;
+    const { course, amount, settings } = valid;
 
     let buyer = null;
     if (paymentMethod === 'wallet' && amount > 0) {
@@ -391,6 +444,13 @@ const decideOrderPayment = async (req, res) => {
       });
     }
 
+    if (order.paymentMethod === 'shurjopay' && order.gatewayStatus === 'initiated') {
+      return res.status(400).json({
+        success: false,
+        message: 'Cannot approve an unverified shurjoPay session before gateway confirmation.',
+      });
+    }
+
     const course = await Course.findById(order.course);
     if (!course) {
       return res.status(404).json({ success: false, message: 'Associated course not found.' });
@@ -454,8 +514,291 @@ const decideOrderPayment = async (req, res) => {
   }
 };
 
+/**
+ * Initiate a real shurjoPay v2 checkout session and return gateway redirect URL
+ * @route POST /api/orders/shurjopay/initiate
+ * @access Private (Student)
+ */
+const initiateShurjoPay = async (req, res) => {
+  let order = null;
+  try {
+    const {
+      courseId,
+      customerPhone = '01700000000',
+      customerAddress = 'Dhaka, Bangladesh',
+      customerCity = 'Dhaka',
+    } = req.body;
+
+    const valid = await validateCheckoutEligibility(req, res, courseId);
+    if (!valid) return;
+    const { course, amount, settings } = valid;
+
+    if (amount <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'Free courses do not require shurjoPay checkout; enroll directly.',
+      });
+    }
+
+    if (!settings.shurjopayEnabled) {
+      return res.status(403).json({
+        success: false,
+        message: 'shurjoPay gateway is currently turned OFF by Admin.',
+      });
+    }
+
+    const instructorEarnings = Math.round(amount * 0.8 * 100) / 100;
+    const platformFee = Math.round(amount * 0.2 * 100) / 100;
+    const transactionId = `SP-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+    order = await Order.create({
+      user: req.user._id,
+      course: course._id,
+      instructor: course.instructor,
+      transactionId,
+      amount,
+      instructorEarnings,
+      platformFee,
+      paymentMethod: 'shurjopay',
+      status: 'pending',
+      gatewayOrderId: '',
+      gatewayStatus: 'initiated',
+      gatewayPayload: '',
+      approvalNote: '',
+      approvedBy: null,
+      approvedAt: null,
+    });
+
+    const spSession = await initiateShurjoPayCheckout({
+      settings,
+      order,
+      course,
+      user: req.user,
+      customerPhone,
+      customerAddress,
+      customerCity,
+      clientIp: req.ip,
+      clientBaseUrl: resolveTrustedClientOrigin(req),
+    });
+
+    order.gatewayOrderId = spSession.spOrderId || order.transactionId;
+    order.gatewayPayload = JSON.stringify(spSession.raw || {});
+    await order.save();
+
+    res.status(201).json({
+      success: true,
+      checkoutUrl: spSession.checkoutUrl,
+      orderId: order._id,
+      transactionId: order.transactionId,
+      spOrderId: order.gatewayOrderId,
+      payableAmount: spSession.payableAmount,
+      currency: spSession.currency,
+      mode: spSession.mode,
+    });
+  } catch (error) {
+    if (order) {
+      order.status = 'failed';
+      order.gatewayStatus = 'init_failed';
+      order.gatewayPayload = JSON.stringify({ error: error.message });
+      await order.save().catch(() => {});
+    }
+    console.error('Error in initiateShurjoPay:', error);
+    res.status(502).json({
+      success: false,
+      message: error.message || 'Could not initiate shurjoPay checkout.',
+    });
+  }
+};
+
+/**
+ * Verify completed shurjoPay payment on callback & fulfill enrollment / Admin queue
+ * @route POST /api/orders/shurjopay/verify
+ * @access Private (Student)
+ */
+const verifyShurjoPay = async (req, res) => {
+  try {
+    const rawOrderId = String(req.body?.orderId || req.query?.order_id || '').trim();
+    if (!rawOrderId) {
+      return res.status(400).json({ success: false, message: 'shurjoPay orderId is required.' });
+    }
+
+    let order =
+      (await Order.findOne({ gatewayOrderId: rawOrderId, user: req.user._id })) ||
+      (await Order.findOne({ transactionId: rawOrderId, user: req.user._id })) ||
+      (await Order.findOne({ _id: rawOrderId, user: req.user._id }));
+
+    if (!order) {
+      return res.status(404).json({
+        success: false,
+        message: 'Matching shurjoPay order was not found for your account.',
+      });
+    }
+
+    const course = await Course.findById(order.course);
+    if (!course) {
+      return res.status(404).json({ success: false, message: 'Associated course not found.' });
+    }
+
+    if (order.status === 'completed') {
+      const enrollment = await Enrollment.findOne({ user: req.user._id, course: course._id });
+      return res.status(200).json({
+        success: true,
+        alreadyCompleted: true,
+        requiresApproval: false,
+        message: 'Your shurjoPay transaction was already confirmed.',
+        order,
+        course,
+        enrollment,
+      });
+    }
+
+    if (order.status === 'pending' && order.gatewayStatus === 'verified') {
+      return res.status(200).json({
+        success: true,
+        requiresApproval: true,
+        message: 'shurjoPay payment verified and awaiting Admin acceptance.',
+        order,
+        course,
+      });
+    }
+
+    const settings = await getPlatformSettings({ fresh: true });
+    const verification = await verifyShurjoPayOrder(
+      order.gatewayOrderId || rawOrderId,
+      settings
+    );
+
+    order.gatewayPayload = JSON.stringify(verification.raw || {});
+
+    if (!verification.verified) {
+      order.status = 'failed';
+      order.gatewayStatus = verification.bankStatus || `sp_code_${verification.spCode || 'failed'}`;
+      await order.save();
+      return res.status(400).json({
+        success: false,
+        message: verification.message || 'shurjoPay payment was not completed.',
+        order,
+        course,
+        verification,
+      });
+    }
+
+    order.gatewayStatus = 'verified';
+    if (verification.bankTrxId) {
+      order.approvalNote = `shurjoPay Bank Tx: ${verification.bankTrxId} (${verification.method})`;
+    }
+
+    const requiresApproval = Number(order.amount || 0) > 0 && settings.requireAdminPaymentApproval;
+
+    if (requiresApproval) {
+      order.status = 'pending';
+      await order.save();
+
+      await notifyAdmins(
+        'shurjoPay Payment Verified — Acceptance Required',
+        `${req.user.firstName} ${req.user.lastName} paid $${order.amount} via shurjoPay (${verification.bankTrxId || order.transactionId}) for "${course.title}". Accept to activate Verified Track.`,
+        'info',
+        '/admin?tab=payments'
+      );
+
+      await createNotification(
+        req.user._id,
+        'shurjoPay Verified — Pending Admin Acceptance',
+        `Your shurjoPay payment (${order.transactionId}) for "${course.title}" was verified and awaits Admin acceptance.`,
+        'info',
+        '/my-courses'
+      );
+
+      return res.status(200).json({
+        success: true,
+        requiresApproval: true,
+        message: 'shurjoPay payment verified! Verified Track unlocks once Admin accepts.',
+        order,
+        course,
+        verification,
+      });
+    }
+
+    order.status = 'completed';
+    order.approvedBy = req.user._id;
+    order.approvedAt = new Date();
+    await order.save();
+
+    const { enrollment, certificate, wasUpgrade } = await activateVerifiedEnrollmentAndNotify(
+      order,
+      course,
+      req.user._id,
+      false
+    );
+
+    res.status(200).json({
+      success: true,
+      requiresApproval: false,
+      message: wasUpgrade
+        ? 'shurjoPay verified & upgraded to Verified Track!'
+        : 'shurjoPay verified! Verified Track access unlocked.',
+      order,
+      course,
+      enrollment,
+      certificate,
+      verification,
+    });
+  } catch (error) {
+    console.error('Error in verifyShurjoPay:', error);
+    res.status(502).json({
+      success: false,
+      message: error.message || 'Failed to verify shurjoPay payment.',
+    });
+  }
+};
+
+/**
+ * Mark an interrupted shurjoPay session as cancelled cleanly so student can retry
+ * @route POST /api/orders/shurjopay/cancel
+ * @access Private (Student)
+ */
+const cancelShurjoPay = async (req, res) => {
+  try {
+    const rawOrderId = String(req.body?.orderId || req.query?.order_id || '').trim();
+    let order = null;
+    if (rawOrderId) {
+      order =
+        (await Order.findOne({ gatewayOrderId: rawOrderId, user: req.user._id })) ||
+        (await Order.findOne({ transactionId: rawOrderId, user: req.user._id })) ||
+        (await Order.findOne({ _id: rawOrderId, user: req.user._id }));
+    } else {
+      const pending = await Order.find({
+        user: req.user._id,
+        paymentMethod: 'shurjopay',
+        status: 'pending',
+        gatewayStatus: 'initiated',
+      }).sort({ createdAt: -1 });
+      order = pending?.[0] || null;
+    }
+
+    if (order && order.status === 'pending' && order.gatewayStatus === 'initiated') {
+      order.status = 'failed';
+      order.gatewayStatus = 'cancelled';
+      await order.save();
+    }
+
+    res.status(200).json({
+      success: true,
+      message: 'shurjoPay checkout session cancelled.',
+      order,
+      courseId: order?.course || null,
+    });
+  } catch (error) {
+    console.error('Error in cancelShurjoPay:', error);
+    res.status(500).json({ success: false, message: 'Failed to cancel checkout session.' });
+  }
+};
+
 module.exports = {
   checkout,
+  initiateShurjoPay,
+  verifyShurjoPay,
+  cancelShurjoPay,
   getMyOrders,
   getInstructorEarnings,
   getAllOrdersAdmin,

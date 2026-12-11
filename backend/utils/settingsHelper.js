@@ -23,6 +23,14 @@ const DEFAULT_SETTINGS = {
   enableVideoWatermark: true,
   pauseVideoOnTabSwitch: true,
   allowLectureScheduling: true,
+  shurjopayEnabled: true,
+  shurjopayMode: 'sandbox',
+  shurjopayEndpoint: '',
+  shurjopayUsername: '',
+  shurjopayPassword: '',
+  shurjopayPrefix: 'SP',
+  shurjopayCurrency: 'BDT',
+  shurjopayExchangeRate: 120,
   maintenanceMessage: '',
   streamTokenMinutes: 15,
   maxLoginAttempts: 5,
@@ -43,6 +51,7 @@ const SETTING_KEYS = [
   'enableVideoWatermark',
   'pauseVideoOnTabSwitch',
   'allowLectureScheduling',
+  'shurjopayEnabled',
 ];
 
 // Non-boolean admin settings with their validation bounds
@@ -50,8 +59,16 @@ const NUMERIC_SETTING_KEYS = {
   streamTokenMinutes: { min: 2, max: 240 },
   maxLoginAttempts: { min: 3, max: 20 },
   minPayoutAmount: { min: 0, max: 100000 },
+  shurjopayExchangeRate: { min: 1, max: 500 },
 };
-const TEXT_SETTING_KEYS = ['maintenanceMessage'];
+const TEXT_SETTING_KEYS = [
+  'maintenanceMessage',
+  'shurjopayMode',
+  'shurjopayEndpoint',
+  'shurjopayUsername',
+  'shurjopayPrefix',
+  'shurjopayCurrency',
+];
 
 let settingsCache = null;
 let settingsCacheAt = 0;
@@ -97,6 +114,7 @@ const getPlatformSettings = async ({ fresh = false } = {}) => {
   for (const key of TEXT_SETTING_KEYS) {
     normalized[key] = doc?.[key] ? String(doc[key]) : DEFAULT_SETTINGS[key];
   }
+  normalized.shurjopayPassword = doc?.shurjopayPassword ? String(doc.shurjopayPassword) : '';
 
   settingsCache = normalized;
   settingsCacheAt = Date.now();

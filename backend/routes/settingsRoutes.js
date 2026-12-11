@@ -10,10 +10,16 @@ const { getPlatformSettings } = require('../utils/settingsHelper');
 
 router.get('/', async (req, res) => {
   try {
-    const settings = await getPlatformSettings();
+    const rawSettings = await getPlatformSettings();
+    const {
+      shurjopayPassword,
+      shurjopayUsername,
+      shurjopayEndpoint,
+      ...publicSettings
+    } = rawSettings;
     res.status(200).json({
       success: true,
-      settings,
+      settings: publicSettings,
     });
   } catch (error) {
     console.error('Error fetching public platform settings:', error);

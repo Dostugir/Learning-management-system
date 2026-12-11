@@ -28,6 +28,7 @@ import Profile from './pages/Profile';
 import MyEnrollments from './pages/MyEnrollments';
 import LearningPage from './pages/LearningPage';
 import TakeQuiz from './pages/TakeQuiz';
+import ShurjoPayCallback from './pages/ShurjoPayCallback';
 import Grades from './pages/Grades';
 import Discussions from './pages/Discussions';
 import AIChatbot from './pages/AIChatbot';
@@ -143,6 +144,22 @@ const App = () => {
             element={
               <ProtectedRoute>
                 <TakeQuiz />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/payment/shurjopay/callback"
+            element={
+              <ProtectedRoute>
+                <ShurjoPayCallback mode="callback" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/payment/shurjopay/cancel"
+            element={
+              <ProtectedRoute>
+                <ShurjoPayCallback mode="cancel" />
               </ProtectedRoute>
             }
           />

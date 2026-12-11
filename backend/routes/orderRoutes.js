@@ -13,6 +13,9 @@ const express = require('express');
 const router = express.Router();
 const {
   checkout,
+  initiateShurjoPay,
+  verifyShurjoPay,
+  cancelShurjoPay,
   getMyOrders,
   getInstructorEarnings,
   getAllOrdersAdmin,
@@ -24,6 +27,9 @@ const { auditRoute } = require('../utils/audit');
 router.use(protect);
 
 router.post('/checkout', authorize('student'), checkout);
+router.post('/shurjopay/initiate', authorize('student'), initiateShurjoPay);
+router.post('/shurjopay/verify', authorize('student'), verifyShurjoPay);
+router.post('/shurjopay/cancel', authorize('student'), cancelShurjoPay);
 router.get('/my-orders', authorize('student'), getMyOrders);
 router.get('/instructor/earnings', authorize('instructor', 'admin'), getInstructorEarnings);
 router.get('/admin/all', authorize('admin'), getAllOrdersAdmin);

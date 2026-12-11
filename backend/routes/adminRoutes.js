@@ -20,6 +20,7 @@ const {
   getAllCoursesAdmin,
   getAdminSettings,
   updateAdminSettings,
+  testShurjoPayGateway,
   updateUserPermissions,
   decideCourseApproval,
 } = require('../controllers/adminController');
@@ -41,6 +42,7 @@ router.get('/dashboard', getDashboardStats);
 router.get('/operations', getOperationsOverview);
 router.get('/settings', getAdminSettings);
 router.put('/settings', updateAdminSettings); // audited inside the handler
+router.post('/shurjopay/test', testShurjoPayGateway);
 router.get('/users', getAllUsers);
 router.put('/users/:id/role', auditRoute('user.role_changed', 'user', ['role']), updateUserRole);
 router.put(

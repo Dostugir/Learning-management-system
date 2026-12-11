@@ -26,6 +26,18 @@ const {
 } = require('../utils/settingsHelper');
 const { recordAudit } = require('../utils/audit');
 const { createNotification } = require('../utils/helpers');
+const {
+  encryptGatewaySecret,
+  isMaskedSecret,
+  maskSecret,
+  testShurjoPayConnection,
+} = require('../utils/shurjopay');
+
+const sanitizeAdminSettings = (settings) => ({
+  ...settings,
+  shurjopayPassword: settings.shurjopayPassword ? maskSecret(settings.shurjopayPassword) : '',
+  shurjopayHasSavedPassword: Boolean(settings.shurjopayPassword),
+});
 
 /**
  * Get comprehensive system statistics and KPI metrics
@@ -263,7 +275,7 @@ const getAllCoursesAdmin = async (req, res) => {
 const getAdminSettings = async (req, res) => {
   try {
     const settings = await getPlatformSettings();
-    res.status(200).json({ success: true, settings });
+    res.status(200).json({ success: true, settings: sanitizeAdminSettings(settings) });
   } catch (error) {
     console.error('Error in getAdminSettings:', error);
     res.status(500).json({ success: false, message: 'Failed to retrieve platform settings.' });
@@ -302,9 +314,25 @@ const updateAdminSettings = async (req, res) => {
     }
     for (const key of TEXT_SETTING_KEYS) {
       if (req.body[key] !== undefined) {
-        doc[key] = String(req.body[key]).slice(0, 255);
-        changed[key] = doc[key];
+        let nextText = String(req.body[key]).slice(0, 255).trim();
+        if (key === 'shurjopayMode') {
+          nextText = nextText.toLowerCase() === 'production' ? 'production' : 'sandbox';
+        } else if (key === 'shurjopayCurrency') {
+          nextText = nextText.toUpperCase() === 'USD' ? 'USD' : 'BDT';
+        }
+        doc[key] = nextText;
+        changed[key] = nextText;
       }
+    }
+    if (req.body.clearShurjopayPassword) {
+      doc.shurjopayPassword = '';
+      changed.shurjopayPassword = '[cleared]';
+    } else if (
+      req.body.shurjopayPassword !== undefined &&
+      !isMaskedSecret(req.body.shurjopayPassword)
+    ) {
+      doc.shurjopayPassword = encryptGatewaySecret(req.body.shurjopayPassword);
+      changed.shurjopayPassword = '[updated]';
     }
     doc.updatedBy = req.user._id;
     await doc.save();
@@ -319,8 +347,8 @@ const updateAdminSettings = async (req, res) => {
     const updated = await getPlatformSettings({ fresh: true });
     res.status(200).json({
       success: true,
-      message: 'Platform permission toggles updated successfully.',
-      settings: updated,
+      message: 'Platform settings updated successfully.',
+      settings: sanitizeAdminSettings(updated),
     });
   } catch (error) {
     console.error('Error in updateAdminSettings:', error);
@@ -435,6 +463,44 @@ const decideCourseApproval = async (req, res) => {
   }
 };
 
+/**
+ * Test live shurjoPay v2 merchant token connection
+ * @route POST /api/admin/shurjopay/test
+ * @access Private (Admin)
+ */
+const testShurjoPayGateway = async (req, res) => {
+  try {
+    const saved = await getPlatformSettings({ fresh: true });
+    const candidate = { ...saved };
+
+    if (req.body?.shurjopayMode !== undefined) {
+      candidate.shurjopayMode =
+        String(req.body.shurjopayMode).toLowerCase() === 'production' ? 'production' : 'sandbox';
+    }
+    if (req.body?.shurjopayEndpoint !== undefined) {
+      candidate.shurjopayEndpoint = String(req.body.shurjopayEndpoint).trim();
+    }
+    if (req.body?.shurjopayUsername !== undefined) {
+      candidate.shurjopayUsername = String(req.body.shurjopayUsername).trim();
+    }
+    if (req.body?.shurjopayPassword !== undefined && !isMaskedSecret(req.body.shurjopayPassword)) {
+      candidate.shurjopayPassword = String(req.body.shurjopayPassword).trim();
+    }
+    if (req.body?.shurjopayPrefix !== undefined) {
+      candidate.shurjopayPrefix = String(req.body.shurjopayPrefix).trim();
+    }
+
+    const result = await testShurjoPayConnection(candidate);
+    res.status(200).json(result);
+  } catch (error) {
+    console.error('shurjoPay connection test failed:', error);
+    res.status(502).json({
+      success: false,
+      message: error.message || 'shurjoPay token connection test failed.',
+    });
+  }
+};
+
 module.exports = {
   getDashboardStats,
   getAllUsers,
@@ -444,6 +510,7 @@ module.exports = {
   getAllCoursesAdmin,
   getAdminSettings,
   updateAdminSettings,
+  testShurjoPayGateway,
   updateUserPermissions,
   decideCourseApproval,
 };

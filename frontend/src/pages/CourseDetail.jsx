@@ -87,7 +87,9 @@ const CourseDetail = () => {
   const [checkoutModalOpen, setCheckoutModalOpen] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState('card');
   const [cardNumber, setCardNumber] = useState('4242 •••• •••• 4242');
-  const [mobileNumber, setMobileNumber] = useState('01700-000000');
+  const [mobileNumber, setMobileNumber] = useState('01700000000');
+  const [customerCity, setCustomerCity] = useState('Dhaka');
+  const [customerAddress, setCustomerAddress] = useState('Dhaka, Bangladesh');
   const [processingPayment, setProcessingPayment] = useState(false);
   const [settings, setSettings] = useState(() => cachedDetail?.settings || null);
   const [pendingOrder, setPendingOrder] = useState(() => cachedDetail?.pendingOrder || null);
@@ -236,6 +238,20 @@ const CourseDetail = () => {
     e.preventDefault();
     try {
       setProcessingPayment(true);
+      if (paymentMethod === 'shurjopay') {
+        const { data } = await API.post('/orders/shurjopay/initiate', {
+          courseId: course._id,
+          customerPhone: mobileNumber,
+          customerAddress,
+          customerCity,
+        });
+        if (!data?.checkoutUrl) {
+          throw new Error('shurjoPay gateway did not return a checkout URL.');
+        }
+        window.location.assign(data.checkoutUrl);
+        return;
+      }
+
       const { data } = await API.post('/orders/checkout', {
         courseId: course._id,
         paymentMethod,
@@ -1076,21 +1092,26 @@ const CourseDetail = () => {
             <label className="block text-xs font-bold text-dark-700 uppercase mb-2">
               Select Payment Method
             </label>
-            <div className="grid grid-cols-5 gap-2">
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
               {[
                 { id: 'card', name: 'Card' },
                 { id: 'bkash', name: 'bKash' },
                 { id: 'nagad', name: 'Nagad' },
                 { id: 'stripe', name: 'Stripe' },
+                ...(settings?.shurjopayEnabled !== false
+                  ? [{ id: 'shurjopay', name: 'shurjoPay' }]
+                  : []),
                 { id: 'wallet', name: 'Wallet' },
               ].map((m) => (
                 <button
                   key={m.id}
                   type="button"
                   onClick={() => setPaymentMethod(m.id)}
-                  className={`py-2 text-xs font-bold rounded-lg border transition ${
+                  className={`py-2 px-1 text-xs font-bold rounded-lg border transition ${
                     paymentMethod === m.id
-                      ? 'border-primary-600 bg-primary-50 text-primary-700'
+                      ? m.id === 'shurjopay'
+                        ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                        : 'border-primary-600 bg-primary-50 text-primary-700'
                       : 'border-surface-border text-dark-600 hover:bg-surface-canvas'
                   }`}
                 >
@@ -1100,7 +1121,83 @@ const CourseDetail = () => {
             </div>
           </div>
 
-          {paymentMethod === 'wallet' ? (
+          {paymentMethod === 'shurjopay' ? (
+            <div className="space-y-3">
+              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-extrabold text-emerald-900">
+                    shurjoPay Hosted Checkout (bKash, Nagad, Cards, NetBanking)
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-white border border-emerald-300 text-[10px] font-bold uppercase text-emerald-800">
+                    {settings?.shurjopayMode === 'production' ? 'Live' : 'Sandbox'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between font-bold text-emerald-950 pt-1">
+                  <span>Gateway Charge</span>
+                  <span className="font-mono text-sm">
+                    {settings?.shurjopayCurrency === 'USD'
+                      ? `$${Number(course.price || 0).toFixed(2)} USD`
+                      : `৳${Math.max(
+                          1,
+                          Math.round(
+                            Number(course.price || 0) *
+                              Number(settings?.shurjopayExchangeRate || 120) *
+                              100
+                          ) / 100
+                        ).toLocaleString()} BDT`}
+                  </span>
+                </div>
+                {settings?.shurjopayCurrency !== 'USD' && (
+                  <p className="text-[11px] text-emerald-800/80">
+                    Converted at 1 USD = {settings?.shurjopayExchangeRate || 120} BDT • Redirects
+                    securely to shurjoPay &amp; verifies automatically on return.
+                  </p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-dark-700 mb-1">
+                    Mobile Phone
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={mobileNumber}
+                    onChange={(e) => setMobileNumber(e.target.value)}
+                    placeholder="017XXXXXXXX"
+                    className="w-full px-3 py-2 border border-surface-border rounded-lg text-sm outline-none font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-dark-700 mb-1">
+                    City
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={customerCity}
+                    onChange={(e) => setCustomerCity(e.target.value)}
+                    placeholder="Dhaka"
+                    className="w-full px-3 py-2 border border-surface-border rounded-lg text-sm outline-none"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-dark-700 mb-1">
+                  Billing Address
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={customerAddress}
+                  onChange={(e) => setCustomerAddress(e.target.value)}
+                  placeholder="House/Road, Area, Dhaka"
+                  className="w-full px-3 py-2 border border-surface-border rounded-lg text-sm outline-none"
+                />
+              </div>
+            </div>
+          ) : paymentMethod === 'wallet' ? (
             <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs space-y-1">
               <div className="flex justify-between font-bold text-emerald-900">
                 <span>Available Wallet Balance</span>
@@ -1143,13 +1240,29 @@ const CourseDetail = () => {
             disabled={
               processingPayment ||
               (settings && !settings.allowPaymentReceive) ||
+              (paymentMethod === 'shurjopay' && settings?.shurjopayEnabled === false) ||
               (paymentMethod === 'wallet' &&
                 Number(user?.walletBalance || 0) < Number(course.price || 0))
             }
             className="btn-accent w-full py-3 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {processingPayment
-              ? 'Processing Transaction...'
+              ? paymentMethod === 'shurjopay'
+                ? 'Connecting to shurjoPay Gateway...'
+                : 'Processing Transaction...'
+              : paymentMethod === 'shurjopay'
+              ? `Pay with shurjoPay (${
+                  settings?.shurjopayCurrency === 'USD'
+                    ? `$${course.price}`
+                    : `৳${Math.max(
+                        1,
+                        Math.round(
+                          Number(course.price || 0) *
+                            Number(settings?.shurjopayExchangeRate || 120) *
+                            100
+                        ) / 100
+                      ).toLocaleString()} BDT`
+                }) →`
               : settings?.requireAdminPaymentApproval
               ? `Submit Payment ($${course.price}) →`
               : `Complete Checkout ($${course.price}) →`}

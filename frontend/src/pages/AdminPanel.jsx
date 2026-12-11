@@ -67,6 +67,11 @@ const SWITCH_DEFINITIONS = [
     desc: 'Master ON/OFF switch enabling paid Verified Track checkouts.',
   },
   {
+    key: 'shurjopayEnabled',
+    title: 'Allow shurjoPay Online Gateway',
+    desc: 'Enables real hosted shurjoPay v2 checkout (Cards, bKash, Nagad, NetBanking). Configure credentials in Payments tab.',
+  },
+  {
     key: 'requireAdminPaymentApproval',
     title: 'Require Admin Payment Acceptance',
     desc: 'Paid checkouts stay Pending until Admin accepts payment; enrollment and 80% instructor share activate upon Admin approval.',
@@ -134,6 +139,72 @@ const AdminPanel = () => {
   };
   const [savingSwitch, setSavingSwitch] = useState(null);
   const [busyId, setBusyId] = useState(null);
+  const [spForm, setSpForm] = useState({
+    shurjopayEnabled: true,
+    shurjopayMode: 'sandbox',
+    shurjopayCurrency: 'BDT',
+    shurjopayExchangeRate: 120,
+    shurjopayUsername: '',
+    shurjopayPassword: '',
+    shurjopayPrefix: 'SP',
+    shurjopayEndpoint: '',
+  });
+  const [savingSp, setSavingSp] = useState(false);
+  const [testingSp, setTestingSp] = useState(false);
+  const [spTestResult, setSpTestResult] = useState(null);
+
+  useEffect(() => {
+    if (!settings) return;
+    setSpForm({
+      shurjopayEnabled: settings.shurjopayEnabled !== false,
+      shurjopayMode: settings.shurjopayMode || 'sandbox',
+      shurjopayCurrency: settings.shurjopayCurrency || 'BDT',
+      shurjopayExchangeRate: Number(settings.shurjopayExchangeRate || 120),
+      shurjopayUsername: settings.shurjopayUsername || '',
+      shurjopayPassword: settings.shurjopayPassword || '',
+      shurjopayPrefix: settings.shurjopayPrefix || 'SP',
+      shurjopayEndpoint: settings.shurjopayEndpoint || '',
+    });
+  }, [settings]);
+
+  const handleSaveShurjoPay = async (e) => {
+    e.preventDefault();
+    try {
+      setSavingSp(true);
+      const { data } = await API.put('/admin/settings', {
+        shurjopayEnabled: spForm.shurjopayEnabled,
+        shurjopayMode: spForm.shurjopayMode,
+        shurjopayCurrency: spForm.shurjopayCurrency,
+        shurjopayExchangeRate: Number(spForm.shurjopayExchangeRate || 120),
+        shurjopayUsername: spForm.shurjopayUsername,
+        shurjopayPassword: spForm.shurjopayPassword,
+        shurjopayPrefix: spForm.shurjopayPrefix,
+        shurjopayEndpoint: spForm.shurjopayEndpoint,
+      });
+      setSettings(data.settings);
+      toast.success('shurjoPay gateway settings saved!');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to save shurjoPay settings.');
+    } finally {
+      setSavingSp(false);
+    }
+  };
+
+  const handleTestShurjoPay = async () => {
+    try {
+      setTestingSp(true);
+      setSpTestResult(null);
+      const { data } = await API.post('/admin/shurjopay/test', spForm);
+      setSpTestResult(data);
+      toast.success(data.message || 'shurjoPay token connection verified!');
+    } catch (err) {
+      const errMsg = err.response?.data?.message || 'shurjoPay connection test failed.';
+      setSpTestResult({ success: false, message: errMsg });
+      toast.error(errMsg);
+    } finally {
+      setTestingSp(false);
+    }
+  };
 
   const fetchAdminData = async () => {
     try {
@@ -572,6 +643,174 @@ const AdminPanel = () => {
             </div>
           </div>
 
+          <div className="bg-white rounded-2xl border border-surface-border shadow-card p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-surface-border mb-4">
+              <div>
+                <h2 className="text-base font-bold text-dark-900 flex items-center gap-2">
+                  <HiOutlineCreditCard className="w-5 h-5 text-emerald-600" />
+                  <span>shurjoPay v2 Gateway Configuration</span>
+                </h2>
+                <p className="text-xs text-dark-500 mt-0.5">
+                  Configure Sandbox or Production merchant credentials (empty credentials use sandbox defaults <code className="font-mono">sp_sandbox</code> / prefix <code className="font-mono">SP</code> when in Sandbox mode).
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs font-bold text-dark-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={spForm.shurjopayEnabled}
+                  onChange={(e) =>
+                    setSpForm((p) => ({ ...p, shurjopayEnabled: e.target.checked }))
+                  }
+                  className="rounded border-surface-border text-emerald-600"
+                />
+                <span>Enable shurjoPay</span>
+              </label>
+            </div>
+
+            <form onSubmit={handleSaveShurjoPay} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div>
+                  <label className="block font-bold text-dark-600 uppercase mb-1">Mode</label>
+                  <select
+                    value={spForm.shurjopayMode}
+                    onChange={(e) => setSpForm((p) => ({ ...p, shurjopayMode: e.target.value }))}
+                    className="w-full px-3 py-2 border border-surface-border rounded-lg bg-white"
+                  >
+                    <option value="sandbox">Sandbox (Testing)</option>
+                    <option value="production">Production (Live)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-dark-600 uppercase mb-1">Currency</label>
+                  <select
+                    value={spForm.shurjopayCurrency}
+                    onChange={(e) =>
+                      setSpForm((p) => ({ ...p, shurjopayCurrency: e.target.value }))
+                    }
+                    className="w-full px-3 py-2 border border-surface-border rounded-lg bg-white"
+                  >
+                    <option value="BDT">BDT (৳)</option>
+                    <option value="USD">USD ($)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-dark-600 uppercase mb-1">
+                    USD → BDT Rate
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="500"
+                    step="0.5"
+                    value={spForm.shurjopayExchangeRate}
+                    onChange={(e) =>
+                      setSpForm((p) => ({ ...p, shurjopayExchangeRate: e.target.value }))
+                    }
+                    className="w-full px-3 py-2 border border-surface-border rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-dark-600 uppercase mb-1">
+                    Order Prefix
+                  </label>
+                  <input
+                    type="text"
+                    value={spForm.shurjopayPrefix}
+                    onChange={(e) => setSpForm((p) => ({ ...p, shurjopayPrefix: e.target.value }))}
+                    placeholder="SP"
+                    className="w-full px-3 py-2 border border-surface-border rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-dark-600 uppercase mb-1">
+                    Merchant Username
+                  </label>
+                  <input
+                    type="text"
+                    value={spForm.shurjopayUsername}
+                    onChange={(e) =>
+                      setSpForm((p) => ({ ...p, shurjopayUsername: e.target.value }))
+                    }
+                    placeholder={
+                      spForm.shurjopayMode === 'sandbox' ? 'sp_sandbox (default)' : 'Merchant username'
+                    }
+                    className="w-full px-3 py-2 border border-surface-border rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-dark-600 uppercase mb-1">
+                    Merchant Password
+                  </label>
+                  <input
+                    type="password"
+                    value={spForm.shurjopayPassword}
+                    onChange={(e) =>
+                      setSpForm((p) => ({ ...p, shurjopayPassword: e.target.value }))
+                    }
+                    placeholder={
+                      settings?.shurjopayHasSavedPassword
+                        ? 'Saved (type new value to replace)'
+                        : spForm.shurjopayMode === 'sandbox'
+                        ? 'Sandbox default used'
+                        : 'Merchant password'
+                    }
+                    className="w-full px-3 py-2 border border-surface-border rounded-lg font-mono"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block font-bold text-dark-600 uppercase mb-1">
+                    Gateway Endpoint Override (Optional)
+                  </label>
+                  <input
+                    type="url"
+                    value={spForm.shurjopayEndpoint}
+                    onChange={(e) =>
+                      setSpForm((p) => ({ ...p, shurjopayEndpoint: e.target.value }))
+                    }
+                    placeholder={
+                      spForm.shurjopayMode === 'production'
+                        ? 'https://engine.shurjopayment.com'
+                        : 'https://sandbox.shurjopayment.com'
+                    }
+                    className="w-full px-3 py-2 border border-surface-border rounded-lg font-mono"
+                  />
+                </div>
+              </div>
+
+              {spTestResult && (
+                <div
+                  className={`p-3 rounded-xl border text-xs ${
+                    spTestResult.success
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      : 'bg-rose-50 border-rose-200 text-rose-900'
+                  }`}
+                >
+                  <strong>{spTestResult.success ? 'Token OK:' : 'Connection Error:'}</strong>{' '}
+                  {spTestResult.message}
+                  {spTestResult.storeId ? ` (Store ID: ${spTestResult.storeId})` : ''}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  disabled={testingSp}
+                  onClick={handleTestShurjoPay}
+                  className="px-4 py-2 rounded-lg border border-surface-border text-xs font-bold text-dark-800 hover:bg-surface-canvas transition disabled:opacity-50"
+                >
+                  {testingSp ? 'Testing Token...' : 'Test shurjoPay Connection'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingSp}
+                  className="px-5 py-2 rounded-lg bg-primary-800 hover:bg-primary-900 text-white text-xs font-bold transition disabled:opacity-50"
+                >
+                  {savingSp ? 'Saving...' : 'Save shurjoPay Settings'}
+                </button>
+              </div>
+            </form>
+          </div>
+
           <div className="bg-white rounded-2xl border border-surface-border shadow-card overflow-hidden">
             <div className="px-6 py-4 border-b border-surface-border">
               <h2 className="text-lg font-bold text-dark-900">
@@ -606,7 +845,12 @@ const AdminPanel = () => {
                           {ord.instructor?.firstName} {ord.instructor?.lastName}
                         </td>
                         <td className="px-5 py-3.5 uppercase font-bold text-primary-700">
-                          {ord.paymentMethod}
+                          <div>{ord.paymentMethod}</div>
+                          {ord.gatewayStatus && (
+                            <span className="text-[10px] font-mono text-dark-500 lowercase">
+                              {ord.gatewayStatus}
+                            </span>
+                          )}
                         </td>
                         <td className="px-5 py-3.5 font-mono font-bold text-dark-900">
                           ${Number(ord.amount || 0).toFixed(2)}
@@ -627,7 +871,8 @@ const AdminPanel = () => {
                           </span>
                         </td>
                         <td className="px-5 py-3.5 text-right">
-                          {ord.status === 'pending' ? (
+                          {ord.status === 'pending' &&
+                          !(ord.paymentMethod === 'shurjopay' && ord.gatewayStatus === 'initiated') ? (
                             <div className="inline-flex gap-1.5">
                               <button
                                 type="button"
@@ -646,6 +891,8 @@ const AdminPanel = () => {
                                 Reject
                               </button>
                             </div>
+                          ) : ord.status === 'pending' ? (
+                            <span className="text-amber-700 font-semibold">Awaiting Gateway</span>
                           ) : (
                             <span className="text-dark-400">Finalized</span>
                           )}
