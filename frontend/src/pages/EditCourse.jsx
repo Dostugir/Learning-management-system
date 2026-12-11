@@ -18,6 +18,7 @@ import LoadingSpinner from '../components/LoadingSpinner';
 import Modal from '../components/Modal';
 import LessonEditorModal from '../components/LessonEditorModal';
 import VideoTranscriptPlayer from '../components/VideoTranscriptPlayer';
+import LessonDocumentViewer from '../components/LessonDocumentViewer';
 import QuestionBankModal from '../components/QuestionBankModal';
 import toast from 'react-hot-toast';
 import {
@@ -83,6 +84,7 @@ const EditCourse = () => {
 
   // Video & Transcript Preview modal state
   const [previewLesson, setPreviewLesson] = useState(null);
+  const [previewTheater, setPreviewTheater] = useState(false);
 
   // AI Quiz Generator modal state
   const [quizModalOpen, setQuizModalOpen] = useState(false);
@@ -606,6 +608,11 @@ const EditCourse = () => {
                               Info Attached
                             </span>
                           )}
+                          {Array.isArray(les.attachments) && les.attachments.length > 0 && (
+                            <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold text-[10px]">
+                              {les.attachments.length} {les.attachments.length === 1 ? 'File' : 'Files'}
+                            </span>
+                          )}
                         </div>
 
                         <div className="flex items-center gap-1.5 shrink-0">
@@ -992,11 +999,12 @@ const EditCourse = () => {
         isOpen={Boolean(previewLesson)}
         onClose={() => setPreviewLesson(null)}
         title={previewLesson ? `Watch & Inspect: ${previewLesson.title}` : 'Lesson Preview'}
-        maxWidth="max-w-4xl"
+        maxWidth={previewTheater ? 'max-w-7xl' : 'max-w-4xl'}
       >
         {previewLesson && (
           <div className="space-y-4">
-            <VideoTranscriptPlayer lesson={previewLesson} />
+            <VideoTranscriptPlayer lesson={previewLesson} onTheaterChange={setPreviewTheater} />
+            <LessonDocumentViewer lesson={previewLesson} />
             {previewLesson.lessonInfo && (
               <div className="p-3.5 rounded-xl bg-primary-50 border border-primary-200 text-xs text-dark-800">
                 <strong className="block uppercase text-[10px] text-primary-700 mb-1">Lesson Info</strong>

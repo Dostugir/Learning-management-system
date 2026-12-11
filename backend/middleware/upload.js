@@ -4,8 +4,8 @@
  * ============================================================
  *
  * Handles:
- * - General course asset uploads -> `backend/uploads/`
- * - Raw lesson video uploads    -> `backend/media/`
+ * - General course & lesson document uploads (PDF, Docs, HTML) -> `backend/uploads/`
+ * - Raw lesson video uploads                                  -> `backend/media/`
  */
 
 const fs = require('fs');
@@ -21,6 +21,7 @@ fs.mkdirSync(MEDIA_DIR, { recursive: true });
 const ALLOWED_MIME_TYPES = {
   images: ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp', 'image/svg+xml'],
   pdfs: ['application/pdf'],
+  html: ['text/html', 'application/xhtml+xml'],
   videos: [
     'video/mp4',
     'video/mpeg',
@@ -38,7 +39,17 @@ const ALLOWED_MIME_TYPES = {
     'application/vnd.openxmlformats-officedocument.presentationml.presentation',
     'application/vnd.ms-excel',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/vnd.oasis.opendocument.text',
+    'application/vnd.oasis.opendocument.presentation',
+    'application/vnd.oasis.opendocument.spreadsheet',
+    'application/rtf',
+    'text/rtf',
     'text/plain',
+    'text/markdown',
+    'text/x-markdown',
+    'text/csv',
+    'application/csv',
+    'application/json',
     'text/vtt',
     'application/x-subrip',
   ],
@@ -47,11 +58,32 @@ const ALLOWED_MIME_TYPES = {
 const ALL_ALLOWED_TYPES = [
   ...ALLOWED_MIME_TYPES.images,
   ...ALLOWED_MIME_TYPES.pdfs,
+  ...ALLOWED_MIME_TYPES.html,
   ...ALLOWED_MIME_TYPES.videos,
   ...ALLOWED_MIME_TYPES.documents,
 ];
 
 const VIDEO_EXTENSIONS = new Set(['.mp4', '.webm', '.mov', '.mkv', '.avi', '.m4v', '.ogv', '.ogg']);
+const DOCUMENT_EXTENSIONS = new Set([
+  '.pdf',
+  '.html',
+  '.htm',
+  '.doc',
+  '.docx',
+  '.ppt',
+  '.pptx',
+  '.xls',
+  '.xlsx',
+  '.odt',
+  '.odp',
+  '.ods',
+  '.txt',
+  '.md',
+  '.markdown',
+  '.csv',
+  '.rtf',
+  '.json',
+]);
 
 const createStorage = (targetDir) =>
   multer.diskStorage({
@@ -68,12 +100,35 @@ const createStorage = (targetDir) =>
   });
 
 const generalFileFilter = (req, file, cb) => {
-  if (ALL_ALLOWED_TYPES.includes(file.mimetype)) {
+  const ext = path.extname(file.originalname || '').toLowerCase();
+  if (ALL_ALLOWED_TYPES.includes(file.mimetype) || DOCUMENT_EXTENSIONS.has(ext)) {
     cb(null, true);
   } else {
     cb(
       new Error(
-        `File type '${file.mimetype}' is not supported. Allowed types: images, PDFs, videos, and documents.`
+        `File type '${file.mimetype}' is not supported. Allowed types: images, PDFs, HTML, videos, and documents.`
+      ),
+      false
+    );
+  }
+};
+
+const documentFileFilter = (req, file, cb) => {
+  const ext = path.extname(file.originalname || '').toLowerCase();
+  const isDocMime = [
+    ...ALLOWED_MIME_TYPES.pdfs,
+    ...ALLOWED_MIME_TYPES.html,
+    ...ALLOWED_MIME_TYPES.documents,
+  ].includes(file.mimetype);
+
+  if (DOCUMENT_EXTENSIONS.has(ext) && (isDocMime || !file.mimetype || file.mimetype === 'application/octet-stream')) {
+    cb(null, true);
+  } else if (isDocMime && DOCUMENT_EXTENSIONS.has(ext)) {
+    cb(null, true);
+  } else {
+    cb(
+      new Error(
+        `Unsupported file '${ext || file.mimetype}'. Allowed: PDF, HTML, DOCX, DOC, PPTX, PPT, XLSX, XLS, TXT, MD, CSV, RTF.`
       ),
       false
     );
@@ -103,14 +158,22 @@ const upload = multer({
   limits: { fileSize: maxFileSize },
 });
 
+const uploadLessonDocument = multer({
+  storage: createStorage(UPLOADS_DIR),
+  fileFilter: documentFileFilter,
+  limits: { fileSize: maxFileSize },
+});
+
 const uploadMediaVideo = multer({
   storage: createStorage(MEDIA_DIR),
   fileFilter: videoFileFilter,
   limits: { fileSize: maxVideoFileSize },
 });
 
+upload.uploadLessonDocument = uploadLessonDocument;
 upload.uploadMediaVideo = uploadMediaVideo;
 upload.MEDIA_DIR = MEDIA_DIR;
 upload.UPLOADS_DIR = UPLOADS_DIR;
+upload.DOCUMENT_EXTENSIONS = DOCUMENT_EXTENSIONS;
 
 module.exports = upload;

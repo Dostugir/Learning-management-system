@@ -21,6 +21,7 @@ import API from '../api/axios';
 import { useAuth } from '../context/AuthContext';
 import LoadingSpinner from '../components/LoadingSpinner';
 import VideoTranscriptPlayer from '../components/VideoTranscriptPlayer';
+import LessonDocumentViewer from '../components/LessonDocumentViewer';
 import LessonEditorModal from '../components/LessonEditorModal';
 import LockedLectureCard from '../components/LockedLectureCard';
 import toast from 'react-hot-toast';
@@ -37,6 +38,7 @@ import {
   HiOutlinePaperAirplane,
   HiOutlineBadgeCheck,
   HiOutlineClipboardCheck,
+  HiOutlineEyeOff,
 } from 'react-icons/hi';
 
 const LearningPage = () => {
@@ -56,6 +58,14 @@ const LearningPage = () => {
 
   // Focus Theme: 'paper' (light editorial) or 'dark' (cinema focus)
   const [focusTheme, setFocusTheme] = useState('paper');
+  const [theaterMode, setTheaterMode] = useState(false);
+  const [transcriptSlot, setTranscriptSlot] = useState(null);
+  const [transcriptState, setTranscriptState] = useState({
+    hasTranscript: false,
+    placement: 'side',
+    inSidebar: false,
+  });
+  const [transcriptCommand, setTranscriptCommand] = useState(null);
   const [activeDockTab, setActiveDockTab] = useState('summary');
 
   // AI Lesson Summary
@@ -226,6 +236,20 @@ const LearningPage = () => {
     }
   };
 
+  const handleTranscriptStateChange = useCallback((next) => {
+    setTranscriptState((prev) =>
+      prev.hasTranscript === next.hasTranscript &&
+      prev.placement === next.placement &&
+      prev.inSidebar === next.inSidebar
+        ? prev
+        : next
+    );
+  }, []);
+
+  const issueTranscriptPlacement = useCallback((placement) => {
+    setTranscriptCommand({ placement, seq: Date.now() });
+  }, []);
+
   if (loading) return <LoadingSpinner text="Entering courseware workspace..." />;
 
   if (!course) {
@@ -252,6 +276,17 @@ const LearningPage = () => {
     (course?.modules || []).find((m) =>
       (m.lessons || []).some((l) => l._id === currentLesson?._id)
     )?._id || null;
+  const hasVideoUnit = Boolean(
+    currentLesson &&
+      !currentLesson.locked &&
+      (currentLesson.contentType === 'video' ||
+        currentLesson.protectedVideo ||
+        /^(\/media\/|https?:\/\/(www\.)?(youtube\.com|youtu\.be))/i.test(
+          String(currentLesson.contentUrl || currentLesson.videoUrl || '')
+        ))
+  );
+  const effectiveTheater = theaterMode && hasVideoUnit;
+  const transcriptInSidebar = Boolean(!currentLesson?.locked && transcriptState.inSidebar && !effectiveTheater);
 
   return (
     <div
@@ -339,11 +374,11 @@ const LearningPage = () => {
       </div>
 
       {/* Main Split Workspace */}
-      <div className="flex-1 flex flex-col lg:flex-row">
+      <div className={`flex-1 flex flex-col ${effectiveTheater ? '' : 'lg:flex-row'}`}>
         {/* Left/Center Content Column */}
         <div className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto">
           {currentLesson ? (
-            <div className="max-w-5xl mx-auto space-y-6">
+            <div className={`mx-auto space-y-6 transition-all duration-200 ${effectiveTheater ? 'max-w-[1600px]' : 'max-w-5xl'}`}>
               {/* Lesson Card */}
               <div
                 className={`rounded-2xl border p-6 sm:p-8 shadow-card ${
@@ -363,6 +398,36 @@ const LearningPage = () => {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
+                    {transcriptState.hasTranscript && !currentLesson.locked && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          issueTranscriptPlacement(
+                            transcriptState.placement === 'off' ? 'side' : 'off'
+                          )
+                        }
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border font-bold text-xs shadow-sm transition ${
+                          transcriptState.placement !== 'off'
+                            ? isDark
+                              ? 'bg-slate-800 border-slate-700 text-slate-100 hover:bg-slate-700'
+                              : 'bg-surface-canvas border-surface-border text-dark-800 hover:bg-surface-sand'
+                            : 'bg-primary-600 border-primary-600 text-white hover:bg-primary-700'
+                        }`}
+                      >
+                        {transcriptState.placement !== 'off' ? (
+                          <>
+                            <HiOutlineEyeOff className="w-4 h-4" />
+                            <span>Hide Transcript</span>
+                          </>
+                        ) : (
+                          <>
+                            <HiOutlineDocumentText className="w-4 h-4" />
+                            <span>Show Transcript</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+
                     {canManageCourse && (
                       <button
                         type="button"
@@ -385,7 +450,7 @@ const LearningPage = () => {
                   </div>
                 </div>
 
-                {/* Video & Synchronized Line-by-Line Transcript Player */}
+                {/* Video, Transcript & Inline Document/PDF/HTML Viewer */}
                 {currentLesson.locked ? (
                   <LockedLectureCard
                     lesson={currentLesson}
@@ -393,7 +458,17 @@ const LearningPage = () => {
                     onReleased={() => fetchClassroomData(currentLesson._id)}
                   />
                 ) : (
-                  <VideoTranscriptPlayer lesson={currentLesson} isDark={isDark} />
+                  <>
+                    <VideoTranscriptPlayer
+                      lesson={currentLesson}
+                      isDark={isDark}
+                      onTheaterChange={setTheaterMode}
+                      transcriptSidebarTarget={transcriptSlot}
+                      transcriptCommand={transcriptCommand}
+                      onTranscriptStateChange={handleTranscriptStateChange}
+                    />
+                    <LessonDocumentViewer lesson={currentLesson} isDark={isDark} />
+                  </>
                 )}
 
                 {/* Lesson Info Card */}
@@ -653,27 +728,55 @@ const LearningPage = () => {
           )}
         </div>
 
-        {/* Right Courseware Outline Sidebar */}
+        {/* Right Sidebar: Shows Transcript when open (hiding Courseware Outline), or Courseware Outline otherwise */}
         <aside
-          className={`w-full lg:w-80 xl:w-96 border-t lg:border-t-0 lg:border-l p-5 overflow-y-auto ${
-            isDark ? 'bg-[#081012] border-slate-800' : 'bg-white border-surface-border'
-          }`}
+          className={`overflow-y-auto ${
+            effectiveTheater
+              ? 'w-full border-t'
+              : 'w-full lg:w-80 xl:w-96 border-t lg:border-t-0 lg:border-l lg:sticky lg:top-0 lg:h-[calc(100vh-64px)]'
+          } ${isDark ? 'bg-[#081012] border-slate-800' : 'bg-white border-surface-border'}`}
         >
-          <div className="flex items-center justify-between gap-2 mb-4">
-            <h3 className="text-xs font-bold uppercase tracking-wider opacity-70">
-              Courseware Outline
-            </h3>
-            {canManageCourse && (
-              <Link
-                to={`/edit-course/${course._id}`}
-                className="text-[11px] font-bold text-primary-600 hover:underline"
-              >
-                + Edit Modules
-              </Link>
-            )}
-          </div>
+          <div
+            ref={setTranscriptSlot}
+            className={transcriptInSidebar ? 'h-full p-4' : 'hidden'}
+          />
 
-          <div className="space-y-3">
+          {!transcriptInSidebar && (
+            <div className="p-5">
+              <div className="flex items-center justify-between gap-2 mb-4">
+                <h3 className="text-xs font-bold uppercase tracking-wider opacity-70">
+                  Courseware Outline
+                </h3>
+                <div className="flex items-center gap-2">
+                  {transcriptState.hasTranscript && !currentLesson?.locked && (
+                    <button
+                      type="button"
+                      onClick={() => issueTranscriptPlacement('side')}
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-primary-600 hover:underline"
+                      title="Open Transcript in this sidebar"
+                    >
+                      <HiOutlineDocumentText className="w-3.5 h-3.5" />
+                      <span>Transcript</span>
+                    </button>
+                  )}
+                  {canManageCourse && (
+                    <Link
+                      to={`/edit-course/${course._id}`}
+                      className="text-[11px] font-bold text-primary-600 hover:underline"
+                    >
+                      + Edit Modules
+                    </Link>
+                  )}
+                </div>
+              </div>
+
+              <div
+                className={
+                  effectiveTheater
+                    ? 'grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3'
+                    : 'space-y-3'
+                }
+              >
             {course.modules?.map((mod, modIdx) => (
               <div
                 key={mod._id}
@@ -776,6 +879,8 @@ const LearningPage = () => {
                   );
                 })}
               </div>
+            </div>
+          )}
             </div>
           )}
         </aside>

@@ -25,6 +25,8 @@ const {
   deleteLesson,
   guardVideoUpload,
   uploadLessonMediaVideo,
+  uploadLessonDocument,
+  previewLessonDocument,
 } = require('../controllers/courseController');
 const { protect, authorize, optionalProtect } = require('../middleware/auth');
 const upload = require('../middleware/upload');
@@ -41,11 +43,24 @@ const handleVideoMulter = (req, res, next) => {
   });
 };
 
+const handleDocumentMulter = (req, res, next) => {
+  upload.uploadLessonDocument.single('document')(req, res, (err) => {
+    if (err) {
+      return res.status(400).json({
+        success: false,
+        message: err.message || 'Document upload failed.',
+      });
+    }
+    next();
+  });
+};
+
 // Public endpoints
 router.get('/', getAllCourses);
+router.get('/media/preview-document', optionalProtect, previewLessonDocument);
 router.get('/:id', optionalProtect, getCourseById);
 
-// Media upload endpoint (saves raw video inside `backend/media/`)
+// Media upload endpoints (raw video -> `backend/media/`, docs/pdf/html -> `backend/uploads/`)
 router.post(
   '/media/upload-video',
   protect,
@@ -53,6 +68,14 @@ router.post(
   guardVideoUpload,
   handleVideoMulter,
   uploadLessonMediaVideo
+);
+router.post(
+  '/media/upload-document',
+  protect,
+  authorize('instructor', 'admin'),
+  guardVideoUpload,
+  handleDocumentMulter,
+  uploadLessonDocument
 );
 
 // Instructor-specific course endpoints

@@ -78,7 +78,13 @@ app.use((req, res, next) => {
 /* ------------------------------------------------------------
  * Security and Utility Middlewares
  * ------------------------------------------------------------ */
-app.use(helmet({ crossOriginResourcePolicy: false })); // Allow serving uploaded assets
+app.use(
+  helmet({
+    crossOriginResourcePolicy: false,
+    frameguard: false,
+    contentSecurityPolicy: false,
+  })
+); // Allow serving & framing uploaded lesson assets (PDF, Docs, HTML) across origins
 app.use(
   cors({
     origin: corsOrigin,
@@ -97,7 +103,14 @@ if (process.env.NODE_ENV === 'development') {
 // protection is on, every byte-range request needs a short-lived signed token.
 const { mediaGuard } = require('./controllers/mediaController');
 const { apiLimiter, aiLimiter } = require('./middleware/rateLimiters');
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+app.use(
+  '/uploads',
+  (req, res, next) => {
+    res.setHeader('Content-Disposition', 'inline');
+    next();
+  },
+  express.static(path.join(__dirname, 'uploads'))
+);
 app.use('/media', mediaGuard, express.static(path.join(__dirname, 'media'), { acceptRanges: true }));
 
 // Global API rate limit

@@ -1,36 +1,32 @@
 /**
  * ============================================================
- * SmartLearn LMS - Protected, transcript-synchronised lecture player
+ * SmartLearn Personal Player - Standard Video & Transcript Player
  * ============================================================
  *
- * Playback
- *  • Local lecture videos stream through short-lived signed URLs from
- *    /api/media (refreshed automatically before they expire)
- *  • Speed control, ±10 s skip and keyboard shortcuts (Space/K, J, L, C, F)
- *
- * Protection (deterrents — browsers cannot fully block OS screen capture)
- *  • No download button, no picture-in-picture, no right-click menu
- *  • Moving watermark with the viewer's name, email and ID
- *  • Pauses and blurs when the tab or window loses focus
- *  • Blanks the frame and logs PrintScreen / capture shortcuts
- *
- * Transcript
- *  • Lines view: time-coded cues, active line highlighted and kept centred
- *  • Reading view: cues grouped into speaker paragraphs, active words highlighted
- *  • Speaker labels, line breaks, bold / italic / underline, [sound cues]
- *  • Search with match highlighting; click anything to seek
+ * Clean, standard web video player UI inside the frame:
+ *   • Bottom control bar: Seekbar, Play/Pause, ±Skip, Volume + slider, Time,
+ *     CC toggle, Right-Side Transcript Overlay toggle, Settings gear, Theater, Fullscreen
+ *   • Unified Settings popover: Quality, Playback Speed, Subtitles/CC,
+ *     Transcript Layout & Transparency Strength, Skip Step, Loop, Line-by-line
+ *   • Synced right-side transcript (Side Panel or Transparent Overlay on Video)
+ *     with timestamps removed and user settings persisted in localStorage
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
-  HiOutlinePlay,
-  HiOutlinePause,
-  HiOutlineRefresh,
-  HiOutlineChevronLeft,
-  HiOutlineChevronRight,
-  HiOutlineSearch,
+  HiPlay,
+  HiPause,
   HiOutlineLockClosed,
   HiOutlineShieldCheck,
+  HiOutlineCog,
+  HiOutlineVolumeUp,
+  HiOutlineVolumeOff,
+  HiOutlineArrowsExpand,
+  HiOutlineDocumentText,
+  HiOutlineDesktopComputer,
+  HiOutlineRewind,
+  HiOutlineFastForward,
 } from 'react-icons/hi';
 import API from '../api/axios';
 import {
@@ -40,12 +36,43 @@ import {
   formatCueTime,
   parseTranscriptClient,
   normalizeStoredCues,
-  formatCueSegments,
   cuePlainText,
   groupCuesIntoParagraphs,
 } from '../utils/mediaTranscript';
+import TranscriptPanel, { CueText } from './player/TranscriptPanel';
+import PlayerSettingsMenu from './player/PlayerSettingsMenu';
 
-const SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2];
+const PREFS_STORAGE_KEY = 'smartlearn_personal_player_v1';
+
+const DEFAULT_PREFS = {
+  speed: 1,
+  quality: 'auto',
+  volume: 1,
+  muted: false,
+  showCaptions: true,
+  captionSize: 'md',
+  captionBgOpacity: 80,
+  transcriptPlacement: 'side', // 'side' | 'overlay' | 'off'
+  transcriptTransparency: 45, // 0..95
+  transcriptFontSize: 'md',
+  transcriptView: 'lines', // 'lines' | 'reading'
+  autoScroll: true,
+  stepByLine: false,
+  loop: false,
+  skipSeconds: 10,
+  theater: false,
+};
+
+const loadStoredPrefs = () => {
+  try {
+    const raw = localStorage.getItem(PREFS_STORAGE_KEY);
+    if (!raw) return DEFAULT_PREFS;
+    const parsed = JSON.parse(raw);
+    return { ...DEFAULT_PREFS, ...(parsed && typeof parsed === 'object' ? parsed : {}) };
+  } catch {
+    return DEFAULT_PREFS;
+  }
+};
 
 const getEmbedVideoUrl = (url = '') => {
   if (!url) return '';
@@ -60,58 +87,31 @@ const getEmbedVideoUrl = (url = '') => {
   return url;
 };
 
-/* ---------------------------------------------------------------- text rendering */
-const Highlight = ({ text, query }) => {
-  if (!query) return text;
-  const q = query.toLowerCase();
-  const parts = [];
-  let i = 0;
-  const lower = text.toLowerCase();
-  while (i < text.length) {
-    const hit = lower.indexOf(q, i);
-    if (hit === -1) {
-      parts.push(text.slice(i));
-      break;
-    }
-    if (hit > i) parts.push(text.slice(i, hit));
-    parts.push(
-      <mark key={hit} className="bg-amber-200 text-inherit rounded px-0.5">
-        {text.slice(hit, hit + q.length)}
-      </mark>
-    );
-    i = hit + q.length;
-  }
-  return parts;
-};
-
-/** Renders a cue's safe segments (bold / italic / underline / sound cues / line breaks). */
-const CueText = ({ text, query = '' }) =>
-  formatCueSegments(text).map((seg, i) => {
-    if (seg.br) return <br key={i} />;
-    const cls = [
-      seg.bold ? 'font-bold' : '',
-      seg.italic ? 'italic' : '',
-      seg.underline ? 'underline' : '',
-      seg.sound ? 'italic opacity-60 text-[0.92em]' : '',
-    ]
-      .filter(Boolean)
-      .join(' ');
-    return (
-      <span key={i} className={cls || undefined}>
-        <Highlight text={seg.text} query={query} />
-      </span>
-    );
-  });
-
 /* ---------------------------------------------------------------- signed source */
 const useLectureSource = (lesson, rawPath) => {
-  const [state, setState] = useState({ url: '', loading: false, error: '', protection: null, watermark: '', expiresAt: null });
+  const [state, setState] = useState({
+    url: '',
+    loading: false,
+    error: '',
+    protection: null,
+    watermark: '',
+    expiresAt: null,
+    qualities: null,
+  });
   const isYT = isYouTubeUrl(rawPath);
   const needsSigning = !isYT && (lesson?.protectedVideo || isLocalMediaPath(rawPath));
 
   const fetchSource = useCallback(async () => {
     if (!needsSigning) {
-      setState({ url: rawPath ? resolveMediaUrl(rawPath) : '', loading: false, error: '', protection: null, watermark: '', expiresAt: null });
+      setState({
+        url: rawPath ? resolveMediaUrl(rawPath) : '',
+        loading: false,
+        error: '',
+        protection: null,
+        watermark: '',
+        expiresAt: null,
+        qualities: lesson?.qualitySources || null,
+      });
       return null;
     }
     if (!localStorage.getItem('smartlearn_token')) {
@@ -130,6 +130,7 @@ const useLectureSource = (lesson, rawPath) => {
         protection: data.protection || null,
         watermark: data.watermark || '',
         expiresAt: data.expiresAt ? new Date(data.expiresAt).getTime() : null,
+        qualities: data.qualities || lesson?.qualitySources || null,
       };
       setState(next);
       return next;
@@ -142,7 +143,7 @@ const useLectureSource = (lesson, rawPath) => {
       }));
       return null;
     }
-  }, [lesson?._id, lesson?.protectedVideo, rawPath, needsSigning]);
+  }, [lesson?._id, lesson?.protectedVideo, lesson?.qualitySources, rawPath, needsSigning]);
 
   useEffect(() => {
     fetchSource();
@@ -152,30 +153,83 @@ const useLectureSource = (lesson, rawPath) => {
 };
 
 /* ================================================================= component */
-const VideoTranscriptPlayer = ({ lesson, isDark = false }) => {
+const VideoTranscriptPlayer = ({
+  lesson,
+  isDark = false,
+  onTheaterChange,
+  transcriptSidebarTarget = null,
+  transcriptCommand = null,
+  onTranscriptStateChange,
+}) => {
   const videoRef = useRef(null);
   const frameRef = useRef(null);
-  const listContainerRef = useRef(null);
-  const activeItemRef = useRef(null);
+  const seekBarRef = useRef(null);
+  const hideTimerRef = useRef(null);
   const pauseTargetRef = useRef(null);
   const resumeRef = useRef(null);
+  const isDraggingSeekRef = useRef(false);
 
+  const [prefs, setPrefs] = useState(loadStoredPrefs);
   const [currentTime, setCurrentTime] = useState(0);
   const [videoDurationSec, setVideoDurationSec] = useState(0);
+  const [bufferedEnd, setBufferedEnd] = useState(0);
+  const [nativeHeight, setNativeHeight] = useState(0);
+  const [nativeResolution, setNativeResolution] = useState('');
   const [isPlaying, setIsPlaying] = useState(false);
-  const [autoScroll, setAutoScroll] = useState(true);
-  const [showCaptions, setShowCaptions] = useState(true);
-  const [stepByLine, setStepByLine] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [controlsVisible, setControlsVisible] = useState(true);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [volumeOpen, setVolumeOpen] = useState(false);
+  const [hoverSeek, setHoverSeek] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [view, setView] = useState('lines');
-  const [speed, setSpeed] = useState(1);
-  const [shield, setShield] = useState(''); // '', 'blur', 'blank'
+  const [shield, setShield] = useState('');
+  const [statusFlash, setStatusFlash] = useState('');
 
-  const rawPath = lesson?.contentUrl || lesson?.videoUrl || '';
+  const rawCandidate = lesson?.contentUrl || lesson?.videoUrl || '';
+  const isNonVideoMaterial =
+    ['pdf', 'document', 'html'].includes(lesson?.contentType) ||
+    rawCandidate.startsWith('/uploads/') ||
+    /\.(pdf|html?|docx?|pptx?|xlsx?|odt|odp|ods|txt|md|markdown|csv|rtf|json)(?:[?#].*)?$/i.test(
+      rawCandidate
+    );
+  const rawPath = isNonVideoMaterial && !lesson?.protectedVideo ? '' : rawCandidate;
   const source = useLectureSource(lesson, rawPath);
-  const mediaUrl = source.url;
   const isYT = isYouTubeUrl(rawPath);
   const protection = source.protection;
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [prefs]);
+
+  useEffect(() => {
+    onTheaterChange?.(Boolean(prefs.theater));
+  }, [prefs.theater, onTheaterChange]);
+
+  const updatePref = useCallback((key, value) => {
+    setPrefs((prev) => ({ ...prev, [key]: value }));
+  }, []);
+
+  const flashNotice = useCallback((text) => {
+    setStatusFlash(text);
+  }, []);
+
+  const toggleTheater = useCallback(() => {
+    setPrefs((prev) => {
+      const next = !prev.theater;
+      flashNotice(next ? 'Theater Mode ON' : 'Default View');
+      return { ...prev, theater: next };
+    });
+  }, [flashNotice]);
+
+  useEffect(() => {
+    if (!statusFlash) return undefined;
+    const t = setTimeout(() => setStatusFlash(''), 1600);
+    return () => clearTimeout(t);
+  }, [statusFlash]);
 
   const report = useCallback(
     (event, detail = '') => {
@@ -185,15 +239,70 @@ const VideoTranscriptPlayer = ({ lesson, isDark = false }) => {
     [lesson?._id, source.needsSigning]
   );
 
-  // Reset player state when the lesson changes
   useEffect(() => {
     setCurrentTime(0);
     setVideoDurationSec(0);
+    setBufferedEnd(0);
+    setNativeHeight(0);
+    setNativeResolution('');
     setIsPlaying(false);
+    setSettingsOpen(false);
     pauseTargetRef.current = null;
     setSearchQuery('');
     setShield('');
   }, [lesson?._id]);
+
+  /* ---------- stream qualities */
+  const variantSources = source.qualities && typeof source.qualities === 'object' ? source.qualities : null;
+
+  const qualities = useMemo(() => {
+    const autoLabel = nativeHeight ? `Auto (${nativeHeight}p)` : 'Auto';
+    const opts = [
+      {
+        id: 'auto',
+        label: autoLabel,
+        shortLabel: nativeHeight ? `${nativeHeight}p` : 'Auto',
+        badge: 'AUTO',
+        sublabel: 'Original stream quality',
+        url: source.url,
+      },
+    ];
+    const presets = [
+      { id: '1080p', label: '1080p', shortLabel: '1080p', badge: 'HD' },
+      { id: '720p', label: '720p', shortLabel: '720p', badge: 'HD' },
+      { id: '480p', label: '480p', shortLabel: '480p', badge: 'SD' },
+      { id: '360p', label: '360p', shortLabel: '360p', badge: 'LITE' },
+    ];
+    presets.forEach((p) => {
+      const explicitUrl = variantSources?.[p.id];
+      opts.push({
+        ...p,
+        url: explicitUrl ? resolveMediaUrl(explicitUrl) : null,
+        sublabel: explicitUrl
+          ? 'Dedicated stream'
+          : p.id === '480p' || p.id === '360p'
+          ? 'Data saver buffer'
+          : 'High pre-buffer',
+      });
+    });
+    return opts;
+  }, [nativeHeight, source.url, variantSources]);
+
+  const activeQualityOption = qualities.find((q) => q.id === prefs.quality) || qualities[0];
+  const mediaUrl = activeQualityOption?.url || source.url;
+
+  const handleSelectQuality = useCallback(
+    (qualityId) => {
+      const target = qualities.find((q) => q.id === qualityId);
+      if (target?.url && target.url !== mediaUrl && videoRef.current) {
+        const v = videoRef.current;
+        resumeRef.current = { time: v.currentTime || currentTime, play: !v.paused };
+      }
+      updatePref('quality', qualityId);
+      flashNotice(`Quality: ${qualityId === 'auto' ? 'Auto' : qualityId}`);
+    },
+    [qualities, mediaUrl, currentTime, updatePref, flashNotice]
+  );
 
   /* ---------- cues */
   const cues = useMemo(() => {
@@ -203,7 +312,6 @@ const VideoTranscriptPlayer = ({ lesson, isDark = false }) => {
       return parseTranscriptClient(lesson.transcriptText, videoDurationSec || Number(lesson?.duration || 10) * 60);
     }
     if (stored.length > 0) {
-      // Re-parse raw VTT/SRT client-side when available so speakers & emphasis survive
       if (lesson?.transcriptText && hasExplicitTiming) {
         const parsed = parseTranscriptClient(lesson.transcriptText, videoDurationSec);
         if (parsed.length) return parsed;
@@ -222,36 +330,33 @@ const VideoTranscriptPlayer = ({ lesson, isDark = false }) => {
   }, [cues, currentTime]);
   const activeCue = activeIndex >= 0 ? cues[activeIndex] : null;
 
-  const query = searchQuery.trim();
-  const filteredCues = useMemo(() => {
-    if (!query) return cues;
-    const q = query.toLowerCase();
-    return cues.filter((c) => cuePlainText(c.text).toLowerCase().includes(q) || c.speaker?.toLowerCase().includes(q));
-  }, [cues, query]);
   const paragraphs = useMemo(() => groupCuesIntoParagraphs(cues), [cues]);
   const hasSpeakers = cues.some((c) => c.speaker);
 
-  // Keep the active line / sentence centred in the transcript panel
-  useEffect(() => {
-    if (!autoScroll || !listContainerRef.current || !activeItemRef.current) return;
-    const container = listContainerRef.current;
-    const el = activeItemRef.current;
-    const targetTop = el.offsetTop - container.clientHeight / 2 + el.clientHeight / 2;
-    container.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
-  }, [activeIndex, autoScroll, view]);
+  const hoverCue = useMemo(() => {
+    if (!hoverSeek || cues.length === 0) return null;
+    return cues.find((c) => hoverSeek.time >= c.start && hoverSeek.time < c.end) || null;
+  }, [hoverSeek, cues]);
 
-  /* ---------- playback helpers */
-  const seekTo = (t, play = true) => {
-    if (!videoRef.current) return;
-    videoRef.current.currentTime = Math.max(0, t + 0.01);
-    if (play) videoRef.current.play().catch(() => {});
-  };
+  /* ---------- playback & volume sync */
+  const seekTo = useCallback((t, play = true) => {
+    const v = videoRef.current;
+    if (!v) return;
+    const maxD = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : Number.MAX_SAFE_INTEGER;
+    const nextTime = Math.min(maxD, Math.max(0, t));
+    v.currentTime = nextTime;
+    setCurrentTime(nextTime);
+    if (play) v.play().catch(() => {});
+  }, []);
 
-  const playCueIndex = (idx) => {
-    if (idx < 0 || idx >= cues.length || !videoRef.current) return;
-    pauseTargetRef.current = stepByLine ? cues[idx].end : null;
-    seekTo(cues[idx].start);
-  };
+  const playCueIndex = useCallback(
+    (idx) => {
+      if (idx < 0 || idx >= cues.length || !videoRef.current) return;
+      pauseTargetRef.current = prefs.stepByLine ? cues[idx].end : null;
+      seekTo(cues[idx].start + 0.01, true);
+    },
+    [cues, prefs.stepByLine, seekTo]
+  );
 
   const togglePlay = useCallback(() => {
     const v = videoRef.current;
@@ -262,26 +367,44 @@ const VideoTranscriptPlayer = ({ lesson, isDark = false }) => {
       return;
     }
     const idx = activeIndex >= 0 ? activeIndex : 0;
-    pauseTargetRef.current = stepByLine && cues[idx] ? cues[idx].end : null;
+    pauseTargetRef.current = prefs.stepByLine && cues[idx] ? cues[idx].end : null;
     setShield('');
     v.play().catch(() => {});
-  }, [activeIndex, cues, stepByLine]);
+  }, [activeIndex, cues, prefs.stepByLine]);
+
+  const handleToggleStepByLine = useCallback(() => {
+    pauseTargetRef.current = null;
+    setPrefs((p) => {
+      const next = !p.stepByLine;
+      flashNotice(`Line-by-line ${next ? 'ON' : 'OFF'}`);
+      return { ...p, stepByLine: next };
+    });
+  }, [flashNotice]);
+
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    v.playbackRate = Number(prefs.speed) || 1;
+    v.volume = Math.min(1, Math.max(0, Number(prefs.volume ?? 1)));
+    v.muted = Boolean(prefs.muted);
+    v.loop = Boolean(prefs.loop);
+  }, [prefs.speed, prefs.volume, prefs.muted, prefs.loop, mediaUrl]);
 
   const handleTimeUpdate = () => {
     const v = videoRef.current;
     if (!v) return;
-    setCurrentTime(v.currentTime || 0);
-    if (stepByLine && pauseTargetRef.current !== null && v.currentTime >= pauseTargetRef.current) {
+    const t = v.currentTime || 0;
+    setCurrentTime(t);
+    if (v.buffered && v.buffered.length > 0) {
+      setBufferedEnd(v.buffered.end(v.buffered.length - 1));
+    }
+    if (prefs.stepByLine && pauseTargetRef.current !== null && t >= pauseTargetRef.current) {
       v.pause();
       pauseTargetRef.current = null;
     }
   };
 
-  useEffect(() => {
-    if (videoRef.current) videoRef.current.playbackRate = speed;
-  }, [speed, mediaUrl]);
-
-  /* ---------- signed URL refresh (before expiry, keeping position) */
+  /* ---------- signed URL refresh */
   useEffect(() => {
     if (!source.needsSigning || !source.expiresAt) return undefined;
     const wait = Math.max(15000, source.expiresAt - Date.now() - 60000);
@@ -297,7 +420,14 @@ const VideoTranscriptPlayer = ({ lesson, isDark = false }) => {
     const v = videoRef.current;
     if (!v) return;
     if (v.duration && Number.isFinite(v.duration)) setVideoDurationSec(v.duration);
-    v.playbackRate = speed;
+    if (v.videoHeight) {
+      setNativeHeight(v.videoHeight);
+      setNativeResolution(`${v.videoWidth}×${v.videoHeight} (${v.videoHeight}p)`);
+    }
+    v.playbackRate = Number(prefs.speed) || 1;
+    v.volume = Math.min(1, Math.max(0, Number(prefs.volume ?? 1)));
+    v.muted = Boolean(prefs.muted);
+    v.loop = Boolean(prefs.loop);
     if (resumeRef.current) {
       v.currentTime = resumeRef.current.time;
       if (resumeRef.current.play) v.play().catch(() => {});
@@ -306,12 +436,93 @@ const VideoTranscriptPlayer = ({ lesson, isDark = false }) => {
   };
 
   const handleVideoError = () => {
-    // Expired / revoked link: fetch a fresh one once and resume
     if (!source.needsSigning || source.loading) return;
     const v = videoRef.current;
     resumeRef.current = { time: v?.currentTime || currentTime, play: isPlaying };
     source.refresh();
   };
+
+  /* ---------- auto-hide HUD timer */
+  const bumpControls = useCallback(() => {
+    setControlsVisible(true);
+    if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+    if (!isPlaying || settingsOpen || isDraggingSeekRef.current) return;
+    hideTimerRef.current = setTimeout(() => {
+      setControlsVisible(false);
+    }, 2600);
+  }, [isPlaying, settingsOpen]);
+
+  useEffect(() => {
+    bumpControls();
+    return () => {
+      if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+    };
+  }, [isPlaying, settingsOpen, bumpControls]);
+
+  /* ---------- fullscreen */
+  useEffect(() => {
+    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFs);
+    return () => document.removeEventListener('fullscreenchange', onFs);
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+    } else {
+      frameRef.current?.requestFullscreen?.().catch(() => {});
+    }
+  }, []);
+
+  /* ---------- seek bar pointer scrubbing */
+  const resolveSeekFromClientX = useCallback(
+    (clientX) => {
+      const bar = seekBarRef.current;
+      if (!bar || !videoDurationSec) return null;
+      const rect = bar.getBoundingClientRect();
+      const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / Math.max(1, rect.width)));
+      return {
+        ratio,
+        time: ratio * videoDurationSec,
+        xPct: Math.min(94, Math.max(6, ratio * 100)),
+      };
+    },
+    [videoDurationSec]
+  );
+
+  const handleSeekPointerDown = (e) => {
+    e.stopPropagation();
+    const pos = resolveSeekFromClientX(e.clientX);
+    if (!pos || !videoRef.current) return;
+    isDraggingSeekRef.current = true;
+    pauseTargetRef.current = null;
+    videoRef.current.currentTime = pos.time;
+    setCurrentTime(pos.time);
+    setHoverSeek(pos);
+  };
+
+  useEffect(() => {
+    const onMove = (e) => {
+      if (!isDraggingSeekRef.current) return;
+      const pos = resolveSeekFromClientX(e.clientX);
+      if (!pos || !videoRef.current) return;
+      videoRef.current.currentTime = pos.time;
+      setCurrentTime(pos.time);
+      setHoverSeek(pos);
+    };
+    const onUp = () => {
+      if (isDraggingSeekRef.current) {
+        isDraggingSeekRef.current = false;
+        bumpControls();
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+  }, [resolveSeekFromClientX, bumpControls]);
 
   /* ---------- protection deterrents */
   const protectedMode = source.needsSigning && !isYT;
@@ -364,10 +575,75 @@ const VideoTranscriptPlayer = ({ lesson, isDark = false }) => {
     };
   }, [protectedMode, protection?.pauseOnTabSwitch, report]);
 
-  /* ---------- keyboard shortcuts (when the player area has focus) */
+  /* ---------- transcript right-side / overlay logic */
+  const toggleRightTranscriptOverlay = useCallback(() => {
+    if (cues.length === 0) return;
+    setPrefs((prev) => {
+      let next;
+      if (isFullscreen) {
+        next = prev.transcriptPlacement === 'off' ? 'overlay' : 'off';
+      } else {
+        next = prev.transcriptPlacement === 'overlay' ? 'side' : 'overlay';
+      }
+      flashNotice(
+        next === 'overlay'
+          ? 'Transcript Overlay'
+          : next === 'off'
+          ? 'Transcript Off'
+          : 'Transcript Side'
+      );
+      return { ...prev, transcriptPlacement: next };
+    });
+  }, [cues.length, isFullscreen, flashNotice]);
+
+  const showOverlayTranscript =
+    !isYT &&
+    cues.length > 0 &&
+    !shield &&
+    (prefs.transcriptPlacement === 'overlay' ||
+      (isFullscreen && prefs.transcriptPlacement !== 'off'));
+
+  const renderSideInSidebar = Boolean(
+    transcriptSidebarTarget &&
+      cues.length > 0 &&
+      !isFullscreen &&
+      !prefs.theater &&
+      ((isYT && prefs.transcriptPlacement !== 'off') ||
+        (!isYT && prefs.transcriptPlacement === 'side'))
+  );
+
+  const showSideTranscript = Boolean(
+    !renderSideInSidebar &&
+      cues.length > 0 &&
+      !isFullscreen &&
+      ((isYT && prefs.transcriptPlacement !== 'off') ||
+        (!isYT && prefs.transcriptPlacement === 'side'))
+  );
+
+  useEffect(() => {
+    onTranscriptStateChange?.({
+      hasTranscript: cues.length > 0,
+      placement: prefs.transcriptPlacement,
+      inSidebar: renderSideInSidebar,
+    });
+  }, [cues.length, prefs.transcriptPlacement, renderSideInSidebar, onTranscriptStateChange]);
+
+  useEffect(() => {
+    if (!transcriptCommand?.placement) return;
+    updatePref('transcriptPlacement', transcriptCommand.placement);
+    if (transcriptCommand.placement === 'off') flashNotice('Transcript Hidden');
+    else if (transcriptCommand.placement === 'side') flashNotice('Transcript Open');
+  }, [transcriptCommand, updatePref, flashNotice]);
+
+  /* ---------- keyboard shortcuts */
   const onPlayerKeyDown = (e) => {
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
     const v = videoRef.current;
+    const step = Number(prefs.skipSeconds) || 10;
+    if (e.key === 'Escape' && settingsOpen) {
+      setSettingsOpen(false);
+      return;
+    }
     if (!v) return;
     switch (e.key) {
       case ' ':
@@ -380,22 +656,49 @@ const VideoTranscriptPlayer = ({ lesson, isDark = false }) => {
       case 'J':
       case 'ArrowLeft':
         e.preventDefault();
-        seekTo(Math.max(0, v.currentTime - 10), !v.paused);
+        seekTo(v.currentTime - step, !v.paused);
+        flashNotice(`-${step}s`);
         break;
       case 'l':
       case 'L':
       case 'ArrowRight':
         e.preventDefault();
-        seekTo(v.currentTime + 10, !v.paused);
+        seekTo(v.currentTime + step, !v.paused);
+        flashNotice(`+${step}s`);
+        break;
+      case 'ArrowUp':
+        e.preventDefault();
+        setPrefs((p) => {
+          const nextVol = Math.min(1, Math.round((p.volume + 0.1) * 100) / 100);
+          return { ...p, volume: nextVol, muted: false };
+        });
+        break;
+      case 'ArrowDown':
+        e.preventDefault();
+        setPrefs((p) => {
+          const nextVol = Math.max(0, Math.round((p.volume - 0.1) * 100) / 100);
+          return { ...p, volume: nextVol, muted: nextVol === 0 };
+        });
+        break;
+      case 'm':
+      case 'M':
+        updatePref('muted', !prefs.muted);
         break;
       case 'c':
       case 'C':
-        setShowCaptions((x) => !x);
+        updatePref('showCaptions', !prefs.showCaptions);
+        break;
+      case 't':
+      case 'T':
+        toggleRightTranscriptOverlay();
+        break;
+      case 'w':
+      case 'W':
+        if (!isFullscreen) toggleTheater();
         break;
       case 'f':
       case 'F':
-        if (document.fullscreenElement) document.exitFullscreen?.();
-        else frameRef.current?.requestFullscreen?.();
+        toggleFullscreen();
         break;
       default:
     }
@@ -404,30 +707,52 @@ const VideoTranscriptPlayer = ({ lesson, isDark = false }) => {
   /* ---------- render */
   const hasVideo = Boolean(rawPath || lesson?.protectedVideo);
   if (!hasVideo && cues.length === 0) return null;
-  const panelTone = isDark ? 'bg-[#0e171b] border-slate-800 text-slate-100' : 'bg-surface-canvas border-surface-border text-dark-900';
+
   const showWatermark = protectedMode && protection?.watermark !== false && source.watermark;
+  const progressPct = videoDurationSec > 0 ? Math.min(100, (currentTime / videoDurationSec) * 100) : 0;
+  const bufferedPct = videoDurationSec > 0 ? Math.min(100, (bufferedEnd / videoDurationSec) * 100) : 0;
+
+  const captionSizeCls =
+    prefs.captionSize === 'sm'
+      ? 'text-[11px] sm:text-xs'
+      : prefs.captionSize === 'lg'
+      ? 'text-sm sm:text-base'
+      : 'text-xs sm:text-sm';
 
   return (
-    <div className="mb-6 space-y-4">
-      <div className={`grid grid-cols-1 ${cues.length > 0 ? 'lg:grid-cols-12' : ''} gap-4 items-stretch`}>
-        {/* ---------------- Video frame */}
+    <div className="mb-6 space-y-2.5">
+      <div className={`grid grid-cols-1 ${showSideTranscript ? 'lg:grid-cols-12' : ''} gap-4 items-stretch`}>
+        {/* ---------------- Video Player Frame */}
         <div
-          className={cues.length > 0 ? 'lg:col-span-8 flex flex-col gap-2.5' : 'flex flex-col gap-2.5'}
+          className={
+            showSideTranscript
+              ? `${prefs.theater ? 'lg:col-span-9' : 'lg:col-span-8'} flex flex-col gap-2`
+              : 'flex flex-col gap-2'
+          }
           tabIndex={-1}
           onKeyDown={onPlayerKeyDown}
         >
           {hasVideo && (
             <div
               ref={frameRef}
-              className={`relative aspect-video w-full rounded-xl overflow-hidden bg-black border border-surface-border shadow-sm ${
-                protectedMode ? 'protected-media' : ''
-              }`}
+              onMouseMove={bumpControls}
+              onMouseLeave={() => {
+                if (isPlaying && !settingsOpen && !isDraggingSeekRef.current) setControlsVisible(false);
+                setVolumeOpen(false);
+              }}
               onContextMenu={(e) => {
                 if (protectedMode) {
                   e.preventDefault();
                   report('context_menu');
                 }
               }}
+              className={`relative w-full bg-black overflow-hidden select-none group/player ${
+                isFullscreen
+                  ? 'h-screen w-screen rounded-none border-0'
+                  : prefs.theater
+                  ? 'aspect-video max-h-[76vh] rounded-xl border border-slate-700 shadow-2xl'
+                  : 'aspect-video rounded-xl border border-surface-border shadow-md'
+              } ${protectedMode ? 'protected-media' : ''}`}
             >
               {isYT ? (
                 <iframe
@@ -448,40 +773,367 @@ const VideoTranscriptPlayer = ({ lesson, isDark = false }) => {
               ) : mediaUrl ? (
                 <video
                   ref={videoRef}
-                  key={lesson?._id || rawPath}
-                  controls
+                  key={`${lesson?._id || rawPath}::${activeQualityOption?.url || 'src'}`}
                   playsInline
-                  preload="metadata"
+                  preload={prefs.quality === '480p' || prefs.quality === '360p' ? 'metadata' : 'auto'}
                   src={mediaUrl}
                   controlsList="nodownload noremoteplayback"
                   disablePictureInPicture
                   disableRemotePlayback
+                  onClick={() => {
+                    if (settingsOpen) {
+                      setSettingsOpen(false);
+                      return;
+                    }
+                    togglePlay();
+                  }}
+                  onDoubleClick={toggleFullscreen}
                   onLoadedMetadata={handleLoadedMetadata}
                   onTimeUpdate={handleTimeUpdate}
                   onPlay={() => {
                     setIsPlaying(true);
                     setShield('');
                   }}
-                  onPause={() => setIsPlaying(false)}
-                  onEnded={() => {
+                  onPause={() => {
                     setIsPlaying(false);
-                    pauseTargetRef.current = null;
+                    setControlsVisible(true);
+                  }}
+                  onEnded={() => {
+                    if (!prefs.loop) {
+                      setIsPlaying(false);
+                      pauseTargetRef.current = null;
+                      setControlsVisible(true);
+                    }
                   }}
                   onError={handleVideoError}
                   onDragStart={(e) => e.preventDefault()}
-                  className="w-full h-full object-contain"
+                  className="w-full h-full object-contain cursor-pointer"
                 />
               ) : (
-                <div className="w-full h-full flex items-center justify-center text-slate-300 text-sm">Preparing secure stream…</div>
+                <div className="w-full h-full flex items-center justify-center text-slate-300 text-sm">
+                  Preparing secure stream…
+                </div>
               )}
 
-              {/* Viewer watermark (deters screen recording; identifies leaks) */}
+              {/* Viewer watermark */}
               {showWatermark && (
-                <div className="pointer-events-none absolute inset-0 overflow-hidden select-none" aria-hidden="true">
+                <div className="pointer-events-none absolute inset-0 overflow-hidden z-10" aria-hidden="true">
                   <div className="watermark-drift absolute top-0 left-0 text-[11px] sm:text-xs font-semibold text-white/35 whitespace-nowrap drop-shadow">
                     {source.watermark}
                   </div>
-                  <div className="absolute bottom-14 right-3 text-[10px] text-white/25 font-mono">{source.watermark}</div>
+                  <div className="absolute bottom-16 left-3 text-[10px] text-white/25 font-mono">
+                    {source.watermark}
+                  </div>
+                </div>
+              )}
+
+              {/* Subtle Top Title Bar */}
+              {!isYT && mediaUrl && !shield && (
+                <div
+                  className={`pointer-events-none absolute inset-x-0 top-0 z-20 px-3.5 pt-2.5 pb-6 bg-gradient-to-b from-black/70 to-transparent transition-opacity duration-200 ${
+                    controlsVisible || settingsOpen ? 'opacity-100' : 'opacity-0'
+                  }`}
+                >
+                  <p
+                    className={`text-xs sm:text-sm font-semibold text-white truncate drop-shadow ${
+                      showOverlayTranscript ? 'max-w-[54%]' : ''
+                    }`}
+                  >
+                    {lesson?.title || 'Lecture Video'}
+                  </p>
+                </div>
+              )}
+
+              {/* Transient action flash badge */}
+              {statusFlash && (
+                <div className="pointer-events-none absolute top-10 left-1/2 -translate-x-1/2 z-30 px-3 py-1 rounded-full bg-black/80 text-white text-xs font-semibold border border-white/15 shadow-lg">
+                  {statusFlash}
+                </div>
+              )}
+
+              {/* Center Play Button when paused */}
+              {!isYT && mediaUrl && !isPlaying && !shield && (
+                <button
+                  type="button"
+                  onClick={togglePlay}
+                  aria-label="Play video"
+                  className="absolute inset-0 m-auto w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-primary-600/90 hover:bg-primary-500 text-white flex items-center justify-center shadow-2xl border border-white/25 transition transform hover:scale-105 z-20"
+                >
+                  <HiPlay className="w-7 h-7 sm:w-8 sm:h-8 ml-0.5" />
+                </button>
+              )}
+
+              {/* Live Caption Overlay */}
+              {!isYT && prefs.showCaptions && activeCue && !shield && (
+                <div
+                  className={`pointer-events-none absolute inset-x-4 z-20 flex justify-center transition-all duration-200 ${
+                    controlsVisible ? 'bottom-20' : 'bottom-5'
+                  } ${showOverlayTranscript ? 'sm:pr-[44%]' : ''}`}
+                >
+                  <div
+                    style={{
+                      backgroundColor: `rgba(0, 0, 0, ${Math.min(1, Math.max(0, prefs.captionBgOpacity / 100))})`,
+                    }}
+                    className={`max-w-2xl px-3.5 py-1 rounded-lg text-white text-center leading-snug shadow-lg ${captionSizeCls}`}
+                  >
+                    {activeCue.speaker && (
+                      <span className="text-amber-300 font-bold mr-1.5">{activeCue.speaker}:</span>
+                    )}
+                    <CueText text={activeCue.text} />
+                  </div>
+                </div>
+              )}
+
+              {/* Right-Side Transparent Transcript Overlay (inside video frame) */}
+              {showOverlayTranscript && (
+                <div
+                  className={`absolute top-2.5 right-2.5 z-30 w-[min(340px,74%)] sm:w-[min(340px,42%)] min-w-[215px] transition-all duration-200 ${
+                    controlsVisible || settingsOpen ? 'bottom-16' : 'bottom-3'
+                  }`}
+                >
+                  <TranscriptPanel
+                    mode="overlay"
+                    isDark={isDark}
+                    isYT={isYT}
+                    protectedMode={protectedMode}
+                    cues={cues}
+                    paragraphs={paragraphs}
+                    activeIndex={activeIndex}
+                    currentTime={currentTime}
+                    hasSpeakers={hasSpeakers}
+                    view={prefs.transcriptView}
+                    onChangeView={(v) => updatePref('transcriptView', v)}
+                    autoScroll={prefs.autoScroll}
+                    onChangeAutoScroll={(val) => updatePref('autoScroll', val)}
+                    searchQuery={searchQuery}
+                    onChangeSearchQuery={setSearchQuery}
+                    transparency={prefs.transcriptTransparency}
+                    onChangeTransparency={(val) => updatePref('transcriptTransparency', val)}
+                    fontSize={prefs.transcriptFontSize}
+                    placement={prefs.transcriptPlacement}
+                    onChangePlacement={(val) => updatePref('transcriptPlacement', val)}
+                    isFullscreen={isFullscreen}
+                    onPlayCueIndex={playCueIndex}
+                    onCloseOverlay={() => updatePref('transcriptPlacement', isFullscreen ? 'off' : 'side')}
+                  />
+                </div>
+              )}
+
+              {/* Standard In-Player Settings Menu */}
+              {!isYT && mediaUrl && !shield && settingsOpen && (
+                <div className="absolute right-3 bottom-16 top-3 flex items-end justify-end z-40 pointer-events-none">
+                  <div className="h-full flex items-end">
+                    <PlayerSettingsMenu
+                      isOpen={settingsOpen}
+                      initialTab="main"
+                      cuesCount={cues.length}
+                      prefs={prefs}
+                      qualities={qualities}
+                      nativeResolution={nativeResolution}
+                      onUpdatePref={updatePref}
+                      onSelectQuality={handleSelectQuality}
+                      onToggleStepByLine={handleToggleStepByLine}
+                      onResetPrefs={() => {
+                        setPrefs(DEFAULT_PREFS);
+                        flashNotice('Settings Reset');
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Bottom Standard Video Player Control Bar */}
+              {!isYT && mediaUrl && !shield && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  onDoubleClick={(e) => e.stopPropagation()}
+                  className={`absolute inset-x-0 bottom-0 z-30 px-3 pb-2 pt-6 bg-gradient-to-t from-black/90 via-black/55 to-transparent transition-opacity duration-200 ${
+                    controlsVisible || settingsOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                  }`}
+                >
+                  {/* Scrubbable Seek Bar */}
+                  <div
+                    ref={seekBarRef}
+                    onPointerDown={handleSeekPointerDown}
+                    onMouseMove={(e) => {
+                      const pos = resolveSeekFromClientX(e.clientX);
+                      if (pos) setHoverSeek(pos);
+                    }}
+                    onMouseLeave={() => {
+                      if (!isDraggingSeekRef.current) setHoverSeek(null);
+                    }}
+                    className="relative h-4 flex items-center cursor-pointer group/seek mb-1"
+                  >
+                    {hoverSeek && (
+                      <div
+                        style={{ left: `${hoverSeek.xPct}%` }}
+                        className="pointer-events-none -translate-x-1/2 bottom-5 absolute px-2 py-1 rounded-md bg-slate-950/95 border border-white/20 text-white text-[10px] shadow-xl whitespace-nowrap max-w-[230px]"
+                      >
+                        <div className="font-mono font-bold text-center">
+                          {formatCueTime(hoverSeek.time)}
+                        </div>
+                        {hoverCue && (
+                          <div className="text-white/80 truncate text-[9px] mt-0.5">
+                            {cuePlainText(hoverCue.text)}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="w-full h-1 group-hover/seek:h-1.5 bg-white/25 rounded-full overflow-hidden relative transition-all">
+                      <div
+                        style={{ width: `${bufferedPct}%` }}
+                        className="absolute inset-y-0 left-0 bg-white/35 rounded-full"
+                      />
+                      <div
+                        style={{ width: `${progressPct}%` }}
+                        className="absolute inset-y-0 left-0 bg-primary-400 rounded-full"
+                      />
+                    </div>
+                    <div
+                      style={{ left: `${progressPct}%` }}
+                      className="w-3 h-3 rounded-full bg-white border-2 border-primary-500 shadow -translate-x-1/2 absolute scale-0 group-hover/seek:scale-100 transition-transform"
+                    />
+                  </div>
+
+                  {/* Control Row */}
+                  <div className="flex items-center justify-between gap-2 text-white">
+                    {/* Left: Play/Pause, Skip, Volume, Clock */}
+                    <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
+                      <button
+                        type="button"
+                        onClick={togglePlay}
+                        className="p-1.5 rounded-lg hover:bg-white/15 transition"
+                        title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
+                      >
+                        {isPlaying ? <HiPause className="w-5 h-5" /> : <HiPlay className="w-5 h-5" />}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => seekTo(currentTime - prefs.skipSeconds, isPlaying)}
+                        className="p-1.5 rounded-lg hover:bg-white/15 transition hidden sm:inline-flex items-center"
+                        title={`Rewind ${prefs.skipSeconds}s (J)`}
+                      >
+                        <HiOutlineRewind className="w-4 h-4" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => seekTo(currentTime + prefs.skipSeconds, isPlaying)}
+                        className="p-1.5 rounded-lg hover:bg-white/15 transition hidden sm:inline-flex items-center"
+                        title={`Forward ${prefs.skipSeconds}s (L)`}
+                      >
+                        <HiOutlineFastForward className="w-4 h-4" />
+                      </button>
+
+                      <div
+                        className="flex items-center gap-1"
+                        onMouseEnter={() => setVolumeOpen(true)}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => updatePref('muted', !prefs.muted)}
+                          className="p-1.5 rounded-lg hover:bg-white/15 transition"
+                          title="Mute / Unmute (M)"
+                        >
+                          {prefs.muted || prefs.volume === 0 ? (
+                            <HiOutlineVolumeOff className="w-4 h-4 text-rose-300" />
+                          ) : (
+                            <HiOutlineVolumeUp className="w-4 h-4" />
+                          )}
+                        </button>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          value={prefs.muted ? 0 : prefs.volume}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            setPrefs((p) => ({ ...p, volume: val, muted: val === 0 }));
+                          }}
+                          aria-label="Volume"
+                          className={`transition-all duration-200 h-1 accent-primary-400 cursor-pointer ${
+                            volumeOpen ? 'w-14 sm:w-16 opacity-100 mr-1' : 'w-0 sm:w-12 opacity-0 sm:opacity-90'
+                          }`}
+                        />
+                      </div>
+
+                      <span className="font-mono text-[11px] text-white/90 whitespace-nowrap ml-0.5">
+                        {formatCueTime(currentTime)} / {formatCueTime(videoDurationSec)}
+                      </span>
+                    </div>
+
+                    {/* Right: CC, Transcript Overlay, Settings, Theater, Fullscreen */}
+                    <div className="flex items-center gap-1 shrink-0">
+                      {cues.length > 0 && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => updatePref('showCaptions', !prefs.showCaptions)}
+                            className={`px-2 py-0.5 rounded text-[11px] font-bold transition ${
+                              prefs.showCaptions
+                                ? 'bg-primary-600 text-white border border-primary-400'
+                                : 'text-white/80 hover:bg-white/15'
+                            }`}
+                            title="Subtitles / Captions (C)"
+                          >
+                            CC
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={toggleRightTranscriptOverlay}
+                            className={`p-1.5 rounded-lg transition ${
+                              showOverlayTranscript
+                                ? 'bg-primary-600 text-white'
+                                : 'text-white/85 hover:bg-white/15'
+                            }`}
+                            title="Right-side Transparent Transcript Overlay (T)"
+                          >
+                            <HiOutlineDocumentText className="w-4 h-4" />
+                          </button>
+                        </>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSettingsOpen((o) => !o);
+                          setControlsVisible(true);
+                        }}
+                        className={`p-1.5 rounded-lg transition ${
+                          settingsOpen ? 'bg-white/20 text-primary-300 rotate-45' : 'hover:bg-white/15'
+                        }`}
+                        title="Settings (Quality, Speed, Transcript, Captions)"
+                      >
+                        <HiOutlineCog className="w-4 h-4 transition-transform" />
+                      </button>
+
+                      {!isFullscreen && (
+                        <button
+                          type="button"
+                          onClick={toggleTheater}
+                          className={`hidden sm:inline-flex p-1.5 rounded-lg transition ${
+                            prefs.theater ? 'bg-primary-600 text-white' : 'hover:bg-white/15'
+                          }`}
+                          title={prefs.theater ? 'Exit Theater View (W)' : 'Theater View (W)'}
+                        >
+                          <HiOutlineDesktopComputer className="w-4 h-4" />
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={toggleFullscreen}
+                        className="p-1.5 rounded-lg hover:bg-white/15 transition"
+                        title="Fullscreen (F)"
+                      >
+                        <HiOutlineArrowsExpand className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -490,284 +1142,119 @@ const VideoTranscriptPlayer = ({ lesson, isDark = false }) => {
                 <button
                   type="button"
                   onClick={togglePlay}
-                  className={`absolute inset-0 flex flex-col items-center justify-center gap-2 text-white text-sm font-semibold ${
-                    shield === 'blank' ? 'bg-black' : 'bg-black/60 backdrop-blur-xl'
+                  className={`absolute inset-0 z-50 flex flex-col items-center justify-center gap-2 text-white text-sm font-semibold ${
+                    shield === 'blank' ? 'bg-black' : 'bg-black/65 backdrop-blur-xl'
                   }`}
                 >
                   <HiOutlineShieldCheck className="w-8 h-8" />
-                  <span>{shield === 'blank' ? 'Screen capture is not permitted for lecture videos.' : 'Paused while you were away.'}</span>
+                  <span>
+                    {shield === 'blank'
+                      ? 'Screen capture is not permitted for lecture videos.'
+                      : 'Paused while you were away.'}
+                  </span>
                   <span className="text-xs font-normal opacity-80">Click to resume</span>
                 </button>
-              )}
-
-              {/* Caption overlay */}
-              {!isYT && showCaptions && activeCue && !shield && (
-                <div className="pointer-events-none absolute inset-x-4 bottom-12 flex justify-center">
-                  <div className="max-w-2xl px-4 py-1.5 rounded-lg bg-black/80 text-white text-xs sm:text-sm text-center leading-snug shadow-lg">
-                    {activeCue.speaker && <span className="text-amber-300 font-bold mr-1.5">{activeCue.speaker}:</span>}
-                    <CueText text={activeCue.text} />
-                  </div>
-                </div>
               )}
             </div>
           )}
 
-          {/* ---------------- Transport */}
-          {!isYT && mediaUrl && (
-            <div className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${panelTone}`}>
-              <div className="flex flex-wrap items-center gap-1.5">
+          {/* Slim Meta Strip */}
+          {(protectedMode || (cues.length > 0 && prefs.transcriptPlacement === 'off')) && (
+            <div className="px-1 flex flex-wrap items-center justify-between gap-2 text-[11px] opacity-70">
+              {!isYT && protectedMode ? (
+                <span className="inline-flex items-center gap-1">
+                  <HiOutlineShieldCheck className="w-3.5 h-3.5" />
+                  Protected lecture · stream refreshes automatically · Space play · J/L ±{prefs.skipSeconds}s · C captions · T transcript · F fullscreen
+                </span>
+              ) : (
+                <span />
+              )}
+
+              {cues.length > 0 && prefs.transcriptPlacement === 'off' && (
                 <button
                   type="button"
-                  onClick={togglePlay}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-primary-600 hover:bg-primary-700 text-white font-bold transition"
+                  onClick={() => updatePref('transcriptPlacement', 'side')}
+                  className="text-primary-600 hover:underline font-semibold"
                 >
-                  {isPlaying ? <HiOutlinePause className="w-3.5 h-3.5" /> : <HiOutlinePlay className="w-3.5 h-3.5" />}
-                  <span>{isPlaying ? 'Pause' : 'Play'}</span>
+                  Show right transcript panel
                 </button>
-                {cues.length > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={activeIndex <= 0}
-                      onClick={() => playCueIndex(Math.max(0, activeIndex - 1))}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-current/15 font-semibold hover:bg-black/5 disabled:opacity-40"
-                    >
-                      <HiOutlineChevronLeft className="w-3.5 h-3.5" />
-                      <span>Prev line</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => playCueIndex(Math.max(0, activeIndex))}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-current/15 font-semibold hover:bg-black/5"
-                      title="Replay active line"
-                    >
-                      <HiOutlineRefresh className="w-3.5 h-3.5" />
-                      <span>Replay</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={activeIndex >= cues.length - 1}
-                      onClick={() => playCueIndex(Math.min(cues.length - 1, activeIndex + 1))}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-current/15 font-semibold hover:bg-black/5 disabled:opacity-40"
-                    >
-                      <span>Next line</span>
-                      <HiOutlineChevronRight className="w-3.5 h-3.5" />
-                    </button>
-                  </>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="flex items-center gap-1 font-semibold">
-                  <span className="opacity-70">Speed</span>
-                  <select
-                    value={speed}
-                    onChange={(e) => setSpeed(Number(e.target.value))}
-                    className={`rounded-md border px-1.5 py-0.5 text-[11px] ${isDark ? 'bg-slate-900 border-slate-700' : 'bg-white border-surface-border'}`}
-                  >
-                    {SPEEDS.map((s) => (
-                      <option key={s} value={s}>
-                        {s}×
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {cues.length > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setStepByLine((x) => !x);
-                        pauseTargetRef.current = null;
-                      }}
-                      className={`px-2.5 py-1 rounded-lg border font-bold text-[11px] transition ${
-                        stepByLine ? 'bg-amber-500 text-white border-amber-500' : 'border-current/20 opacity-80 hover:opacity-100'
-                      }`}
-                      title="Play one transcript line at a time and pause automatically"
-                    >
-                      Line-by-line {stepByLine ? 'ON' : 'OFF'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowCaptions((c) => !c)}
-                      className={`px-2.5 py-1 rounded-lg border font-bold text-[11px] transition ${
-                        showCaptions ? 'bg-primary-600 text-white border-primary-600' : 'border-current/20 opacity-75'
-                      }`}
-                      title="Captions (C)"
-                    >
-                      CC
-                    </button>
-                  </>
-                )}
-                <span className="font-mono text-[11px] opacity-75">
-                  {formatCueTime(currentTime)} / {formatCueTime(videoDurationSec)}
-                </span>
-              </div>
-              {protectedMode && (
-                <p className="w-full text-[10px] opacity-60 flex items-center gap-1">
-                  <HiOutlineShieldCheck className="w-3 h-3" />
-                  Protected lecture · streaming link expires automatically · downloading and recording are not permitted
-                  <span className="ml-auto hidden sm:inline">Shortcuts: Space play · J/L ±10s · C captions · F fullscreen</span>
-                </p>
               )}
             </div>
           )}
         </div>
 
-        {/* ---------------- Transcript panel */}
-        {cues.length > 0 && (
-          <div className={`lg:col-span-4 rounded-xl border flex flex-col overflow-hidden max-h-[440px] ${panelTone} ${protectedMode ? 'protected-media' : ''}`}>
-            <div className="px-3.5 py-2.5 border-b border-current/10 flex items-center justify-between gap-2">
-              <div>
-                <h4 className="text-xs font-bold uppercase tracking-wider">Transcript</h4>
-                <p className="text-[10px] opacity-70">
-                  {cues.length} lines{hasSpeakers ? ' · speakers labelled' : ''} · click to jump
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="flex rounded-lg border border-current/15 overflow-hidden text-[11px] font-bold">
-                  {['lines', 'reading'].map((v) => (
-                    <button
-                      key={v}
-                      type="button"
-                      onClick={() => setView(v)}
-                      className={`px-2 py-0.5 capitalize ${view === v ? 'bg-primary-600 text-white' : 'opacity-75 hover:opacity-100'}`}
-                    >
-                      {v}
-                    </button>
-                  ))}
-                </div>
-                <label className="flex items-center gap-1 text-[11px] font-semibold cursor-pointer" title="Keep the active line in view">
-                  <input
-                    type="checkbox"
-                    checked={autoScroll}
-                    onChange={(e) => setAutoScroll(e.target.checked)}
-                    className="rounded border-gray-400 text-primary-600"
-                  />
-                  <span>Sync</span>
-                </label>
-              </div>
-            </div>
-
-            <div className="p-2 border-b border-current/10 relative">
-              <HiOutlineSearch className="w-3.5 h-3.5 absolute left-4 top-4 opacity-50" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search transcript…"
-                className={`w-full pl-7 pr-2.5 py-1 text-xs rounded-lg border outline-none ${
-                  isDark ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-surface-border text-dark-800'
-                }`}
+        {/* ---------------- Docked Right-Side Transcript Panel (Modals / Theater) */}
+        {showSideTranscript && (
+          <div className={`${prefs.theater ? 'lg:col-span-3' : 'lg:col-span-4'} relative min-h-[320px] lg:min-h-0`}>
+            <div className="lg:absolute lg:inset-0 h-full">
+              <TranscriptPanel
+                mode="side"
+                isDark={isDark}
+                isYT={isYT}
+                protectedMode={protectedMode}
+                cues={cues}
+                paragraphs={paragraphs}
+                activeIndex={activeIndex}
+                currentTime={currentTime}
+                hasSpeakers={hasSpeakers}
+                view={prefs.transcriptView}
+                onChangeView={(v) => updatePref('transcriptView', v)}
+                autoScroll={prefs.autoScroll}
+                onChangeAutoScroll={(val) => updatePref('autoScroll', val)}
+                searchQuery={searchQuery}
+                onChangeSearchQuery={setSearchQuery}
+                transparency={prefs.transcriptTransparency}
+                onChangeTransparency={(val) => updatePref('transcriptTransparency', val)}
+                fontSize={prefs.transcriptFontSize}
+                placement={prefs.transcriptPlacement}
+                onChangePlacement={(val) => updatePref('transcriptPlacement', val)}
+                isFullscreen={isFullscreen}
+                onPlayCueIndex={playCueIndex}
+                onHideTranscript={() => {
+                  updatePref('transcriptPlacement', 'off');
+                  flashNotice('Transcript Hidden');
+                }}
               />
-              {query && (
-                <span className="absolute right-4 top-3.5 text-[10px] opacity-60">
-                  {filteredCues.length} match{filteredCues.length === 1 ? '' : 'es'}
-                </span>
-              )}
-            </div>
-
-            <div ref={listContainerRef} className="flex-1 overflow-y-auto p-2">
-              {view === 'lines' || query ? (
-                <div className="space-y-1">
-                  {filteredCues.map((cue, i) => {
-                    const isActive = cue.index === activeIndex;
-                    const prev = filteredCues[i - 1];
-                    const showSpeaker = cue.speaker && (!prev || prev.speaker !== cue.speaker || query);
-                    return (
-                      <button
-                        key={cue.index}
-                        ref={isActive ? activeItemRef : null}
-                        type="button"
-                        disabled={isYT}
-                        onClick={() => playCueIndex(cue.index)}
-                        className={`w-full text-left p-2.5 rounded-lg text-xs transition flex items-start gap-2.5 border ${
-                          isActive
-                            ? isDark
-                              ? 'bg-primary-900/60 border-primary-500 text-white shadow-sm'
-                              : 'bg-primary-50 border-primary-400 text-primary-950 shadow-sm'
-                            : isDark
-                            ? 'border-transparent hover:bg-slate-800/70 text-slate-300'
-                            : 'border-transparent hover:bg-white text-dark-700'
-                        }`}
-                      >
-                        <span
-                          className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 mt-0.5 ${
-                            isActive
-                              ? 'bg-primary-600 text-white'
-                              : isDark
-                              ? 'bg-slate-800 text-slate-400'
-                              : 'bg-white border border-surface-border text-dark-500'
-                          }`}
-                        >
-                          {formatCueTime(cue.start)}
-                        </span>
-                        <span className="leading-relaxed">
-                          {showSpeaker && (
-                            <span className={`block text-[10px] font-bold uppercase tracking-wide mb-0.5 ${isDark ? 'text-amber-300' : 'text-primary-700'}`}>
-                              {cue.speaker}
-                            </span>
-                          )}
-                          <CueText text={cue.text} query={query} />
-                        </span>
-                      </button>
-                    );
-                  })}
-                  {filteredCues.length === 0 && <p className="text-center text-xs opacity-60 py-6">No matching lines.</p>}
-                </div>
-              ) : (
-                <div className="space-y-4 px-1.5 py-1 text-[13px] leading-7">
-                  {paragraphs.map((p) => (
-                    <div key={p.start}>
-                      <div className="flex items-center gap-2 mb-0.5">
-                        <button
-                          type="button"
-                          onClick={() => seekTo(p.start)}
-                          disabled={isYT}
-                          className={`font-mono text-[10px] font-bold px-1.5 rounded ${isDark ? 'bg-slate-800 text-slate-400' : 'bg-white border border-surface-border text-dark-500'}`}
-                        >
-                          {formatCueTime(p.start)}
-                        </button>
-                        {p.speaker && (
-                          <span className={`text-[11px] font-bold uppercase tracking-wide ${isDark ? 'text-amber-300' : 'text-primary-700'}`}>
-                            {p.speaker}
-                          </span>
-                        )}
-                      </div>
-                      <p>
-                        {p.cues.map((cue) => {
-                          const isActive = cue.index === activeIndex;
-                          return (
-                            <span
-                              key={cue.index}
-                              ref={isActive ? activeItemRef : null}
-                              role="button"
-                              tabIndex={0}
-                              onClick={() => playCueIndex(cue.index)}
-                              onKeyDown={(e) => e.key === 'Enter' && playCueIndex(cue.index)}
-                              className={`cursor-pointer rounded px-0.5 transition ${
-                                isActive
-                                  ? isDark
-                                    ? 'bg-primary-700/70 text-white'
-                                    : 'bg-primary-100 text-primary-950'
-                                  : cue.end <= currentTime
-                                  ? 'opacity-90'
-                                  : 'opacity-70 hover:opacity-100'
-                              }`}
-                            >
-                              <CueText text={cue.text} />{' '}
-                            </span>
-                          );
-                        })}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              )}
             </div>
           </div>
         )}
       </div>
+
+      {/* Portal Transcript into Courseware Outline Sidebar when active on LearningPage */}
+      {renderSideInSidebar &&
+        transcriptSidebarTarget &&
+        createPortal(
+          <TranscriptPanel
+            mode="side"
+            inSidebar={true}
+            isDark={isDark}
+            isYT={isYT}
+            protectedMode={protectedMode}
+            cues={cues}
+            paragraphs={paragraphs}
+            activeIndex={activeIndex}
+            currentTime={currentTime}
+            hasSpeakers={hasSpeakers}
+            view={prefs.transcriptView}
+            onChangeView={(v) => updatePref('transcriptView', v)}
+            autoScroll={prefs.autoScroll}
+            onChangeAutoScroll={(val) => updatePref('autoScroll', val)}
+            searchQuery={searchQuery}
+            onChangeSearchQuery={setSearchQuery}
+            transparency={prefs.transcriptTransparency}
+            onChangeTransparency={(val) => updatePref('transcriptTransparency', val)}
+            fontSize={prefs.transcriptFontSize}
+            placement={prefs.transcriptPlacement}
+            onChangePlacement={(val) => updatePref('transcriptPlacement', val)}
+            isFullscreen={isFullscreen}
+            onPlayCueIndex={playCueIndex}
+            onHideTranscript={() => {
+              updatePref('transcriptPlacement', 'off');
+              flashNotice('Transcript Hidden');
+            }}
+          />,
+          transcriptSidebarTarget
+        )}
     </div>
   );
 };

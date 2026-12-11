@@ -17,7 +17,14 @@ import {
   isYouTubeUrl,
 } from '../utils/mediaTranscript';
 import toast from 'react-hot-toast';
-import { HiOutlineUpload, HiOutlineFilm, HiOutlineCalendar } from 'react-icons/hi';
+import {
+  HiOutlineUpload,
+  HiOutlineFilm,
+  HiOutlineCalendar,
+  HiOutlineDocumentText,
+  HiOutlineCode,
+  HiOutlineTrash,
+} from 'react-icons/hi';
 
 /** ISO / Date → value for <input type="datetime-local"> in the viewer's zone */
 const toLocalInput = (value) => {
@@ -62,6 +69,17 @@ const SignedPreview = ({ path }) => {
   );
 };
 
+const DOCUMENT_ACCEPT =
+  '.pdf,.html,.htm,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.odt,.odp,.ods,.txt,.md,.markdown,.csv,.rtf,.json';
+
+const formatFileSize = (bytes = 0) => {
+  const n = Number(bytes) || 0;
+  if (!n) return '';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+};
+
 const EMPTY_FORM = {
   title: '',
   contentType: 'text',
@@ -72,6 +90,7 @@ const EMPTY_FORM = {
   duration: 15,
   durationSeconds: 0,
   isFreePreview: false,
+  attachments: [],
   releaseAt: '',
   availableUntil: '',
 };
@@ -107,8 +126,11 @@ const LessonEditorModal = ({
 }) => {
   const [form, setForm] = useState(EMPTY_FORM);
   const [uploadingVideo, setUploadingVideo] = useState(false);
+  const [uploadingDoc, setUploadingDoc] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [docProgress, setDocProgress] = useState(0);
   const [uploadedFileName, setUploadedFileName] = useState('');
+  const [uploadedDocName, setUploadedDocName] = useState('');
   const [saving, setSaving] = useState(false);
 
   const isEditing = Boolean(lesson?._id);
@@ -126,6 +148,7 @@ const LessonEditorModal = ({
         duration: lesson.duration || 15,
         durationSeconds: (lesson.duration || 0) * 60,
         isFreePreview: Boolean(lesson.isFreePreview),
+        attachments: Array.isArray(lesson.attachments) ? lesson.attachments : [],
         releaseAt: toLocalInput(lesson.releaseAt),
         availableUntil: toLocalInput(lesson.availableUntil),
       });
@@ -133,7 +156,9 @@ const LessonEditorModal = ({
       setForm(EMPTY_FORM);
     }
     setUploadProgress(0);
+    setDocProgress(0);
     setUploadedFileName('');
+    setUploadedDocName('');
   }, [isOpen, lesson]);
 
   const handleRawVideoUpload = async (e) => {
@@ -189,9 +214,87 @@ const LessonEditorModal = ({
     }
   };
 
+  const uploadSingleDocumentFile = async (file) => {
+    const body = new FormData();
+    body.append('document', file);
+    const query = courseId ? `?courseId=${courseId}` : '';
+    const { data } = await API.post(`/courses/media/upload-document${query}`, body, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      onUploadProgress: (evt) => {
+        if (evt.total) {
+          setDocProgress(Math.min(100, Math.round((evt.loaded / evt.total) * 100)));
+        }
+      },
+    });
+    return data;
+  };
+
+  const handlePrimaryDocumentUpload = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      setUploadingDoc(true);
+      setDocProgress(10);
+      const data = await uploadSingleDocumentFile(file);
+      const nextType = data.fileType === 'pdf' ? 'pdf' : data.fileType === 'html' ? 'html' : 'document';
+      const baseTitle = file.name.replace(/\.[^.]+$/, '');
+      setForm((prev) => ({
+        ...prev,
+        title: prev.title.trim() ? prev.title : baseTitle,
+        contentType: nextType,
+        contentUrl: data.url,
+      }));
+      setUploadedDocName(file.name);
+      toast.success(`Uploaded "${file.name}" (${data.fileType?.toUpperCase() || 'FILE'})!`);
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Document upload failed.');
+      setDocProgress(0);
+    } finally {
+      setUploadingDoc(false);
+    }
+  };
+
+  const handleAttachmentFilesUpload = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    try {
+      setUploadingDoc(true);
+      setDocProgress(5);
+      const uploadedItems = [];
+      for (const file of files) {
+        const data = await uploadSingleDocumentFile(file);
+        uploadedItems.push({
+          id: `att-${Date.now()}-${Math.round(Math.random() * 1e6)}`,
+          name: data.originalName || file.name,
+          url: data.url,
+          fileType: data.fileType || 'document',
+          mimeType: data.mimeType || file.type || '',
+          size: data.size || file.size || 0,
+        });
+      }
+      setForm((prev) => ({
+        ...prev,
+        attachments: [...(prev.attachments || []), ...uploadedItems],
+      }));
+      toast.success(
+        uploadedItems.length === 1
+          ? `Attached "${uploadedItems[0].name}".`
+          : `Attached ${uploadedItems.length} files to this lesson.`
+      );
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'File upload failed.');
+    } finally {
+      setUploadingDoc(false);
+      setDocProgress(0);
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.title.trim() || uploadingVideo) return;
+    if (!form.title.trim() || uploadingVideo || uploadingDoc) return;
     if (form.releaseAt && form.availableUntil && new Date(form.availableUntil) <= new Date(form.releaseAt)) {
       toast.error('“Available until” must be after the release time.');
       return;
@@ -258,6 +361,8 @@ const LessonEditorModal = ({
               <option value="text">Text / Notes</option>
               <option value="video">Video Lecture</option>
               <option value="pdf">PDF Document</option>
+              <option value="document">Document / Slides (DOCX, PPTX, XLSX, TXT, MD)</option>
+              <option value="html">HTML Interactive Page (.html)</option>
             </select>
           </div>
           <div>
@@ -377,6 +482,149 @@ const LessonEditorModal = ({
           </div>
         )}
 
+        {['pdf', 'document', 'html'].includes(form.contentType) && (
+          <div className="space-y-3 p-3.5 rounded-xl bg-primary-50/40 border border-primary-200">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-bold text-gray-800 uppercase flex items-center gap-1.5">
+                {form.contentType === 'html' ? (
+                  <HiOutlineCode className="w-4 h-4 text-primary-600" />
+                ) : (
+                  <HiOutlineDocumentText className="w-4 h-4 text-primary-600" />
+                )}
+                <span>
+                  {form.contentType === 'pdf'
+                    ? 'Upload Primary PDF File'
+                    : form.contentType === 'html'
+                    ? 'Upload Primary HTML Page (.html / .htm)'
+                    : 'Upload Primary Document / Slides / Sheet'}
+                </span>
+              </label>
+
+              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary-600 hover:bg-primary-700 text-white text-xs font-bold cursor-pointer transition">
+                <HiOutlineUpload className="w-3.5 h-3.5" />
+                <span>{uploadingDoc ? `Uploading ${docProgress}%...` : 'Choose File'}</span>
+                <input
+                  type="file"
+                  accept={
+                    form.contentType === 'pdf'
+                      ? '.pdf,application/pdf'
+                      : form.contentType === 'html'
+                      ? '.html,.htm,text/html'
+                      : DOCUMENT_ACCEPT
+                  }
+                  onChange={handlePrimaryDocumentUpload}
+                  disabled={uploadingDoc}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            {uploadingDoc && docProgress > 0 && (
+              <div className="w-full bg-gray-200 rounded-full h-1.5 overflow-hidden">
+                <div
+                  className="bg-primary-600 h-1.5 transition-all duration-200"
+                  style={{ width: `${docProgress}%` }}
+                />
+              </div>
+            )}
+
+            {uploadedDocName && (
+              <p className="text-[11px] font-semibold text-emerald-700">
+                Ready for inline Learning Page viewer: {uploadedDocName}
+              </p>
+            )}
+
+            <div>
+              <label className="block text-[11px] font-bold text-gray-600 uppercase mb-1">
+                Document URL (Auto-filled on upload, or paste direct link)
+              </label>
+              <input
+                type="text"
+                value={form.contentUrl}
+                onChange={(e) => setForm({ ...form, contentUrl: e.target.value })}
+                placeholder="/uploads/document-....pdf or .docx / .html"
+                className="w-full px-3 py-2 border bg-white rounded-xl text-xs font-mono outline-none"
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Lesson File Attachments (PDF, Docs, HTML — works with ANY content type) */}
+        <div className="space-y-2.5 p-3.5 rounded-xl bg-gray-50 border border-gray-200">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="text-xs font-bold text-gray-700 uppercase block">
+                Attach PDF, Docs &amp; HTML Files
+              </span>
+              <span className="text-[11px] text-gray-500">
+                Students open these directly inside the Learning Page (.pdf, .docx, .pptx, .xlsx, .csv, .md, .txt, .html).
+              </span>
+            </div>
+
+            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-primary-50 text-primary-700 border border-primary-300 text-xs font-bold cursor-pointer transition shrink-0">
+              <HiOutlineUpload className="w-3.5 h-3.5" />
+              <span>{uploadingDoc ? 'Uploading...' : '+ Add Files'}</span>
+              <input
+                type="file"
+                multiple
+                accept={DOCUMENT_ACCEPT}
+                onChange={handleAttachmentFilesUpload}
+                disabled={uploadingDoc}
+                className="hidden"
+              />
+            </label>
+          </div>
+
+          {Array.isArray(form.attachments) && form.attachments.length > 0 && (
+            <div className="space-y-1.5 pt-1">
+              {form.attachments.map((att, idx) => (
+                <div
+                  key={att.id || idx}
+                  className="flex items-center gap-2 p-2 rounded-lg bg-white border border-gray-200 text-xs"
+                >
+                  <span className="px-1.5 py-0.5 rounded bg-primary-50 text-primary-700 font-bold text-[10px] uppercase shrink-0">
+                    {att.fileType === 'html'
+                      ? 'HTML'
+                      : att.url?.split('.').pop()?.slice(0, 5).toUpperCase() || 'FILE'}
+                  </span>
+                  <input
+                    type="text"
+                    value={att.name}
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        attachments: prev.attachments.map((item, i) =>
+                          i === idx ? { ...item, name: e.target.value } : item
+                        ),
+                      }))
+                    }
+                    className="flex-1 min-w-0 px-2 py-1 border border-gray-200 rounded text-xs outline-none focus:border-primary-500"
+                    placeholder="Display filename"
+                  />
+                  {att.size > 0 && (
+                    <span className="text-[10px] text-gray-400 font-mono shrink-0">
+                      {formatFileSize(att.size)}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm((prev) => ({
+                        ...prev,
+                        attachments: prev.attachments.filter((_, i) => i !== idx),
+                      }))
+                    }
+                    className="p-1 text-rose-500 hover:bg-rose-50 rounded transition shrink-0"
+                    title="Remove file"
+                  >
+                    <HiOutlineTrash className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
         <div>
           <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
             Lesson Info / Unit Summary
@@ -446,11 +694,13 @@ const LessonEditorModal = ({
 
         <button
           type="submit"
-          disabled={uploadingVideo || saving}
+          disabled={uploadingVideo || uploadingDoc || saving}
           className="w-full py-2.5 bg-primary-600 text-white font-bold rounded-xl text-xs hover:bg-primary-800 disabled:opacity-50"
         >
           {uploadingVideo
             ? 'Uploading Video...'
+            : uploadingDoc
+            ? 'Uploading Document...'
             : saving
             ? 'Saving Lesson...'
             : isEditing

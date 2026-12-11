@@ -18,7 +18,27 @@ const Review = require('../models/Review');
 const { getPlatformSettings, notifyAdmins } = require('../utils/settingsHelper');
 const { createNotification } = require('../utils/helpers');
 const { parseTranscript } = require('../utils/transcriptParser');
+const { inferDocumentCategory, buildDocumentPreview } = require('../utils/documentPreview');
+const { checkLessonAccess } = require('./mediaController');
 const Enrollment = require('../models/Enrollment');
+
+const normalizeAttachments = (raw) => {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item) => item && typeof item === 'object' && String(item.url || '').trim())
+    .map((item, idx) => {
+      const cleanUrl = String(item.url).trim();
+      const ext = path.extname(cleanUrl.split('?')[0]).toLowerCase();
+      return {
+        id: String(item.id || `att-${idx}-${Date.now()}`),
+        name: String(item.name || path.basename(cleanUrl.split('?')[0]) || 'Lesson Material').trim(),
+        url: cleanUrl,
+        fileType: String(item.fileType || inferDocumentCategory(ext)).toLowerCase(),
+        mimeType: String(item.mimeType || ''),
+        size: Number(item.size || 0),
+      };
+    });
+};
 
 const normalizeListField = (val) => {
   if (Array.isArray(val)) return val.map((v) => String(v).trim()).filter(Boolean);
@@ -726,6 +746,111 @@ const uploadLessonMediaVideo = async (req, res) => {
   }
 };
 
+/**
+ * Upload lesson document (PDF, DOCX/PPTX/XLSX/TXT/MD, or HTML) into `backend/uploads/`
+ * @route POST /api/courses/media/upload-document
+ * @access Private (Instructor / Admin)
+ */
+const uploadLessonDocument = async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({
+        success: false,
+        message: 'No file uploaded. Attach a PDF, Doc, or HTML file under field "document".',
+      });
+    }
+
+    const url = `/uploads/${req.file.filename}`;
+    const ext = path.extname(req.file.originalname || req.file.filename).toLowerCase();
+    const fileType = inferDocumentCategory(ext);
+
+    res.status(201).json({
+      success: true,
+      message: 'Lesson material uploaded successfully.',
+      url,
+      filename: req.file.filename,
+      originalName: req.file.originalname,
+      name: req.file.originalname,
+      size: req.file.size,
+      mimeType: req.file.mimetype,
+      fileType,
+    });
+  } catch (error) {
+    console.error('Error in uploadLessonDocument:', error);
+    res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to upload lesson document.',
+    });
+  }
+};
+
+/**
+ * Parse and return inline preview payload for a lesson's PDF / Docs / HTML file.
+ * Enforces enrollment / preview access when `lessonId` is supplied, or Instructor/Admin
+ * role for unsaved editor previews.
+ *
+ * @route GET /api/courses/media/preview-document?url=...&lessonId=...
+ * @access Public/Private (access-checked)
+ */
+const previewLessonDocument = async (req, res) => {
+  try {
+    const requestedUrl = String(req.query.url || '').trim();
+    const { lessonId } = req.query;
+
+    if (!requestedUrl) {
+      return res.status(400).json({ success: false, message: 'Document url is required.' });
+    }
+
+    if (lessonId) {
+      const lesson = await Lesson.findById(lessonId);
+      if (!lesson) {
+        return res.status(404).json({ success: false, message: 'Lesson not found.' });
+      }
+
+      if (req.user) {
+        const access = await checkLessonAccess(req.user, lesson);
+        if (!access.ok) {
+          return res.status(access.status).json({ success: false, message: access.message });
+        }
+      } else {
+        const now = new Date();
+        if (lesson.releaseAt && new Date(lesson.releaseAt) > now) {
+          return res.status(403).json({ success: false, message: 'This lecture has not been released yet.' });
+        }
+        if (lesson.availableUntil && new Date(lesson.availableUntil) < now) {
+          return res.status(403).json({ success: false, message: 'This lecture is no longer available.' });
+        }
+        if (!lesson.isFreePreview) {
+          return res.status(401).json({ success: false, message: 'Sign in to view this lesson material.' });
+        }
+      }
+
+      const lessonUrls = [
+        lesson.contentUrl,
+        lesson.videoUrl,
+        ...(Array.isArray(lesson.attachments) ? lesson.attachments.map((a) => a.url) : []),
+      ]
+        .filter(Boolean)
+        .map((u) => String(u).split('?')[0]);
+
+      if (!lessonUrls.includes(requestedUrl.split('?')[0])) {
+        return res.status(403).json({ success: false, message: 'Requested file does not belong to this lesson.' });
+      }
+    } else if (!req.user || !['instructor', 'admin'].includes(req.user.role)) {
+      return res.status(401).json({ success: false, message: 'Not authorized to preview unsaved files.' });
+    }
+
+    const preview = await buildDocumentPreview(requestedUrl);
+    res.status(200).json({ success: true, ...preview });
+  } catch (error) {
+    console.error('Error in previewLessonDocument:', error);
+    res.status(error.statusCode || 500).json({
+      success: false,
+      message: error.message || 'Could not open lesson document.',
+    });
+  }
+};
+
 const addLesson = async (req, res) => {
   try {
     const { moduleId } = req.params;
@@ -742,6 +867,7 @@ const addLesson = async (req, res) => {
       duration,
       order,
       isFreePreview,
+      attachments,
       releaseAt,
       availableUntil,
     } = req.body;
@@ -778,6 +904,7 @@ const addLesson = async (req, res) => {
       duration: durMins,
       order: order !== undefined ? order : count + 1,
       isFreePreview: Boolean(isFreePreview),
+      attachments: normalizeAttachments(attachments),
       releaseAt: parseOptionalDate(releaseAt) || null,
       availableUntil: parseOptionalDate(availableUntil) || null,
     });
@@ -812,6 +939,7 @@ const updateLesson = async (req, res) => {
       duration,
       order,
       isFreePreview,
+      attachments,
       releaseAt,
       availableUntil,
     } = req.body;
@@ -843,6 +971,7 @@ const updateLesson = async (req, res) => {
     if (duration !== undefined) lesson.duration = Number(duration);
     if (order !== undefined) lesson.order = order;
     if (isFreePreview !== undefined) lesson.isFreePreview = Boolean(isFreePreview);
+    if (attachments !== undefined) lesson.attachments = normalizeAttachments(attachments);
     const parsedRelease = parseOptionalDate(releaseAt);
     if (parsedRelease !== undefined) {
       const before = lesson.releaseAt ? new Date(lesson.releaseAt).getTime() : null;
@@ -943,4 +1072,6 @@ module.exports = {
   deleteLesson,
   guardVideoUpload,
   uploadLessonMediaVideo,
+  uploadLessonDocument,
+  previewLessonDocument,
 };

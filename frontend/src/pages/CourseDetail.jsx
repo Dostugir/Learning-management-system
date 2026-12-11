@@ -19,6 +19,7 @@ import { useAuth } from '../context/AuthContext';
 import LoadingSpinner from '../components/LoadingSpinner';
 import Modal from '../components/Modal';
 import VideoTranscriptPlayer from '../components/VideoTranscriptPlayer';
+import LessonDocumentViewer from '../components/LessonDocumentViewer';
 import toast from 'react-hot-toast';
 import {
   HiOutlineAcademicCap,
@@ -58,6 +59,7 @@ const CourseDetail = () => {
 
   // Free Preview Lesson Modal
   const [previewLesson, setPreviewLesson] = useState(null);
+  const [previewTheater, setPreviewTheater] = useState(false);
 
   // Reviews State
   const [reviewData, setReviewData] = useState({
@@ -670,6 +672,11 @@ const CourseDetail = () => {
                                 <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-surface-sand text-dark-600">
                                   {les.contentType}
                                 </span>
+                                {Array.isArray(les.attachments) && les.attachments.length > 0 && (
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-primary-50 text-primary-700">
+                                    {les.attachments.length} {les.attachments.length === 1 ? 'File' : 'Files'}
+                                  </span>
+                                )}
                               </div>
 
                               <div className="flex items-center gap-2.5 flex-shrink-0">
@@ -932,7 +939,7 @@ const CourseDetail = () => {
         isOpen={Boolean(previewLesson)}
         onClose={() => setPreviewLesson(null)}
         title={previewLesson ? `Preview: ${previewLesson.title}` : 'Lesson Preview'}
-        maxWidth="max-w-4xl"
+        maxWidth={previewTheater ? 'max-w-7xl' : 'max-w-4xl'}
       >
         {previewLesson && (
           <div className="space-y-4">
@@ -940,7 +947,8 @@ const CourseDetail = () => {
               {previewLesson.contentType} Unit • {previewLesson.duration || 15} mins
             </span>
 
-            <VideoTranscriptPlayer lesson={previewLesson} />
+            <VideoTranscriptPlayer lesson={previewLesson} onTheaterChange={setPreviewTheater} />
+            <LessonDocumentViewer lesson={previewLesson} />
 
             {previewLesson.lessonInfo && (
               <div className="p-3.5 rounded-xl bg-primary-50 border border-primary-200 text-xs text-dark-800">
