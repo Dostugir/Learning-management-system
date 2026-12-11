@@ -8,6 +8,7 @@
 const Lesson = require('../models/Lesson');
 const Module = require('../models/Module');
 const Course = require('../models/Course');
+const Order = require('../models/Order');
 const LectureSession = require('../models/LectureSession');
 const { createNotification } = require('./helpers');
 const { emitToUser } = require('./realtime');
@@ -82,6 +83,20 @@ const advanceStatuses = async (now) => {
   return changed;
 };
 
+const expireStalePaymentSessions = async (now) => {
+  const stale = await Order.find({
+    status: 'pending',
+    gatewayStatus: 'initiated',
+    expiresAt: { $lte: now },
+  });
+  for (const ord of stale) {
+    ord.status = 'failed';
+    ord.gatewayStatus = 'expired';
+    await ord.save();
+  }
+  return stale.length;
+};
+
 const tick = async () => {
   if (running) return;
   running = true;
@@ -90,6 +105,7 @@ const tick = async () => {
     await releaseLectures(now);
     await remindSessions(now);
     await advanceStatuses(now);
+    await expireStalePaymentSessions(now);
   } catch (error) {
     console.error('[scheduler] tick failed:', error.message);
   } finally {

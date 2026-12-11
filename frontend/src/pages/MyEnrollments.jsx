@@ -22,6 +22,15 @@ import {
   HiOutlineClock,
 } from 'react-icons/hi';
 
+const PRESET_REFUND_REASONS = [
+  'Enrolled by mistake / wrong course',
+  'Course difficulty level does not match my level',
+  'Schedule conflict / not enough time to complete',
+  'Course content differs from syllabus expectations',
+  'Technical or video playback issues',
+  'Duplicate purchase or switching track',
+];
+
 const MyEnrollments = () => {
   const { user, refreshUser } = useAuth();
   const [enrollments, setEnrollments] = useState([]);
@@ -33,6 +42,7 @@ const MyEnrollments = () => {
 
   const [withdrawModalOpen, setWithdrawModalOpen] = useState(false);
   const [selectedEnrollment, setSelectedEnrollment] = useState(null);
+  const [selectedPresetReason, setSelectedPresetReason] = useState('');
   const [withdrawReason, setWithdrawReason] = useState('');
   const [submittingWithdraw, setSubmittingWithdraw] = useState(false);
 
@@ -65,8 +75,21 @@ const MyEnrollments = () => {
 
   const openWithdrawModal = (enrollment) => {
     setSelectedEnrollment(enrollment);
+    setSelectedPresetReason('');
     setWithdrawReason('');
     setWithdrawModalOpen(true);
+  };
+
+  const handleSelectPresetReason = (preset) => {
+    if (preset === 'other') {
+      setSelectedPresetReason('other');
+      if (PRESET_REFUND_REASONS.includes(withdrawReason)) {
+        setWithdrawReason('');
+      }
+      return;
+    }
+    setSelectedPresetReason(preset);
+    setWithdrawReason(preset);
   };
 
   const handleSubmitWithdrawal = async (e) => {
@@ -96,7 +119,11 @@ const MyEnrollments = () => {
   if (loading) return <LoadingSpinner text="Loading your learning library..." />;
 
   const activeEnrollments = enrollments.filter((e) => e.status !== 'dropped');
-  const pendingOrders = orders.filter((o) => o.status === 'pending');
+  const pendingOrders = orders.filter(
+    (o) =>
+      o.status === 'pending' &&
+      !(o.paymentMethod === 'shurjopay' && o.gatewayStatus === 'initiated')
+  );
 
   const getOpenWithdrawalForCourse = (courseId) =>
     withdrawals.find(
@@ -219,9 +246,7 @@ const MyEnrollments = () => {
 
                     {openWd && (
                       <div className="mb-3 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold">
-                        {openWd.status === 'pending_instructor'
-                          ? 'Withdrawal Pending: Notified Instructor & Admin (awaiting Instructor acceptance)'
-                          : 'Withdrawal Pending: Instructor accepted — awaiting Admin refund allowance'}
+                        Your withdrawal is pending.
                       </div>
                     )}
                   </div>
@@ -310,22 +335,18 @@ const MyEnrollments = () => {
                 </div>
                 <span
                   className={`px-2.5 py-1 rounded-full font-bold uppercase text-[10px] shrink-0 ${
-                    w.status === 'pending_instructor'
+                    w.status === 'pending_instructor' || w.status === 'pending_admin'
                       ? 'bg-amber-100 text-amber-800'
-                      : w.status === 'pending_admin'
-                      ? 'bg-blue-100 text-blue-800'
                       : w.status === 'approved'
                       ? 'bg-emerald-100 text-emerald-800'
                       : 'bg-rose-100 text-rose-800'
                   }`}
                 >
-                  {w.status === 'pending_instructor'
-                    ? 'Awaiting Instructor Acceptance'
-                    : w.status === 'pending_admin'
-                    ? 'Instructor Accepted -> Waiting Admin'
+                  {w.status === 'pending_instructor' || w.status === 'pending_admin'
+                    ? 'Pending'
                     : w.status === 'approved'
-                    ? `Allowed • $${Number(w.refundAmount || 0).toFixed(2)} Returned`
-                    : w.status.replace(/_/g, ' ')}
+                    ? `Refunded • $${Number(w.refundAmount || 0).toFixed(2)} Returned`
+                    : 'Declined'}
                 </span>
               </div>
             ))}
@@ -378,20 +399,59 @@ const MyEnrollments = () => {
               </strong>
             </p>
             <p className="text-dark-500">
-              Both the Course Instructor and Admin will be notified. Once Instructor accepts and Admin allows, the money is returned to your wallet.
+              Your withdrawal request will be submitted for review. Once approved, the refund amount will be returned to your SmartLearn Wallet.
             </p>
           </div>
 
           <div>
+            <label className="block text-xs font-bold text-dark-700 uppercase mb-2">
+              Select a Quick Refund Reason
+            </label>
+            <div className="flex flex-wrap gap-1.5 mb-3">
+              {PRESET_REFUND_REASONS.map((preset) => {
+                const active = selectedPresetReason === preset;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => handleSelectPresetReason(preset)}
+                    className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold text-left transition ${
+                      active
+                        ? 'border-primary-600 bg-primary-50 text-primary-800 shadow-xs'
+                        : 'border-surface-border bg-white text-dark-700 hover:bg-surface-canvas'
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => handleSelectPresetReason('other')}
+                className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition ${
+                  selectedPresetReason === 'other'
+                    ? 'border-primary-600 bg-primary-50 text-primary-800 shadow-xs'
+                    : 'border-surface-border bg-white text-dark-700 hover:bg-surface-canvas'
+                }`}
+              >
+                Other reason...
+              </button>
+            </div>
+
             <label className="block text-xs font-bold text-dark-700 uppercase mb-1.5">
-              Reason for Withdrawal
+              Reason Details
             </label>
             <textarea
               required
               rows={3}
               value={withdrawReason}
-              onChange={(e) => setWithdrawReason(e.target.value)}
-              placeholder="Explain briefly why you would like to withdraw from this course..."
+              onChange={(e) => {
+                setWithdrawReason(e.target.value);
+                if (!PRESET_REFUND_REASONS.includes(e.target.value)) {
+                  setSelectedPresetReason('other');
+                }
+              }}
+              placeholder="Select a preset above or write your refund reason (min 3 characters)..."
               className="w-full px-3 py-2 border border-surface-border rounded-xl text-sm outline-none focus:border-primary-600"
             />
           </div>

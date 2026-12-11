@@ -9,6 +9,7 @@
  * @module controllers/orderController
  */
 
+const jwt = require('jsonwebtoken');
 const Order = require('../models/Order');
 const Course = require('../models/Course');
 const Enrollment = require('../models/Enrollment');
@@ -28,6 +29,39 @@ const {
   transferInstructorShareFromAdmin,
   reverseAdminEscrowOnReject,
 } = require('../utils/moneyTransfer');
+
+const PAYMENT_SESSION_TIMEOUT_MS = 10 * 60 * 1000;
+
+const verifyPaymentSessionToken = (token, userId, courseId) => {
+  if (!token) return { ok: true, expMs: Date.now() + PAYMENT_SESSION_TIMEOUT_MS };
+  try {
+    const decoded = jwt.verify(String(token), process.env.JWT_SECRET);
+    if (
+      decoded?.kind !== 'payment_session' ||
+      String(decoded.userId) !== String(userId) ||
+      String(decoded.courseId) !== String(courseId)
+    ) {
+      return {
+        ok: false,
+        expired: false,
+        message: 'Invalid payment session token. Please reopen checkout.',
+      };
+    }
+    return {
+      ok: true,
+      expMs: decoded.exp ? decoded.exp * 1000 : Date.now() + PAYMENT_SESSION_TIMEOUT_MS,
+    };
+  } catch (err) {
+    const expired = err?.name === 'TokenExpiredError';
+    return {
+      ok: false,
+      expired,
+      message: expired
+        ? 'Payment session timed out after 10 minutes. Please reopen checkout to pay.'
+        : 'Invalid payment session. Please restart checkout.',
+    };
+  }
+};
 
 const resolveTrustedClientOrigin = (req) => {
   const allowed = (process.env.CLIENT_URL || 'http://localhost:5173')
@@ -94,9 +128,11 @@ const validateCheckoutEligibility = async (req, res, courseId) => {
   }
 
   // Close abandoned unverified gateway checkouts before starting a fresh one
+  const nowMs = Date.now();
   for (const stale of pendingOrders || []) {
+    const isExpired = stale.expiresAt && new Date(stale.expiresAt).getTime() <= nowMs;
     stale.status = 'failed';
-    stale.gatewayStatus = 'superseded';
+    stale.gatewayStatus = isExpired ? 'expired' : 'superseded';
     await stale.save();
   }
 
@@ -209,17 +245,63 @@ const activateVerifiedEnrollmentAndNotify = async (order, course, studentId, isA
 };
 
 /**
+ * Issue a signed 10-minute payment session token for course checkout
+ * @route POST /api/orders/session
+ * @access Private (Student)
+ */
+const createPaymentSession = async (req, res) => {
+  try {
+    const { courseId } = req.body;
+    const valid = await validateCheckoutEligibility(req, res, courseId);
+    if (!valid) return;
+
+    const expiresAt = new Date(Date.now() + PAYMENT_SESSION_TIMEOUT_MS);
+    const sessionToken = jwt.sign(
+      {
+        kind: 'payment_session',
+        userId: String(req.user._id),
+        courseId: String(courseId),
+      },
+      process.env.JWT_SECRET,
+      { expiresIn: '10m' }
+    );
+
+    res.status(200).json({
+      success: true,
+      sessionToken,
+      expiresAt: expiresAt.toISOString(),
+      timeoutSeconds: 600,
+    });
+  } catch (error) {
+    console.error('Error in createPaymentSession:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to create 10-minute payment session.',
+    });
+  }
+};
+
+/**
  * Process a course purchase / checkout (supports upgrading an Audit track to Verified)
  * @route POST /api/orders/checkout
  * @access Private (Student)
  */
 const checkout = async (req, res) => {
   try {
-    const { courseId, paymentMethod = 'card' } = req.body;
+    const { courseId, paymentMethod = 'card', paymentSessionToken } = req.body;
     if (paymentMethod === 'shurjopay') {
       return res.status(400).json({
         success: false,
         message: 'Use /api/orders/shurjopay/initiate for shurjoPay gateway checkouts.',
+      });
+    }
+
+    const sessionCheck = verifyPaymentSessionToken(paymentSessionToken, req.user._id, courseId);
+    if (!sessionCheck.ok) {
+      return res.status(sessionCheck.expired ? 408 : 400).json({
+        success: false,
+        sessionExpired: Boolean(sessionCheck.expired),
+        message: sessionCheck.message,
       });
     }
 
@@ -582,7 +664,17 @@ const initiateShurjoPay = async (req, res) => {
       customerPhone = '01700000000',
       customerAddress = 'Dhaka, Bangladesh',
       customerCity = 'Dhaka',
+      paymentSessionToken,
     } = req.body;
+
+    const sessionCheck = verifyPaymentSessionToken(paymentSessionToken, req.user._id, courseId);
+    if (!sessionCheck.ok) {
+      return res.status(sessionCheck.expired ? 408 : 400).json({
+        success: false,
+        sessionExpired: Boolean(sessionCheck.expired),
+        message: sessionCheck.message,
+      });
+    }
 
     const valid = await validateCheckoutEligibility(req, res, courseId);
     if (!valid) return;
@@ -604,6 +696,11 @@ const initiateShurjoPay = async (req, res) => {
 
     const { instructorEarnings, platformFee } = calculateRevenueSplit(amount);
     const transactionId = `SP-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const sessionExpiryMs = Math.min(
+      Date.now() + PAYMENT_SESSION_TIMEOUT_MS,
+      sessionCheck.expMs || Date.now() + PAYMENT_SESSION_TIMEOUT_MS
+    );
+    const expiresAt = new Date(sessionExpiryMs);
 
     order = await Order.create({
       user: req.user._id,
@@ -620,6 +717,7 @@ const initiateShurjoPay = async (req, res) => {
       gatewayPayload: '',
       collectedToAdmin: false,
       settledToInstructor: false,
+      expiresAt,
       approvalNote: '',
       approvedBy: null,
       approvedAt: null,
@@ -650,6 +748,8 @@ const initiateShurjoPay = async (req, res) => {
       payableAmount: spSession.payableAmount,
       currency: spSession.currency,
       mode: spSession.mode,
+      expiresAt: expiresAt.toISOString(),
+      timeoutSeconds: Math.max(0, Math.floor((sessionExpiryMs - Date.now()) / 1000)),
     });
   } catch (error) {
     if (order) {
@@ -713,6 +813,28 @@ const verifyShurjoPay = async (req, res) => {
         success: true,
         requiresApproval: true,
         message: 'shurjoPay payment verified and awaiting Admin acceptance.',
+        order,
+        course,
+      });
+    }
+
+    // Enforce 10-minute payment session timeout before validating open sessions
+    if (
+      (order.status === 'failed' && order.gatewayStatus === 'expired') ||
+      (order.status === 'pending' &&
+        order.gatewayStatus === 'initiated' &&
+        order.expiresAt &&
+        new Date(order.expiresAt).getTime() <= Date.now())
+    ) {
+      if (order.status !== 'failed') {
+        order.status = 'failed';
+        order.gatewayStatus = 'expired';
+        await order.save();
+      }
+      return res.status(410).json({
+        success: false,
+        sessionExpired: true,
+        message: 'Payment session timed out after 10 minutes. Please start a fresh payment.',
         order,
         course,
       });
@@ -858,6 +980,7 @@ const cancelShurjoPay = async (req, res) => {
 };
 
 module.exports = {
+  createPaymentSession,
   checkout,
   initiateShurjoPay,
   verifyShurjoPay,

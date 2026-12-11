@@ -12,6 +12,7 @@
 const express = require('express');
 const router = express.Router();
 const {
+  createPaymentSession,
   checkout,
   initiateShurjoPay,
   verifyShurjoPay,
@@ -26,6 +27,7 @@ const { auditRoute } = require('../utils/audit');
 
 router.use(protect);
 
+router.post('/session', authorize('student'), createPaymentSession);
 router.post('/checkout', authorize('student'), checkout);
 router.post('/shurjopay/initiate', authorize('student'), initiateShurjoPay);
 router.post('/shurjopay/verify', authorize('student'), verifyShurjoPay);

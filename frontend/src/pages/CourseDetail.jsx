@@ -47,7 +47,7 @@ const CourseDetail = () => {
   const { id } = useParams();
   const { user, isAuthenticated, isStudent, isAdmin, refreshUser } = useAuth();
   const navigate = useNavigate();
-  const { getRouteState, saveRouteState, updateCurrentLabel } = useNavigation();
+  const { getRouteState, saveRouteState, updateCurrentLabel, purgePaymentHistory } = useNavigation();
 
   const detailKey = `course_detail_${id}`;
   const cachedDetail = useMemo(() => getRouteState(detailKey), [detailKey, getRouteState]);
@@ -83,7 +83,7 @@ const CourseDetail = () => {
   const [reviewForm, setReviewForm] = useState({ rating: 5, title: '', comment: '' });
   const [submittingReview, setSubmittingReview] = useState(false);
 
-  // Checkout Modal State
+  // Checkout Modal State (10-minute payment session)
   const [checkoutModalOpen, setCheckoutModalOpen] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState('card');
   const [cardNumber, setCardNumber] = useState('4242 •••• •••• 4242');
@@ -91,6 +91,11 @@ const CourseDetail = () => {
   const [customerCity, setCustomerCity] = useState('Dhaka');
   const [customerAddress, setCustomerAddress] = useState('Dhaka, Bangladesh');
   const [processingPayment, setProcessingPayment] = useState(false);
+  const [paymentSessionToken, setPaymentSessionToken] = useState('');
+  const [sessionExpiresAt, setSessionExpiresAt] = useState(null);
+  const [sessionSecondsLeft, setSessionSecondsLeft] = useState(600);
+  const [sessionTimedOut, setSessionTimedOut] = useState(false);
+  const [startingSession, setStartingSession] = useState(false);
   const [settings, setSettings] = useState(() => cachedDetail?.settings || null);
   const [pendingOrder, setPendingOrder] = useState(() => cachedDetail?.pendingOrder || null);
 
@@ -134,7 +139,10 @@ const CourseDetail = () => {
           setEnrollment(found || null);
 
           const pend = (ordRes.data.orders || []).find(
-            (o) => (o.course?._id || o.course) === courseObj._id && o.status === 'pending'
+            (o) =>
+              (o.course?._id || o.course) === courseObj._id &&
+              o.status === 'pending' &&
+              !(o.paymentMethod === 'shurjopay' && o.gatewayStatus === 'initiated')
           );
           setPendingOrder(pend || null);
         }
@@ -208,6 +216,46 @@ const CourseDetail = () => {
     }
   };
 
+  const openCheckoutModal = async () => {
+    try {
+      setStartingSession(true);
+      setSessionTimedOut(false);
+      setCheckoutModalOpen(true);
+      const { data } = await API.post('/orders/session', { courseId: course._id });
+      setPaymentSessionToken(data.sessionToken || '');
+      const expMs = data.expiresAt ? new Date(data.expiresAt).getTime() : Date.now() + 600000;
+      setSessionExpiresAt(expMs);
+      setSessionSecondsLeft(Math.max(0, Math.ceil((expMs - Date.now()) / 1000)));
+    } catch (err) {
+      setCheckoutModalOpen(false);
+      toast.error(err.response?.data?.message || 'Unable to start 10-minute payment session.');
+    } finally {
+      setStartingSession(false);
+    }
+  };
+
+  // Live 10-minute payment session countdown timer while checkout modal is open
+  useEffect(() => {
+    if (!checkoutModalOpen || !sessionExpiresAt) return undefined;
+    const updateClock = () => {
+      const remaining = Math.max(0, Math.ceil((sessionExpiresAt - Date.now()) / 1000));
+      setSessionSecondsLeft(remaining);
+      if (remaining === 0) {
+        setSessionTimedOut(true);
+      }
+    };
+    updateClock();
+    const timer = setInterval(updateClock, 500);
+    return () => clearInterval(timer);
+  }, [checkoutModalOpen, sessionExpiresAt]);
+
+  // Never keep checkout modal visible once verified enrollment is active (including on Back navigation)
+  useEffect(() => {
+    if (enrollment && enrollment.status !== 'dropped' && enrollment.trackType !== 'audit') {
+      setCheckoutModalOpen(false);
+    }
+  }, [enrollment]);
+
   const handleEnrollAction = async (chosenTrack = selectedTrack) => {
     if (!isAuthenticated) {
       navigate('/login');
@@ -215,7 +263,7 @@ const CourseDetail = () => {
     }
 
     if (course.price > 0 && chosenTrack === 'verified') {
-      setCheckoutModalOpen(true);
+      await openCheckoutModal();
       return;
     }
 
@@ -236,6 +284,10 @@ const CourseDetail = () => {
 
   const handleCompletePayment = async (e) => {
     e.preventDefault();
+    if (sessionTimedOut || sessionSecondsLeft <= 0) {
+      toast.error('Payment session timed out (10 min limit). Restart checkout to continue.');
+      return;
+    }
     try {
       setProcessingPayment(true);
       if (paymentMethod === 'shurjopay') {
@@ -244,10 +296,12 @@ const CourseDetail = () => {
           customerPhone: mobileNumber,
           customerAddress,
           customerCity,
+          paymentSessionToken,
         });
         if (!data?.checkoutUrl) {
           throw new Error('shurjoPay gateway did not return a checkout URL.');
         }
+        setCheckoutModalOpen(false);
         window.location.assign(data.checkoutUrl);
         return;
       }
@@ -255,12 +309,20 @@ const CourseDetail = () => {
       const { data } = await API.post('/orders/checkout', {
         courseId: course._id,
         paymentMethod,
+        paymentSessionToken,
       });
       setCheckoutModalOpen(false);
+      setPaymentSessionToken('');
+      setSessionExpiresAt(null);
+      purgePaymentHistory();
       await refreshUser?.();
 
       if (data.requiresApproval) {
         setPendingOrder(data.order);
+        saveRouteState(detailKey, (prev) => ({
+          ...(prev || {}),
+          pendingOrder: data.order,
+        }));
         toast.success(
           data.message || 'Payment submitted! Verified Track unlocks once Admin accepts.'
         );
@@ -268,9 +330,19 @@ const CourseDetail = () => {
       }
 
       setEnrollment(data.enrollment);
+      setPendingOrder(null);
+      saveRouteState(detailKey, (prev) => ({
+        ...(prev || {}),
+        enrollment: data.enrollment,
+        pendingOrder: null,
+      }));
       toast.success(data.message || 'Verified Track unlocked!');
       navigate(`/course/${course._id}/learn`);
     } catch (err) {
+      if (err.response?.data?.sessionExpired || err.response?.status === 408) {
+        setSessionTimedOut(true);
+        setSessionSecondsLeft(0);
+      }
       toast.error(err.response?.data?.message || 'Payment failed.');
     } finally {
       setProcessingPayment(false);
@@ -512,7 +584,7 @@ const CourseDetail = () => {
                 {isAuditOnly && !pendingOrder && (
                   <button
                     type="button"
-                    onClick={() => setCheckoutModalOpen(true)}
+                    onClick={openCheckoutModal}
                     className="w-full py-2.5 rounded-xl bg-accent-600 hover:bg-accent-700 text-white font-bold text-xs text-center transition"
                   >
                     Upgrade to Verified Certificate (${course.price})
@@ -1076,6 +1148,44 @@ const CourseDetail = () => {
             </p>
           </div>
 
+          {/* 10-Minute Payment Session Timer */}
+          <div
+            className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-3 ${
+              sessionTimedOut
+                ? 'bg-rose-50 border-rose-300 text-rose-900'
+                : sessionSecondsLeft < 120
+                ? 'bg-amber-50 border-amber-300 text-amber-900'
+                : 'bg-primary-50/70 border-primary-200 text-primary-900'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              <HiOutlineClock className="w-4 h-4 flex-shrink-0" />
+              {sessionTimedOut ? (
+                <span className="font-bold">
+                  Payment session timed out (10 min limit reached).
+                </span>
+              ) : (
+                <span>
+                  Payment session timeout:{' '}
+                  <strong className="font-mono">
+                    {String(Math.floor(sessionSecondsLeft / 60)).padStart(2, '0')}:
+                    {String(sessionSecondsLeft % 60).padStart(2, '0')}
+                  </strong>
+                </span>
+              )}
+            </div>
+            {sessionTimedOut && (
+              <button
+                type="button"
+                onClick={openCheckoutModal}
+                disabled={startingSession}
+                className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px] shrink-0"
+              >
+                {startingSession ? 'Starting...' : 'Restart Session'}
+              </button>
+            )}
+          </div>
+
           {settings && !settings.allowPaymentReceive && (
             <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold">
               Course payment receiving is currently turned OFF by the Admin.
@@ -1239,6 +1349,9 @@ const CourseDetail = () => {
             type="submit"
             disabled={
               processingPayment ||
+              startingSession ||
+              sessionTimedOut ||
+              sessionSecondsLeft <= 0 ||
               (settings && !settings.allowPaymentReceive) ||
               (paymentMethod === 'shurjopay' && settings?.shurjopayEnabled === false) ||
               (paymentMethod === 'wallet' &&

@@ -107,7 +107,7 @@ const Dashboard = () => {
         note,
       });
       toast.success(data.message);
-      await loadInstructorData();
+      await Promise.all([loadInstructorData(), refreshUser?.()]);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to submit decision.');
     } finally {
@@ -611,7 +611,7 @@ const Dashboard = () => {
                     {instructorWithdrawals.filter((w) => w.status === 'pending_instructor').length})
                   </h2>
                   <p className="text-xs text-amber-800">
-                    Step 1 of 2: Accept a student&apos;s withdrawal here to forward it to Admin for final allowance and student refund.
+                    Step 1 of 2: Accepting returns your 90% share to Admin Account; Step 2: Admin refunds 100% to the student.
                   </p>
                 </div>
                 <Link to="/instructor/earnings" className="text-xs font-bold text-amber-900 underline">
@@ -645,7 +645,7 @@ const Dashboard = () => {
                           onClick={() => handleInstructorWithdrawalDecision(w._id, 'approve')}
                           className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition disabled:opacity-50"
                         >
-                          Accept Withdrawal
+                          Accept &amp; Return Share to Admin
                         </button>
                         <button
                           type="button"

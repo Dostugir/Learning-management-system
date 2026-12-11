@@ -562,7 +562,9 @@ export const NavigationProvider = ({ children }) => {
     activeEntryRef.current = newEntry;
     setHistoryState((state) => {
       if (state.entries[state.index]?.path === currentFullPath) return state;
-      const truncated = state.entries.slice(0, state.index + 1);
+      const truncated = state.entries
+        .slice(0, state.index + 1)
+        .filter((e) => !String(e.path || '').startsWith('/payment/'));
       const nextEntries = [...truncated, newEntry];
       const trimmed =
         nextEntries.length > MAX_HISTORY_ENTRIES
@@ -721,6 +723,29 @@ export const NavigationProvider = ({ children }) => {
     setStrictGuardState({ active: false, label: '', onAttemptExit: null });
   }, []);
 
+  /** Remove temporary /payment/* views from history stack so Back/Forward never revisits payment */
+  const purgePaymentHistory = useCallback(() => {
+    setHistoryState((prev) => {
+      const cleaned = [];
+      let nextIndex = 0;
+      prev.entries.forEach((entry, idx) => {
+        if (!String(entry.path || '').startsWith('/payment/')) {
+          if (idx <= prev.index) nextIndex = cleaned.length;
+          cleaned.push(entry);
+        }
+      });
+      if (cleaned.length === prev.entries.length) return prev;
+      if (cleaned.length === 0) {
+        const home = createEntry('/');
+        return { entries: [home], index: 0 };
+      }
+      return {
+        entries: cleaned,
+        index: Math.min(cleaned.length - 1, Math.max(0, nextIndex)),
+      };
+    });
+  }, []);
+
   const value = useMemo(
     () => ({
       canGoBack,
@@ -731,6 +756,7 @@ export const NavigationProvider = ({ children }) => {
       goForward,
       navigateSafely,
       updateCurrentLabel,
+      purgePaymentHistory,
       saveRouteState,
       getRouteState,
       strictGuard,
@@ -746,6 +772,7 @@ export const NavigationProvider = ({ children }) => {
       goForward,
       navigateSafely,
       updateCurrentLabel,
+      purgePaymentHistory,
       saveRouteState,
       getRouteState,
       strictGuard,

@@ -9,6 +9,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import API from '../api/axios';
 import StatCard from '../components/StatCard';
 import LoadingSpinner from '../components/LoadingSpinner';
+import Modal from '../components/Modal';
 import AdminAIManager from '../components/AdminAIManager';
 import {
   OperationsTab,
@@ -43,6 +44,9 @@ import {
   HiOutlineSpeakerphone,
   HiOutlineDocumentDownload,
   HiOutlineViewGrid,
+  HiOutlineMail,
+  HiOutlineChatAlt2,
+  HiOutlinePaperAirplane,
 } from 'react-icons/hi';
 
 const SWITCH_DEFINITIONS = [
@@ -73,8 +77,8 @@ const SWITCH_DEFINITIONS = [
   },
   {
     key: 'requireAdminPaymentApproval',
-    title: 'Require Admin Payment Acceptance',
-    desc: 'Paid checkouts are held in Admin account until Admin accepts; 90% transfers to the Instructor account and 10% remains as Admin earning upon approval.',
+    title: 'Require Manual Admin Payment Acceptance',
+    desc: 'OFF by default (student payments accept automatically into Admin account, transferring 90% to Instructor and retaining 10% earning). Turn ON to hold payments pending manual acceptance.',
   },
   {
     key: 'allowStudentWithdrawals',
@@ -306,6 +310,85 @@ const AdminPanel = () => {
       toast.error(err.response?.data?.message || 'Failed to finalize withdrawal.');
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const [contactModal, setContactModal] = useState({
+    open: false,
+    withdrawal: null,
+    recipientRole: 'instructor',
+    subject: '',
+    message: '',
+    sendEmail: true,
+    sendNotification: true,
+    sending: false,
+  });
+
+  const buildWithdrawalMailDraft = (w, role) => {
+    const courseTitle = w.course?.title || 'Course';
+    const refundAmt = Number(w.refundAmount || 0).toFixed(2);
+    const instShare = (Number(w.refundAmount || 0) * 0.9).toFixed(2);
+    const studentName = `${w.student?.firstName || ''} ${w.student?.lastName || ''}`.trim() || 'Student';
+    const instName = `${w.instructor?.firstName || ''} ${w.instructor?.lastName || ''}`.trim() || 'Instructor';
+
+    if (role === 'instructor') {
+      return {
+        subject:
+          w.status === 'pending_instructor'
+            ? `Action Required: Withdrawal & 90% Refund Return for "${courseTitle}"`
+            : `Regarding Withdrawal Request for "${courseTitle}"`,
+        message:
+          w.status === 'pending_instructor'
+            ? `Hello ${instName},\n\nStudent ${studentName} (${w.student?.email || ''}) requested a course withdrawal for "${courseTitle}" ($${refundAmt}).\nReason: "${w.reason}"\n\nPlease review and accept this withdrawal in your Instructor Earnings panel to return the 90% share ($${instShare}) to Admin so we can process the student refund.`
+            : `Hello ${instName},\n\nFollowing up regarding the withdrawal request from ${studentName} for "${courseTitle}" ($${refundAmt}). Please let Admin know if you have any feedback.`,
+      };
+    }
+
+    if (role === 'student') {
+      return {
+        subject: `Update on Your Withdrawal Request for "${courseTitle}"`,
+        message: `Hello ${studentName},\n\nWe are reviewing your withdrawal request for "${courseTitle}" ($${refundAmt}). If you have any additional details to share, please reply to this message.`,
+      };
+    }
+
+    return {
+      subject: `Course Withdrawal Communication: "${courseTitle}"`,
+      message: `Hello ${instName} and ${studentName},\n\nWriting from SmartLearn Administration regarding the withdrawal request for "${courseTitle}" ($${refundAmt}).`,
+    };
+  };
+
+  const openWithdrawalContactModal = (w, role = 'instructor') => {
+    const draft = buildWithdrawalMailDraft(w, role);
+    setContactModal({
+      open: true,
+      withdrawal: w,
+      recipientRole: role,
+      subject: draft.subject,
+      message: draft.message,
+      sendEmail: true,
+      sendNotification: true,
+      sending: false,
+    });
+  };
+
+  const handleSendWithdrawalContact = async (e) => {
+    e.preventDefault();
+    const w = contactModal.withdrawal;
+    if (!w || !contactModal.message.trim()) return;
+    try {
+      setContactModal((p) => ({ ...p, sending: true }));
+      const { data } = await API.post(`/withdrawals/${w._id}/contact`, {
+        recipientRole: contactModal.recipientRole,
+        subject: contactModal.subject,
+        message: contactModal.message,
+        sendEmail: contactModal.sendEmail,
+        sendNotification: contactModal.sendNotification,
+      });
+      toast.success(data.message || 'Message sent!');
+      setContactModal((p) => ({ ...p, open: false, sending: false }));
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to send message.');
+      setContactModal((p) => ({ ...p, sending: false }));
     }
   };
 
@@ -959,10 +1042,10 @@ const AdminPanel = () => {
         <div className="bg-white rounded-2xl border border-surface-border shadow-card overflow-hidden">
           <div className="px-6 py-4 border-b border-surface-border">
             <h2 className="text-lg font-bold text-dark-900">
-              Student Course Withdrawals &amp; Money Back Approvals ({withdrawals.length})
+              Student Course Withdrawals &amp; Two-Stage Refund Flow ({withdrawals.length})
             </h2>
             <p className="text-xs text-dark-500">
-              Flow: 1. Student requests withdrawal (Instructor &amp; Admin notified) → 2. Instructor accepts → 3. Admin allows → Money returns to Student Wallet.
+              Flow: 1. Student requests withdrawal → 2. Instructor returns 90% share to Admin Account → 3. Admin refunds 100% back to Student Account.
             </p>
           </div>
 
@@ -998,11 +1081,13 @@ const AdminPanel = () => {
                           }`}
                         >
                           {w.status === 'pending_instructor'
-                            ? 'Step 1: Waiting Instructor Acceptance'
+                            ? 'Step 1: Waiting Instructor 90% Return to Admin'
                             : w.status === 'pending_admin'
-                            ? 'Step 2: Instructor Accepted — Ready for Admin'
+                            ? w.instructorReturnedToAdmin
+                              ? `Step 2: $${Number(w.instructorReturnedAmount || 0).toFixed(2)} Returned to Admin — Ready to Refund Student`
+                              : 'Step 2: Instructor Accepted — Ready for Admin Refund'
                             : w.status === 'approved'
-                            ? 'Allowed & Refunded to Student'
+                            ? 'Refunded to Student Account'
                             : w.status.replace(/_/g, ' ')}
                         </span>
                       </div>
@@ -1011,16 +1096,44 @@ const AdminPanel = () => {
                         Course: <strong>{w.course?.title}</strong> • Instructor:{' '}
                         <strong>
                           {w.instructor?.firstName} {w.instructor?.lastName}
-                        </strong>{' '}
-                        • Refund:{' '}
+                        </strong>
+                        {w.instructor?.email && (
+                          <span className="text-dark-400"> ({w.instructor.email})</span>
+                        )}{' '}
+                        • Student Refund:{' '}
                         <span className="font-mono font-bold text-emerald-700">
                           ${Number(w.refundAmount || 0).toFixed(2)}
                         </span>
+                        {w.instructorReturnedToAdmin && (
+                          <span className="ml-2 text-xs font-mono text-primary-700 font-semibold">
+                            (Instructor 90% returned: ${Number(w.instructorReturnedAmount || 0).toFixed(2)})
+                          </span>
+                        )}
                       </p>
                       <p className="text-xs text-dark-500">Reason: "{w.reason}"</p>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => openWithdrawalContactModal(w, 'instructor')}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-primary-50 hover:bg-primary-100 text-primary-800 border border-primary-200 text-xs font-bold transition"
+                        title={`Message & notify ${w.instructor?.firstName || 'Instructor'}`}
+                      >
+                        <HiOutlineChatAlt2 className="w-4 h-4" />
+                        <span>Contact Instructor</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => openWithdrawalContactModal(w, 'student')}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white hover:bg-surface-canvas text-dark-800 border border-surface-border text-xs font-bold transition"
+                        title="Send an email / notification to student or instructor"
+                      >
+                        <HiOutlineMail className="w-4 h-4" />
+                        <span>Send Mail</span>
+                      </button>
+
                       {canAdminAllow && (
                         <button
                           type="button"
@@ -1030,13 +1143,13 @@ const AdminPanel = () => {
                         >
                           <HiOutlineCheckCircle className="w-4 h-4" />
                           <span>
-                            Allow &amp; Refund ${Number(w.refundAmount || 0).toFixed(2)}
+                            Refund ${Number(w.refundAmount || 0).toFixed(2)} to Student
                           </span>
                         </button>
                       )}
                       {blockedByInstructorStep && (
                         <span className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">
-                          Locked until Instructor accepts
+                          Locked until Instructor returns 90% to Admin
                         </span>
                       )}
                       {(w.status === 'pending_instructor' || w.status === 'pending_admin') && (
@@ -1166,6 +1279,160 @@ const AdminPanel = () => {
           </div>
         </div>
       )}
+
+      {/* Contact Instructor / Send Mail Modal for Withdrawal Requests */}
+      <Modal
+        isOpen={contactModal.open}
+        onClose={() => setContactModal((p) => ({ ...p, open: false }))}
+        title="Send Mail & Contact Withdrawal Participant"
+      >
+        {contactModal.withdrawal && (
+          <form onSubmit={handleSendWithdrawalContact} className="space-y-4">
+            <div className="p-3 rounded-xl bg-surface-canvas border border-surface-border text-xs space-y-1">
+              <div className="font-bold text-dark-900">
+                {contactModal.withdrawal.course?.title}
+              </div>
+              <div className="text-dark-600">
+                Student: {contactModal.withdrawal.student?.firstName}{' '}
+                {contactModal.withdrawal.student?.lastName} (
+                <span className="font-mono">{contactModal.withdrawal.student?.email}</span>)
+              </div>
+              <div className="text-dark-600">
+                Instructor: {contactModal.withdrawal.instructor?.firstName}{' '}
+                {contactModal.withdrawal.instructor?.lastName} (
+                <span className="font-mono">{contactModal.withdrawal.instructor?.email}</span>)
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-dark-700 uppercase mb-1.5">
+                Recipient
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { id: 'instructor', label: 'Instructor' },
+                  { id: 'student', label: 'Student' },
+                  { id: 'both', label: 'Both' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      const draft = buildWithdrawalMailDraft(contactModal.withdrawal, opt.id);
+                      setContactModal((p) => ({
+                        ...p,
+                        recipientRole: opt.id,
+                        subject: draft.subject,
+                        message: draft.message,
+                      }));
+                    }}
+                    className={`py-2 px-3 rounded-lg border text-xs font-bold transition ${
+                      contactModal.recipientRole === opt.id
+                        ? 'border-primary-600 bg-primary-50 text-primary-800'
+                        : 'border-surface-border bg-white text-dark-700 hover:bg-surface-canvas'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-dark-700 uppercase mb-1">
+                Subject
+              </label>
+              <input
+                type="text"
+                required
+                value={contactModal.subject}
+                onChange={(e) => setContactModal((p) => ({ ...p, subject: e.target.value }))}
+                className="w-full px-3 py-2 border border-surface-border rounded-lg text-sm outline-none focus:border-primary-600"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-dark-700 uppercase mb-1">
+                Message
+              </label>
+              <textarea
+                rows={5}
+                required
+                value={contactModal.message}
+                onChange={(e) => setContactModal((p) => ({ ...p, message: e.target.value }))}
+                className="w-full px-3 py-2 border border-surface-border rounded-xl text-xs leading-relaxed outline-none focus:border-primary-600"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 text-xs font-semibold text-dark-700">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={contactModal.sendEmail}
+                  onChange={(e) => setContactModal((p) => ({ ...p, sendEmail: e.target.checked }))}
+                  className="rounded border-surface-border text-primary-700"
+                />
+                <span>Send Email (SMTP)</span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={contactModal.sendNotification}
+                  onChange={(e) =>
+                    setContactModal((p) => ({ ...p, sendNotification: e.target.checked }))
+                  }
+                  className="rounded border-surface-border text-primary-700"
+                />
+                <span>Send In-App Notification</span>
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-surface-border">
+              <a
+                href={`mailto:${
+                  contactModal.recipientRole === 'instructor'
+                    ? contactModal.withdrawal.instructor?.email || ''
+                    : contactModal.recipientRole === 'student'
+                    ? contactModal.withdrawal.student?.email || ''
+                    : [
+                        contactModal.withdrawal.instructor?.email,
+                        contactModal.withdrawal.student?.email,
+                      ]
+                        .filter(Boolean)
+                        .join(',')
+                }?subject=${encodeURIComponent(contactModal.subject)}&body=${encodeURIComponent(
+                  contactModal.message
+                )}`}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-surface-border text-xs font-bold text-dark-700 hover:bg-surface-canvas transition"
+              >
+                <HiOutlineMail className="w-4 h-4" />
+                <span>Open Mail App</span>
+              </a>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setContactModal((p) => ({ ...p, open: false }))}
+                  className="btn-outline text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    contactModal.sending ||
+                    (!contactModal.sendEmail && !contactModal.sendNotification)
+                  }
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary-800 hover:bg-primary-900 text-white text-xs font-bold transition disabled:opacity-50"
+                >
+                  <HiOutlinePaperAirplane className="w-4 h-4 rotate-90" />
+                  <span>{contactModal.sending ? 'Sending...' : 'Send Now'}</span>
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
+      </Modal>
     </div>
   );
 };

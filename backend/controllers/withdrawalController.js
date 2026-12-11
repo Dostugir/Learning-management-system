@@ -19,7 +19,13 @@ const Order = require('../models/Order');
 const User = require('../models/User');
 const { createNotification } = require('../utils/helpers');
 const { getPlatformSettings, notifyAdmins } = require('../utils/settingsHelper');
-const { reverseOrderTransferOnRefund } = require('../utils/moneyTransfer');
+const { sendMail, isMailConfigured } = require('../utils/mailer');
+const {
+  round2,
+  transferWithdrawalRefundFromInstructorToAdmin,
+  reverseInstructorReturnWhenAdminDeclines,
+  transferWithdrawalRefundFromAdminToStudent,
+} = require('../utils/moneyTransfer');
 
 /**
  * Student submits a course withdrawal & refund request
@@ -120,17 +126,15 @@ const requestWithdrawal = async (req, res) => {
 
     await createNotification(
       req.user._id,
-      'Withdrawal Request Submitted',
-      `Your withdrawal request for "${course.title}" was sent to both the Instructor and Admin.`,
+      'Withdrawal Pending',
+      `Your withdrawal for "${course.title}" is pending.`,
       'info',
       '/my-courses'
     );
 
     res.status(201).json({
       success: true,
-      message: twoStep
-        ? 'Withdrawal request sent! Instructor and Admin have been notified. After Instructor acceptance, Admin will allow the refund.'
-        : 'Withdrawal request submitted for Admin approval.',
+      message: 'Your withdrawal is pending.',
       withdrawal,
     });
   } catch (error) {
@@ -179,7 +183,7 @@ const getInstructorWithdrawals = async (req, res) => {
     const withdrawals = await WithdrawalRequest.find(filter)
       .populate('student', 'firstName lastName email')
       .populate('course', 'title price thumbnail')
-      .populate('orderId', 'transactionId amount status paymentMethod')
+      .populate('orderId', 'transactionId amount instructorEarnings platformFee status paymentMethod')
       .sort({ createdAt: -1 });
 
     res.status(200).json({
@@ -261,9 +265,10 @@ const decideWithdrawalInstructor = async (req, res) => {
       });
     }
 
-    const [course, student] = await Promise.all([
+    const [course, student, order] = await Promise.all([
       Course.findById(withdrawal.course),
       User.findById(withdrawal.student),
+      withdrawal.orderId ? Order.findById(withdrawal.orderId) : Promise.resolve(null),
     ]);
 
     withdrawal.instructorDecidedBy = req.user._id;
@@ -286,7 +291,7 @@ const decideWithdrawalInstructor = async (req, res) => {
         'Withdrawal Declined by Instructor',
         `Instructor declined withdrawal request from ${student ? `${student.firstName} ${student.lastName}` : 'student'} for "${course?.title || 'course'}".`,
         'info',
-        '/admin'
+        '/admin?tab=withdrawals'
       );
 
       return res.status(200).json({
@@ -296,28 +301,47 @@ const decideWithdrawalInstructor = async (req, res) => {
       });
     }
 
+    // Stage 1: Instructor returns 90% share from Instructor Account -> Admin Account
+    const stage1 = await transferWithdrawalRefundFromInstructorToAdmin(order, withdrawal);
+    if (stage1 && stage1.ok === false) {
+      return res.status(400).json({
+        success: false,
+        message: stage1.message || 'Could not transfer instructor share back to Admin account.',
+      });
+    }
+
     withdrawal.status = 'pending_admin';
     await withdrawal.save();
 
+    const returnedAmt = round2(stage1?.returnedAmount || 0);
+    const totalRefundAmt = round2(withdrawal.refundAmount || 0);
+
     await notifyAdmins(
-      'Instructor Accepted Withdrawal — Admin Action Needed',
-      `Instructor accepted ${student ? `${student.firstName} ${student.lastName}` : 'a student'}'s withdrawal from "${course?.title || 'course'}" ($${Number(withdrawal.refundAmount || 0).toFixed(2)}). Allow it in Admin Panel to refund the student.`,
+      'Step 1 Complete: Instructor Returned Refund Share to Admin',
+      returnedAmt > 0
+        ? `Instructor accepted withdrawal for "${course?.title || 'course'}" and transferred $${returnedAmt.toFixed(2)} (90% share) back to Admin Account. Allow refund of $${totalRefundAmt.toFixed(2)} to ${student ? `${student.firstName} ${student.lastName}` : 'student'}.`
+        : `Instructor accepted ${student ? `${student.firstName} ${student.lastName}` : 'a student'}'s withdrawal from "${course?.title || 'course'}". Ready for Admin allowance.`,
       'warning',
-      '/admin'
+      '/admin?tab=withdrawals'
     );
 
     await createNotification(
       withdrawal.student,
-      'Instructor Accepted Withdrawal',
-      `Instructor accepted your withdrawal request for "${course?.title || 'course'}". Admin will review next to finalize and return your money.`,
+      'Withdrawal Pending',
+      `Your withdrawal for "${course?.title || 'course'}" is pending.`,
       'info',
       '/my-courses'
     );
 
     res.status(200).json({
       success: true,
-      message: 'Withdrawal accepted! Forwarded to Admin for final allowance and student refund.',
+      message:
+        returnedAmt > 0
+          ? `Withdrawal accepted & $${returnedAmt.toFixed(2)} (90%) returned to Admin Account! Forwarded to Admin to refund the student.`
+          : 'Withdrawal accepted! Forwarded to Admin for final allowance and student refund.',
       withdrawal,
+      returnedToAdmin: returnedAmt,
+      instructorBalance: stage1?.instructorBalance,
     });
   } catch (error) {
     console.error('Error in decideWithdrawalInstructor:', error);
@@ -359,14 +383,16 @@ const decideWithdrawalAdmin = async (req, res) => {
     if (settings.requireTwoStepWithdrawalApproval && withdrawal.status === 'pending_instructor') {
       return res.status(400).json({
         success: false,
-        message: 'Instructor acceptance is required first before Admin can allow this withdrawal.',
+        message:
+          'Step 1 Required: Instructor must accept the withdrawal and refund their 90% share to Admin Account first.',
       });
     }
 
-    const [course, student, enrollment] = await Promise.all([
+    const [course, student, enrollment, order] = await Promise.all([
       Course.findById(withdrawal.course),
       User.findById(withdrawal.student),
       Enrollment.findById(withdrawal.enrollment),
+      withdrawal.orderId ? Order.findById(withdrawal.orderId) : Promise.resolve(null),
     ]);
 
     withdrawal.adminDecidedBy = req.user._id;
@@ -374,6 +400,7 @@ const decideWithdrawalAdmin = async (req, res) => {
     withdrawal.adminNote = note;
 
     if (decision === 'reject') {
+      const reversed = await reverseInstructorReturnWhenAdminDeclines(order, withdrawal);
       withdrawal.status = 'rejected_by_admin';
       await withdrawal.save();
 
@@ -389,18 +416,40 @@ const decideWithdrawalAdmin = async (req, res) => {
         await createNotification(
           withdrawal.instructor,
           'Admin Declined Withdrawal Request',
-          `Admin declined ${student ? `${student.firstName} ${student.lastName}` : 'student'}'s withdrawal from "${course?.title || 'course'}".`,
+          reversed.reversed
+            ? `Admin declined ${student ? `${student.firstName} ${student.lastName}` : 'student'}'s withdrawal from "${course?.title || 'course'}". Your $${reversed.restoredAmount.toFixed(2)} share was restored back to your Instructor Account.`
+            : `Admin declined ${student ? `${student.firstName} ${student.lastName}` : 'student'}'s withdrawal from "${course?.title || 'course'}".`,
           'info',
-          '/dashboard'
+          '/instructor/earnings'
         );
       }
 
       return res.status(200).json({
         success: true,
-        message: 'Withdrawal request declined by Admin.',
+        message: reversed.reversed
+          ? `Withdrawal declined and $${reversed.restoredAmount.toFixed(2)} restored to Instructor Account.`
+          : 'Withdrawal request declined by Admin.',
         withdrawal,
       });
     }
+
+    // Stage 2: Transfer full 100% refund from Admin Account -> Student Account
+    const stage2 = await transferWithdrawalRefundFromAdminToStudent(order, withdrawal, student);
+    if (stage2 && stage2.ok === false) {
+      return res.status(400).json({
+        success: false,
+        message: stage2.message || 'Could not process refund transfer from Admin to Student.',
+      });
+    }
+
+    if (order) {
+      order.approvalNote = `Refunded (Instructor -> Admin -> Student)${note ? `: ${note}` : ''}`;
+      order.approvedBy = req.user._id;
+      order.approvedAt = new Date();
+      await order.save();
+    }
+
+    await withdrawal.save();
 
     // Drop active enrollment & safely decrement course enrollment count
     if (enrollment && enrollment.status !== 'dropped') {
@@ -413,30 +462,7 @@ const decideWithdrawalAdmin = async (req, res) => {
       }
     }
 
-    // Mark payment order refunded & reverse settled Admin (10%) / Instructor (90%) wallet shares
-    if (withdrawal.orderId) {
-      const order = await Order.findById(withdrawal.orderId);
-      if (order && order.status === 'completed') {
-        await reverseOrderTransferOnRefund(order);
-        order.status = 'refunded';
-        order.approvalNote = `Refunded on withdrawal${note ? `: ${note}` : ''}`;
-        order.approvedBy = req.user._id;
-        order.approvedAt = new Date();
-        await order.save();
-      }
-    }
-
-    // Return money to student's SmartLearn Wallet
-    const refundAmount = Number(withdrawal.refundAmount || 0);
-    if (student && refundAmount > 0) {
-      student.walletBalance =
-        Math.round(((Number(student.walletBalance) || 0) + refundAmount) * 100) / 100;
-      await student.save();
-    }
-
-    withdrawal.status = 'approved';
-    withdrawal.refundedAt = new Date();
-    await withdrawal.save();
+    const refundAmount = round2(stage2?.refundAmount || withdrawal.refundAmount || 0);
 
     await createNotification(
       withdrawal.student,
@@ -476,6 +502,144 @@ const decideWithdrawalAdmin = async (req, res) => {
   }
 };
 
+const escapeHtml = (str = '') =>
+  String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+/**
+ * Admin contacts instructor and/or student by email & in-app notification for a withdrawal request
+ * @route POST /api/withdrawals/:id/contact
+ * @access Private (Admin)
+ */
+const contactWithdrawalParticipant = async (req, res) => {
+  try {
+    const {
+      recipientRole = 'instructor',
+      subject = '',
+      message = '',
+      sendEmail = true,
+      sendNotification = true,
+    } = req.body;
+
+    if (!['instructor', 'student', 'both'].includes(recipientRole)) {
+      return res.status(400).json({
+        success: false,
+        message: 'recipientRole must be "instructor", "student", or "both".',
+      });
+    }
+
+    const trimmedMsg = String(message || '').trim();
+    if (trimmedMsg.length < 3) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please write a message before sending.',
+      });
+    }
+
+    const withdrawal = await WithdrawalRequest.findById(req.params.id);
+    if (!withdrawal) {
+      return res.status(404).json({ success: false, message: 'Withdrawal request not found.' });
+    }
+
+    const [course, student, instructor] = await Promise.all([
+      Course.findById(withdrawal.course),
+      User.findById(withdrawal.student),
+      User.findById(withdrawal.instructor),
+    ]);
+
+    const finalSubject =
+      String(subject || '').trim() ||
+      `Withdrawal Update: ${course?.title || 'Course'}`;
+
+    const targets = [];
+    if ((recipientRole === 'instructor' || recipientRole === 'both') && instructor) {
+      targets.push({ role: 'instructor', user: instructor, link: '/instructor/earnings' });
+    }
+    if ((recipientRole === 'student' || recipientRole === 'both') && student) {
+      targets.push({ role: 'student', user: student, link: '/my-courses' });
+    }
+
+    if (targets.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: 'No valid recipient account found for this withdrawal request.',
+      });
+    }
+
+    const htmlBody = `
+      <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:16px;color:#111827;">
+        <h2 style="margin:0 0 8px;color:#0b4f4a;">${escapeHtml(finalSubject)}</h2>
+        <p style="font-size:12px;color:#6b7280;margin:0 0 16px;">
+          Course: <strong>${escapeHtml(course?.title || 'Course')}</strong>
+        </p>
+        <div style="padding:14px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;white-space:pre-wrap;font-size:14px;line-height:1.6;">
+          ${escapeHtml(trimmedMsg)}
+        </div>
+        <p style="font-size:12px;color:#6b7280;margin-top:16px;">Sent by SmartLearn LMS Administration</p>
+      </div>
+    `;
+
+    const deliveryResults = [];
+    for (const target of targets) {
+      const entry = {
+        role: target.role,
+        name: `${target.user.firstName || ''} ${target.user.lastName || ''}`.trim() || target.user.email,
+        email: target.user.email,
+        inAppNotified: false,
+        emailDelivered: false,
+        emailReason: null,
+      };
+
+      if (sendNotification) {
+        await createNotification(target.user._id, finalSubject, trimmedMsg, 'info', target.link);
+        entry.inAppNotified = true;
+      }
+
+      if (sendEmail && target.user.email) {
+        const mailRes = await sendMail({
+          to: target.user.email,
+          subject: finalSubject,
+          text: trimmedMsg,
+          html: htmlBody,
+        });
+        entry.emailDelivered = Boolean(mailRes?.delivered);
+        entry.emailReason = mailRes?.reason || null;
+      }
+
+      deliveryResults.push(entry);
+    }
+
+    const smtpConfigured = isMailConfigured();
+    const emailedAny = deliveryResults.some((d) => d.emailDelivered);
+    const names = deliveryResults.map((d) => `${d.name} (${d.email})`).join(', ');
+
+    let summaryMsg;
+    if (emailedAny) {
+      summaryMsg = `Email & notification sent to ${names}.`;
+    } else if (sendEmail && !smtpConfigured) {
+      summaryMsg = `In-app notification delivered to ${names} (SMTP email not configured in .env; logged cleanly in server console).`;
+    } else {
+      summaryMsg = `Notification sent to ${names}.`;
+    }
+
+    res.status(200).json({
+      success: true,
+      smtpConfigured,
+      deliveryResults,
+      message: summaryMsg,
+    });
+  } catch (error) {
+    console.error('Error in contactWithdrawalParticipant:', error);
+    res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to send message.',
+    });
+  }
+};
+
 module.exports = {
   requestWithdrawal,
   getMyWithdrawals,
@@ -483,4 +647,5 @@ module.exports = {
   getAdminWithdrawals,
   decideWithdrawalInstructor,
   decideWithdrawalAdmin,
+  contactWithdrawalParticipant,
 };

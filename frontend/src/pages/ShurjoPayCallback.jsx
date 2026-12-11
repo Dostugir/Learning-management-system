@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import API from '../api/axios';
 import { useAuth } from '../context/AuthContext';
+import { useNavigation } from '../context/NavigationContext';
 import LoadingSpinner from '../components/LoadingSpinner';
 import {
   HiOutlineCheckCircle,
@@ -27,12 +28,38 @@ const extractOrderId = (searchParams) => {
   return '';
 };
 
+const getPaidMarkKey = (orderId) => `smartlearn_paid_done_${orderId}`;
+
+const readPaidMark = (orderId) => {
+  if (!orderId || typeof sessionStorage === 'undefined') return null;
+  try {
+    const raw = sessionStorage.getItem(getPaidMarkKey(orderId));
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+};
+
+const writePaidMark = (orderId, payload) => {
+  if (!orderId || typeof sessionStorage === 'undefined') return;
+  try {
+    sessionStorage.setItem(getPaidMarkKey(orderId), JSON.stringify(payload));
+  } catch {
+    // Ignore storage issues
+  }
+};
+
 const ShurjoPayCallback = ({ mode = 'callback' }) => {
   const [searchParams] = useSearchParams();
   const { refreshUser } = useAuth();
+  const { navigateSafely, purgePaymentHistory, saveRouteState } = useNavigation();
   const orderId = extractOrderId(searchParams);
+  const priorMark = readPaidMark(orderId);
 
-  const [status, setStatus] = useState(mode === 'cancel' ? 'cancelled' : 'verifying');
+  const [status, setStatus] = useState(() => {
+    if (mode === 'callback' && priorMark?.dest) return 'redirecting';
+    return mode === 'cancel' ? 'cancelled' : 'verifying';
+  });
   const [message, setMessage] = useState(
     mode === 'cancel'
       ? 'Payment was cancelled on the shurjoPay checkout page.'
@@ -40,9 +67,18 @@ const ShurjoPayCallback = ({ mode = 'callback' }) => {
   );
   const [result, setResult] = useState(null);
   const ranRef = useRef(false);
+  const finalizedDestRef = useRef(priorMark?.dest || null);
+
+  // Immediately hide payment view if user navigated Back/Forward to an already completed payment
+  useEffect(() => {
+    if (status === 'redirecting' && priorMark?.dest) {
+      purgePaymentHistory();
+      navigateSafely(priorMark.dest, { replace: true });
+    }
+  }, [status, priorMark?.dest, purgePaymentHistory, navigateSafely]);
 
   useEffect(() => {
-    if (ranRef.current) return;
+    if (status === 'redirecting' || ranRef.current) return undefined;
     ranRef.current = true;
 
     const finalize = async () => {
@@ -64,6 +100,31 @@ const ShurjoPayCallback = ({ mode = 'callback' }) => {
 
       try {
         const { data } = await API.post('/orders/shurjopay/verify', { orderId });
+        const cid = data?.course?._id || data?.order?.course;
+        const dest = data.requiresApproval
+          ? '/my-courses'
+          : cid
+          ? `/course/${cid}/learn`
+          : '/my-courses';
+
+        if (cid && data.enrollment) {
+          saveRouteState(`course_detail_${cid}`, (prev) => ({
+            ...(prev || {}),
+            enrollment: data.enrollment,
+            pendingOrder: null,
+          }));
+        }
+
+        // Already completed in a prior session -> never display payment view again
+        if (data.alreadyCompleted) {
+          writePaidMark(orderId, { dest, cid });
+          purgePaymentHistory();
+          setStatus('redirecting');
+          navigateSafely(dest, { replace: true });
+          return;
+        }
+
+        finalizedDestRef.current = dest;
         setResult(data);
         await refreshUser?.();
         if (data.requiresApproval) {
@@ -86,11 +147,42 @@ const ShurjoPayCallback = ({ mode = 'callback' }) => {
     };
 
     finalize();
-  }, [mode, orderId, refreshUser]);
+
+    return () => {
+      if (orderId && finalizedDestRef.current) {
+        writePaidMark(orderId, { dest: finalizedDestRef.current });
+        purgePaymentHistory();
+      }
+    };
+  }, [
+    mode,
+    orderId,
+    status,
+    refreshUser,
+    purgePaymentHistory,
+    navigateSafely,
+    saveRouteState,
+  ]);
 
   const courseId = result?.course?._id || result?.order?.course || result?.courseId;
   const order = result?.order;
   const verification = result?.verification;
+
+  const leavePaymentScreen = (targetPath) => {
+    if (orderId && finalizedDestRef.current) {
+      writePaidMark(orderId, { dest: finalizedDestRef.current, cid: courseId || null });
+    }
+    purgePaymentHistory();
+    navigateSafely(targetPath, { replace: true });
+  };
+
+  if (status === 'redirecting') {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-16">
+        <LoadingSpinner text="Opening your enrolled course..." />
+      </div>
+    );
+  }
 
   if (status === 'verifying') {
     return (
@@ -137,6 +229,8 @@ const ShurjoPayCallback = ({ mode = 'callback' }) => {
                   ? 'Verified — Awaiting Admin Approval'
                   : status === 'cancelled'
                   ? 'Payment Cancelled'
+                  : result?.sessionExpired
+                  ? 'Payment Session Timed Out (10 Min)'
                   : 'Payment Not Verified'}
               </h1>
             </div>
@@ -195,40 +289,33 @@ const ShurjoPayCallback = ({ mode = 'callback' }) => {
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-            {courseId ? (
-              <Link
-                to={`/courses/${courseId}`}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-surface-border text-xs font-bold text-dark-700 hover:bg-surface-canvas transition"
-              >
-                <HiOutlineArrowLeft className="w-4 h-4" />
-                Back to Course Details
-              </Link>
-            ) : (
-              <Link
-                to="/courses"
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-surface-border text-xs font-bold text-dark-700 hover:bg-surface-canvas transition"
-              >
-                <HiOutlineArrowLeft className="w-4 h-4" />
-                Browse Catalog
-              </Link>
-            )}
+            <button
+              type="button"
+              onClick={() => leavePaymentScreen(courseId ? `/courses/${courseId}` : '/courses')}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-surface-border text-xs font-bold text-dark-700 hover:bg-surface-canvas transition"
+            >
+              <HiOutlineArrowLeft className="w-4 h-4" />
+              {courseId ? 'Back to Course Details' : 'Browse Catalog'}
+            </button>
 
             {status === 'success' && courseId ? (
-              <Link
-                to={`/course/${courseId}/learn`}
+              <button
+                type="button"
+                onClick={() => leavePaymentScreen(`/course/${courseId}/learn`)}
                 className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-primary-800 hover:bg-primary-900 text-white text-xs font-bold shadow-sm transition"
               >
                 <span>Open Classroom</span>
                 <HiOutlineArrowRight className="w-4 h-4" />
-              </Link>
+              </button>
             ) : status === 'pending_admin' ? (
-              <Link
-                to="/my-courses"
+              <button
+                type="button"
+                onClick={() => leavePaymentScreen('/my-courses')}
                 className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-sm transition"
               >
                 <span>Go to My Learning</span>
                 <HiOutlineArrowRight className="w-4 h-4" />
-              </Link>
+              </button>
             ) : null}
           </div>
         </div>

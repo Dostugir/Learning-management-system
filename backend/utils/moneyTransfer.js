@@ -141,6 +141,157 @@ const reverseOrderTransferOnRefund = async (order) => {
   }
 };
 
+/**
+ * Refund Stage 1: Instructor returns their 90% share back into Admin Account
+ */
+const transferWithdrawalRefundFromInstructorToAdmin = async (order, withdrawal) => {
+  if (!withdrawal) return { ok: true, transferred: false, returnedAmount: 0 };
+  if (withdrawal.instructorReturnedToAdmin) {
+    return {
+      ok: true,
+      transferred: false,
+      alreadyReturned: true,
+      returnedAmount: round2(withdrawal.instructorReturnedAmount || 0),
+    };
+  }
+
+  const gross = round2(order?.amount || withdrawal.refundAmount || 0);
+  if (!order || gross <= 0 || !order.settledToInstructor) {
+    return { ok: true, transferred: false, returnedAmount: 0 };
+  }
+
+  const returnAmount = round2(
+    order.instructorEarnings || calculateRevenueSplit(gross).instructorEarnings
+  );
+  if (returnAmount <= 0) {
+    return { ok: true, transferred: false, returnedAmount: 0 };
+  }
+
+  const [instructor, admin] = await Promise.all([
+    User.findById(order.instructor || withdrawal.instructor),
+    getPrimaryAdminAccount(),
+  ]);
+
+  const instrBal = round2(instructor?.walletBalance || 0);
+  if (instructor && instrBal < returnAmount) {
+    return {
+      ok: false,
+      insufficientBalance: true,
+      available: instrBal,
+      required: returnAmount,
+      message: `Insufficient balance ($${instrBal.toFixed(2)}) in Instructor Account to refund $${returnAmount.toFixed(2)} (90% share) back to Admin Account.`,
+    };
+  }
+
+  if (instructor) {
+    instructor.walletBalance = round2(instrBal - returnAmount);
+    await instructor.save();
+  }
+  if (admin) {
+    admin.walletBalance = round2((Number(admin.walletBalance) || 0) + returnAmount);
+    await admin.save();
+  }
+
+  order.settledToInstructor = false;
+  order.settledAt = null;
+  await order.save();
+
+  withdrawal.instructorReturnedToAdmin = true;
+  withdrawal.instructorReturnedAmount = returnAmount;
+
+  return {
+    ok: true,
+    transferred: true,
+    returnedAmount: returnAmount,
+    instructorBalance: instructor ? Number(instructor.walletBalance) : 0,
+    adminBalance: admin ? Number(admin.walletBalance) : 0,
+  };
+};
+
+/**
+ * If Admin rejects a withdrawal AFTER Instructor already returned 90% in Stage 1,
+ * return that 90% share cleanly back to Instructor Account.
+ */
+const reverseInstructorReturnWhenAdminDeclines = async (order, withdrawal) => {
+  const returnAmount = round2(withdrawal?.instructorReturnedAmount || 0);
+  if (!withdrawal?.instructorReturnedToAdmin || returnAmount <= 0) {
+    return { reversed: false, restoredAmount: 0 };
+  }
+
+  const [admin, instructor] = await Promise.all([
+    getPrimaryAdminAccount(),
+    User.findById(order?.instructor || withdrawal.instructor),
+  ]);
+
+  if (admin) {
+    admin.walletBalance = round2(Math.max(0, (Number(admin.walletBalance) || 0) - returnAmount));
+    await admin.save();
+  }
+  if (instructor) {
+    instructor.walletBalance = round2((Number(instructor.walletBalance) || 0) + returnAmount);
+    await instructor.save();
+  }
+
+  if (order) {
+    order.settledToInstructor = true;
+    order.settledAt = new Date();
+    await order.save();
+  }
+
+  withdrawal.instructorReturnedToAdmin = false;
+  withdrawal.instructorReturnedAmount = 0;
+  return { reversed: true, restoredAmount: returnAmount };
+};
+
+/**
+ * Refund Stage 2: Admin sends full 100% refund from Admin Account -> Student Account
+ */
+const transferWithdrawalRefundFromAdminToStudent = async (order, withdrawal, student) => {
+  const refundAmount = round2(withdrawal?.refundAmount || order?.amount || 0);
+  if (withdrawal?.adminReturnedToStudent) {
+    return {
+      ok: true,
+      alreadyRefunded: true,
+      refundAmount,
+      studentBalance: Number(student?.walletBalance || 0),
+    };
+  }
+
+  if (order && order.status === 'completed' && !withdrawal.instructorReturnedToAdmin && order.settledToInstructor) {
+    const stage1 = await transferWithdrawalRefundFromInstructorToAdmin(order, withdrawal);
+    if (stage1 && stage1.ok === false) return stage1;
+  }
+
+  let admin = await getPrimaryAdminAccount();
+  if (refundAmount > 0 && admin && (order?.collectedToAdmin || withdrawal?.instructorReturnedToAdmin)) {
+    admin.walletBalance = round2(Math.max(0, (Number(admin.walletBalance) || 0) - refundAmount));
+    await admin.save();
+  }
+
+  if (order && order.status === 'completed') {
+    order.collectedToAdmin = false;
+    order.settledToInstructor = false;
+    order.status = 'refunded';
+    await order.save();
+  }
+
+  if (student && refundAmount > 0) {
+    student.walletBalance = round2((Number(student.walletBalance) || 0) + refundAmount);
+    await student.save();
+  }
+
+  withdrawal.adminReturnedToStudent = refundAmount > 0;
+  withdrawal.status = 'approved';
+  withdrawal.refundedAt = new Date();
+
+  return {
+    ok: true,
+    refundAmount,
+    studentBalance: Number(student?.walletBalance || 0),
+    adminBalance: admin ? Number(admin.walletBalance) : 0,
+  };
+};
+
 module.exports = {
   INSTRUCTOR_SHARE_RATE,
   PLATFORM_FEE_RATE,
@@ -151,4 +302,7 @@ module.exports = {
   transferInstructorShareFromAdmin,
   reverseAdminEscrowOnReject,
   reverseOrderTransferOnRefund,
+  transferWithdrawalRefundFromInstructorToAdmin,
+  reverseInstructorReturnWhenAdminDeclines,
+  transferWithdrawalRefundFromAdminToStudent,
 };

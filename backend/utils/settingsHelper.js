@@ -14,7 +14,7 @@ const DEFAULT_SETTINGS = {
   requireAdminCourseApproval: true,
   allowModuleUpload: true,
   allowPaymentReceive: true,
-  requireAdminPaymentApproval: true,
+  requireAdminPaymentApproval: false,
   allowStudentWithdrawals: true,
   requireTwoStepWithdrawalApproval: true,
   allowRegistration: true,

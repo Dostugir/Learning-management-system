@@ -224,6 +224,7 @@ const tableSchemas = [
     collectedToAdmin TINYINT(1) DEFAULT 0,
     settledToInstructor TINYINT(1) DEFAULT 0,
     settledAt DATETIME NULL,
+    expiresAt DATETIME NULL,
     approvalNote TEXT,
     approvedBy VARCHAR(36) NULL,
     approvedAt DATETIME NULL,
@@ -409,7 +410,7 @@ const tableSchemas = [
     requireAdminCourseApproval TINYINT(1) DEFAULT 1,
     allowModuleUpload TINYINT(1) DEFAULT 1,
     allowPaymentReceive TINYINT(1) DEFAULT 1,
-    requireAdminPaymentApproval TINYINT(1) DEFAULT 1,
+    requireAdminPaymentApproval TINYINT(1) DEFAULT 0,
     allowStudentWithdrawals TINYINT(1) DEFAULT 1,
     requireTwoStepWithdrawalApproval TINYINT(1) DEFAULT 1,
     shurjopayEnabled TINYINT(1) DEFAULT 1,
@@ -435,6 +436,9 @@ const tableSchemas = [
     enrollment VARCHAR(36) NOT NULL,
     orderId VARCHAR(36) NULL,
     refundAmount DECIMAL(10,2) DEFAULT 0.00,
+    instructorReturnedToAdmin TINYINT(1) DEFAULT 0,
+    instructorReturnedAmount DECIMAL(10,2) DEFAULT 0.00,
+    adminReturnedToStudent TINYINT(1) DEFAULT 0,
     reason TEXT NOT NULL,
     status ENUM('pending_instructor', 'pending_admin', 'approved', 'rejected_by_instructor', 'rejected_by_admin') DEFAULT 'pending_instructor',
     instructorNote TEXT,
@@ -670,6 +674,8 @@ const columnPatches = [
   { table: 'platform_settings', column: 'shurjopayExchangeRate', sql: 'ALTER TABLE `platform_settings` ADD COLUMN `shurjopayExchangeRate` DECIMAL(10,2) DEFAULT 120.00;' },
   { table: 'orders', column: 'gatewayOrderId', sql: "ALTER TABLE `orders` ADD COLUMN `gatewayOrderId` VARCHAR(120) DEFAULT '', ADD COLUMN `gatewayStatus` VARCHAR(60) DEFAULT '', ADD COLUMN `gatewayPayload` LONGTEXT, MODIFY COLUMN `paymentMethod` ENUM('card', 'bkash', 'nagad', 'stripe', 'shurjopay', 'wallet', 'free') DEFAULT 'card';" },
   { table: 'orders', column: 'collectedToAdmin', sql: 'ALTER TABLE `orders` ADD COLUMN `collectedToAdmin` TINYINT(1) DEFAULT 0, ADD COLUMN `settledToInstructor` TINYINT(1) DEFAULT 0, ADD COLUMN `settledAt` DATETIME NULL;' },
+  { table: 'orders', column: 'expiresAt', sql: 'ALTER TABLE `orders` ADD COLUMN `expiresAt` DATETIME NULL;' },
+  { table: 'withdrawal_requests', column: 'instructorReturnedToAdmin', sql: 'ALTER TABLE `withdrawal_requests` ADD COLUMN `instructorReturnedToAdmin` TINYINT(1) DEFAULT 0, ADD COLUMN `instructorReturnedAmount` DECIMAL(10,2) DEFAULT 0.00, ADD COLUMN `adminReturnedToStudent` TINYINT(1) DEFAULT 0;' },
   { table: 'modules', column: 'description', sql: 'ALTER TABLE \`modules\` ADD COLUMN \`description\` TEXT;' },
   { table: 'users', column: 'walletBalance', sql: 'ALTER TABLE \`users\` ADD COLUMN \`walletBalance\` DECIMAL(10,2) DEFAULT 0.00;' },
   { table: 'users', column: 'canCreateCourse', sql: 'ALTER TABLE \`users\` ADD COLUMN \`canCreateCourse\` TINYINT(1) DEFAULT 1;' },
@@ -796,6 +802,15 @@ const initMySQL = async () => {
       if (!colSet.has(`${patch.table}.${patch.column}`)) {
         try {
           await pool.query(patch.sql);
+          if (
+            patch.table === 'withdrawal_requests' &&
+            patch.column === 'instructorReturnedToAdmin'
+          ) {
+            await pool.query(
+              'UPDATE `platform_settings` SET `requireAdminPaymentApproval` = 0 WHERE `settingKey` = ?',
+              ['global']
+            );
+          }
         } catch {
           // Ignore if concurrently added
         }

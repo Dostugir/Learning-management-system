@@ -6,6 +6,7 @@
 
 import React, { useState, useEffect } from 'react';
 import API from '../api/axios';
+import { useAuth } from '../context/AuthContext';
 import StatCard from '../components/StatCard';
 import LoadingSpinner from '../components/LoadingSpinner';
 import PayoutPanel from '../components/PayoutPanel';
@@ -21,6 +22,7 @@ import {
 } from 'react-icons/hi';
 
 const InstructorEarnings = () => {
+  const { refreshUser } = useAuth();
   const [earningsData, setEarningsData] = useState(null);
   const [withdrawals, setWithdrawals] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -63,7 +65,7 @@ const InstructorEarnings = () => {
         note,
       });
       toast.success(data.message);
-      await fetchEarningsAndWithdrawals();
+      await Promise.all([fetchEarningsAndWithdrawals(), refreshUser?.()]);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to update withdrawal decision.');
     } finally {
@@ -139,7 +141,7 @@ const InstructorEarnings = () => {
               Student Withdrawal &amp; Refund Requests ({withdrawals.length})
             </h3>
             <p className="text-xs text-gray-500">
-              Step 1: Instructor acceptance sends the request to Admin for final allowance and student refund.
+              Step 1: Accepting returns your 90% share to Admin Account → Step 2: Admin refunds 100% back to the student.
             </p>
           </div>
           {pendingWithdrawals.length > 0 && (
@@ -171,17 +173,24 @@ const InstructorEarnings = () => {
                       }`}
                     >
                       {w.status === 'pending_instructor'
-                        ? 'Needs Your Acceptance'
+                        ? 'Needs Your 90% Return to Admin'
                         : w.status === 'pending_admin'
-                        ? 'Accepted — Waiting Admin Allowance'
+                        ? w.instructorReturnedToAdmin
+                          ? `Returned $${Number(w.instructorReturnedAmount || 0).toFixed(2)} to Admin • Waiting Student Refund`
+                          : 'Accepted — Waiting Admin Refund'
                         : w.status.replace(/_/g, ' ')}
                     </span>
                   </div>
                   <p className="text-xs font-semibold text-gray-700">
-                    Course: {w.course?.title} • Refund Amount:{' '}
+                    Course: {w.course?.title} • Student Refund:{' '}
                     <span className="font-mono font-bold text-emerald-700">
                       ${Number(w.refundAmount || 0).toFixed(2)}
                     </span>
+                    {w.orderId?.instructorEarnings ? (
+                      <span className="ml-2 font-mono text-primary-700">
+                        (Your 90% to Admin: ${Number(w.orderId.instructorEarnings).toFixed(2)})
+                      </span>
+                    ) : null}
                   </p>
                   <p className="text-xs text-gray-500">Reason: "{w.reason}"</p>
                 </div>
@@ -195,7 +204,11 @@ const InstructorEarnings = () => {
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition disabled:opacity-50"
                     >
                       <HiOutlineCheckCircle className="w-4 h-4" />
-                      <span>Accept Withdrawal</span>
+                      <span>
+                        {w.orderId?.instructorEarnings
+                          ? `Return 90% ($${Number(w.orderId.instructorEarnings).toFixed(2)}) to Admin`
+                          : 'Accept & Return Share to Admin'}
+                      </span>
                     </button>
                     <button
                       type="button"

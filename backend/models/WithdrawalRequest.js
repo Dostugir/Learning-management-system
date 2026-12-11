@@ -15,7 +15,8 @@ class WithdrawalRequestModel extends BaseModel {
   constructor() {
     super('withdrawal_requests', {
       modelName: 'WithdrawalRequest',
-      numericFields: ['refundAmount'],
+      booleanFields: ['instructorReturnedToAdmin', 'adminReturnedToStudent'],
+      numericFields: ['refundAmount', 'instructorReturnedAmount'],
       relations: {
         student: 'User',
         course: 'Course',
