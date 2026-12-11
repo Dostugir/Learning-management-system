@@ -24,6 +24,7 @@ const LectureSession = require('../models/LectureSession');
 const MediaAccessLog = require('../models/MediaAccessLog');
 const WithdrawalRequest = require('../models/WithdrawalRequest');
 const { createNotification } = require('../utils/helpers');
+const { queueUserEmail } = require('../utils/mailer');
 const { recordAudit } = require('../utils/audit');
 
 const DAY = 24 * 3600 * 1000;
@@ -119,7 +120,7 @@ const getAIUsage = async (req, res) => {
  */
 const createAnnouncement = async (req, res) => {
   try {
-    const { title, message, priority = 'info', courseId = null } = req.body;
+    const { title, message, priority = 'info', courseId = null, sendEmail = false } = req.body;
     let { audience = 'all' } = req.body;
     let course = null;
 
@@ -158,6 +159,10 @@ const createAnnouncement = async (req, res) => {
     for (let i = 0; i < recipients.length; i += 25) {
       // eslint-disable-next-line no-await-in-loop
       await Promise.all(recipients.slice(i, i + 25).map((u) => createNotification(u, heading, message, priority, link)));
+    }
+    if (sendEmail && recipients.length) {
+      const people = await User.find({ _id: { $in: recipients } });
+      people.forEach((p) => queueUserEmail('announcement', p, { title: heading.replace(/^📢\s*/, ''), message }));
     }
 
     await recordAudit(req, 'announcement.sent', {

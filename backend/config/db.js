@@ -17,6 +17,8 @@ const { initMySQL } = require('./mysql');
 const connectDB = async () => {
   try {
     await initMySQL();
+    // Seed default email templates and the .env mailbox (only when missing)
+    await require('../utils/mailer').ensureMailDefaults();
   } catch (error) {
     console.error(`❌ MySQL Connection Failed: ${error.message}`);
     process.exit(1);

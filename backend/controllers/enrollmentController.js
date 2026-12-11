@@ -14,6 +14,7 @@ const User = require('../models/User');
 const LessonNote = require('../models/LessonNote');
 const Order = require('../models/Order');
 const { createNotification, generateCertificateNumber } = require('../utils/helpers');
+const { queueUserEmail } = require('../utils/mailer');
 const { getPlatformSettings } = require('../utils/settingsHelper');
 
 /**
@@ -290,6 +291,15 @@ const updateProgress = async (req, res) => {
             'success',
             `/certificate/${certificateCreated.certificateNumber}`
           );
+          {
+            const certCourse = await Course.findById(courseId);
+            const appUrl = (process.env.CLIENT_URL || 'http://localhost:5173').split(',')[0].trim();
+            queueUserEmail('certificate.issued', req.user, {
+              courseTitle: certCourse?.title || 'your course',
+              certificateNumber: certificateCreated.certificateNumber,
+              certificateUrl: `${appUrl}/certificate/${certificateCreated.certificateNumber}`,
+            });
+          }
         }
       }
     }

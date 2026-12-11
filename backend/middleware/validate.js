@@ -38,6 +38,22 @@ const rules = {
     body('email').trim().isEmail().withMessage('A valid email address is required.').normalizeEmail({ gmail_remove_dots: false }),
     handleValidation,
   ],
+  verifyOtp: [
+    body('email').trim().isEmail().withMessage('A valid email address is required.').normalizeEmail({ gmail_remove_dots: false }),
+    body('otp').trim().matches(/^\d{6}$/).withMessage('Enter the 6-digit code from your email.'),
+    handleValidation,
+  ],
+  mailAccount: [
+    body('name').trim().isLength({ min: 2, max: 120 }).withMessage('Give the account a name.'),
+    body('host').trim().isLength({ min: 3, max: 190 }).withMessage('SMTP host is required.'),
+    body('port').isInt({ min: 1, max: 65535 }).withMessage('SMTP port must be a number.'),
+    body('username').trim().isEmail().withMessage('Username must be the sender email address.'),
+    body('fromEmail').optional({ checkFalsy: true }).trim().isEmail().withMessage('From email must be valid.'),
+    body('replyTo').optional({ checkFalsy: true }).trim().isEmail().withMessage('Reply-to must be valid.'),
+    body('purposes').isArray({ min: 1 }).withMessage('Choose at least one purpose.'),
+    body('purposes.*').isIn(['security', 'billing', 'general']),
+    handleValidation,
+  ],
   resetPassword: [
     param('token').isHexadecimal().isLength({ min: 64, max: 64 }).withMessage('Invalid reset link.'),
     strongPassword(),

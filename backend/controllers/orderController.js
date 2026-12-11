@@ -14,6 +14,10 @@ const Course = require('../models/Course');
 const Enrollment = require('../models/Enrollment');
 const Certificate = require('../models/Certificate');
 const User = require('../models/User');
+const { queueUserEmail } = require('../utils/mailer');
+
+const money = (n) => `$${Number(n || 0).toFixed(2)}`;
+const methodLabel = (m) => ({ card: 'Card', bkash: 'bKash', nagad: 'Nagad', stripe: 'Stripe', wallet: 'SmartLearn Wallet', free: 'Free', shurjopay: 'shurjoPay' }[m] || m || '—');
 const { createNotification, generateCertificateNumber } = require('../utils/helpers');
 const { getPlatformSettings, notifyAdmins } = require('../utils/settingsHelper');
 const {
@@ -205,6 +209,42 @@ const activateVerifiedEnrollmentAndNotify = async (order, course, studentId, isA
     );
   }
 
+  // Email receipts: student (billing) and instructor "money received" (billing)
+  try {
+    const [student, instructor] = await Promise.all([
+      User.findById(studentId),
+      course.instructor ? User.findById(course.instructor) : null,
+    ]);
+    const appUrl = (process.env.CLIENT_URL || 'http://localhost:5173').split(',')[0].trim();
+    if (Number(order.amount || 0) > 0) {
+      queueUserEmail('payment.success', student, {
+        courseTitle: course.title,
+        amount: money(order.amount),
+        transactionId: order.transactionId,
+        method: methodLabel(order.paymentMethod),
+        date: new Date().toUTCString(),
+        courseUrl: `${appUrl}/course/${course._id}/learn`,
+      });
+      queueUserEmail('sale.received', instructor, {
+        courseTitle: course.title,
+        studentName: student ? `${student.firstName} ${student.lastName}` : 'A student',
+        amount: money(order.amount),
+        earning: money(order.instructorEarnings),
+        fee: money(order.platformFee),
+        transactionId: order.transactionId,
+      });
+    }
+    if (certificate && student) {
+      queueUserEmail('certificate.issued', student, {
+        courseTitle: course.title,
+        certificateNumber: certificate.certificateNumber,
+        certificateUrl: `${appUrl}/certificate/${certificate.certificateNumber}`,
+      });
+    }
+  } catch (mailErr) {
+    console.warn('[mail] order emails skipped:', mailErr.message);
+  }
+
   return { enrollment, certificate, wasUpgrade };
 };
 
@@ -281,6 +321,7 @@ const checkout = async (req, res) => {
         'info',
         '/my-courses'
       );
+      queueUserEmail('payment.pending', req.user, { courseTitle: course.title, amount: money(amount), transactionId });
 
       return res.status(201).json({
         success: true,
@@ -531,6 +572,12 @@ const decideOrderPayment = async (req, res) => {
         'error',
         `/courses/${course._id}`
       );
+      queueUserEmail('payment.rejected', await User.findById(order.user), {
+        courseTitle: course.title,
+        amount: money(order.amount),
+        transactionId: order.transactionId,
+        note: note || 'No reason was given.',
+      });
 
       return res.status(200).json({
         success: true,
@@ -767,6 +814,11 @@ const verifyShurjoPay = async (req, res) => {
         'info',
         '/my-courses'
       );
+      queueUserEmail('payment.pending', req.user, {
+        courseTitle: course.title,
+        amount: money(order.amount),
+        transactionId: order.transactionId,
+      });
 
       return res.status(200).json({
         success: true,

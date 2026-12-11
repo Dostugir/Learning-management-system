@@ -642,6 +642,88 @@ const tableSchemas = [
     CONSTRAINT fk_mal_user FOREIGN KEY (\`user\`) REFERENCES users(_id) ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT fk_mal_lesson FOREIGN KEY (lesson) REFERENCES lessons(_id) ON DELETE SET NULL ON UPDATE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  // ───────────────────────── 32. MAIL_ACCOUNTS (admin-managed SMTP senders) ─────────────────────────
+  `CREATE TABLE IF NOT EXISTS mail_accounts (
+    _id VARCHAR(36) PRIMARY KEY,
+    name VARCHAR(120) NOT NULL,
+    host VARCHAR(190) NOT NULL DEFAULT 'smtp.gmail.com',
+    port INT DEFAULT 587,
+    secure TINYINT(1) DEFAULT 0,
+    username VARCHAR(190) NOT NULL,
+    passwordEnc TEXT,
+    fromName VARCHAR(120) DEFAULT 'SmartLearn LMS',
+    fromEmail VARCHAR(190) DEFAULT '',
+    replyTo VARCHAR(190) DEFAULT '',
+    purposes LONGTEXT,
+    isActive TINYINT(1) DEFAULT 1,
+    isDefault TINYINT(1) DEFAULT 0,
+    lastTestStatus VARCHAR(30) DEFAULT 'untested',
+    lastTestMessage TEXT,
+    lastTestedAt DATETIME NULL,
+    sentCount INT DEFAULT 0,
+    createdBy VARCHAR(36) NULL,
+    createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_mail_acct_creator FOREIGN KEY (createdBy) REFERENCES users(_id) ON DELETE SET NULL ON UPDATE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  // ───────────────────────── 33. EMAIL_TEMPLATES (admin-editable) ─────────────────────────
+  `CREATE TABLE IF NOT EXISTS email_templates (
+    _id VARCHAR(36) PRIMARY KEY,
+    templateKey VARCHAR(80) NOT NULL UNIQUE,
+    name VARCHAR(160) NOT NULL,
+    description TEXT,
+    purpose ENUM('security', 'billing', 'general') DEFAULT 'general',
+    subject VARCHAR(255) NOT NULL,
+    bodyHtml LONGTEXT NOT NULL,
+    variables LONGTEXT,
+    isEnabled TINYINT(1) DEFAULT 1,
+    mailAccount VARCHAR(36) NULL,
+    updatedBy VARCHAR(36) NULL,
+    createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_tpl_account FOREIGN KEY (mailAccount) REFERENCES mail_accounts(_id) ON DELETE SET NULL ON UPDATE CASCADE,
+    CONSTRAINT fk_tpl_updater FOREIGN KEY (updatedBy) REFERENCES users(_id) ON DELETE SET NULL ON UPDATE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  // ───────────────────────── 34. EMAIL_LOGS (delivery history) ─────────────────────────
+  `CREATE TABLE IF NOT EXISTS email_logs (
+    _id VARCHAR(36) PRIMARY KEY,
+    toEmail VARCHAR(190) NOT NULL,
+    \`user\` VARCHAR(36) NULL,
+    templateKey VARCHAR(80) DEFAULT '',
+    purpose VARCHAR(20) DEFAULT 'general',
+    subject VARCHAR(255) DEFAULT '',
+    mailAccount VARCHAR(36) NULL,
+    senderEmail VARCHAR(190) DEFAULT '',
+    status VARCHAR(20) DEFAULT 'sent',
+    errorMessage TEXT,
+    messageId VARCHAR(255) DEFAULT '',
+    createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_email_created (createdAt),
+    INDEX idx_email_status (status),
+    CONSTRAINT fk_email_user FOREIGN KEY (\`user\`) REFERENCES users(_id) ON DELETE SET NULL ON UPDATE CASCADE,
+    CONSTRAINT fk_email_account FOREIGN KEY (mailAccount) REFERENCES mail_accounts(_id) ON DELETE SET NULL ON UPDATE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  // ───────────────────────── 35. OTP_CODES (email one-time passwords) ─────────────────────────
+  `CREATE TABLE IF NOT EXISTS otp_codes (
+    _id VARCHAR(36) PRIMARY KEY,
+    \`user\` VARCHAR(36) NOT NULL,
+    email VARCHAR(190) NOT NULL,
+    purpose VARCHAR(40) NOT NULL DEFAULT 'password_reset',
+    codeHash VARCHAR(128) NOT NULL,
+    attempts INT DEFAULT 0,
+    expiresAt DATETIME NOT NULL,
+    usedAt DATETIME NULL,
+    requestIp VARCHAR(45) DEFAULT '',
+    createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_otp_lookup (email, purpose),
+    CONSTRAINT fk_otp_user FOREIGN KEY (\`user\`) REFERENCES users(_id) ON DELETE CASCADE ON UPDATE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
 ];
 
 const columnPatches = [

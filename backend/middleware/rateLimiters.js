@@ -20,7 +20,9 @@ module.exports = {
   // Login / register: brute-force protection per IP
   authLimiter: make(15 * 60 * 1000, 30, 'Too many sign-in attempts from this network. Try again in 15 minutes.'),
   // Password reset emails
-  passwordResetLimiter: make(60 * 60 * 1000, 5, 'Too many reset requests. Try again in an hour.'),
+  passwordResetLimiter: make(60 * 60 * 1000, 8, 'Too many reset requests. Try again in an hour.'),
+  // OTP verification: allow typos but stop guessing
+  otpVerifyLimiter: make(15 * 60 * 1000, 20, 'Too many code attempts. Try again in 15 minutes.'),
   // AI calls cost money: cap per IP per minute
   aiLimiter: make(60 * 1000, 20, 'AI request limit reached. Please wait a minute.'),
   // Stream token minting

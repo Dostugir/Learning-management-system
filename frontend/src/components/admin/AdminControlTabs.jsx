@@ -594,7 +594,7 @@ export const SecurityTab = () => {
 
 /* ------------------------------------------------------------ Announcements */
 export const AnnouncementsTab = ({ courses = [] }) => {
-  const [form, setForm] = useState({ title: '', message: '', audience: 'all', priority: 'info', courseId: '' });
+  const [form, setForm] = useState({ title: '', message: '', audience: 'all', priority: 'info', courseId: '', sendEmail: false });
   const [list, setList] = useState([]);
   const [sending, setSending] = useState(false);
   const load = useCallback(() => {
@@ -617,7 +617,7 @@ export const AnnouncementsTab = ({ courses = [] }) => {
       setSending(true);
       const { data } = await API.post('/announcements', form);
       toast.success(data.message);
-      setForm({ title: '', message: '', audience: 'all', priority: 'info', courseId: '' });
+      setForm({ title: '', message: '', audience: 'all', priority: 'info', courseId: '', sendEmail: false });
       load();
     } catch (err) {
       toast.error(errMsg(err, 'Failed to send.'));
@@ -673,6 +673,10 @@ export const AnnouncementsTab = ({ courses = [] }) => {
                 ))}
               </select>
             )}
+            <label className="flex items-center gap-2 text-xs font-semibold text-dark-700">
+              <input type="checkbox" checked={form.sendEmail} onChange={(e) => setForm({ ...form, sendEmail: e.target.checked })} />
+              Also send as email (uses the “Announcement” template)
+            </label>
             <button type="submit" disabled={sending} className="btn-primary w-full justify-center text-sm">
               {sending ? 'Sending…' : 'Send announcement'}
             </button>

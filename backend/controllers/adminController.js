@@ -26,6 +26,7 @@ const {
 } = require('../utils/settingsHelper');
 const { recordAudit } = require('../utils/audit');
 const { createNotification } = require('../utils/helpers');
+const { queueUserEmail } = require('../utils/mailer');
 const { round2, getPrimaryAdminAccount } = require('../utils/moneyTransfer');
 const {
   encryptGatewaySecret,
@@ -468,6 +469,11 @@ const decideCourseApproval = async (req, res) => {
       decision === 'approve' ? 'success' : 'error',
       `/edit-course/${course._id}`
     );
+    queueUserEmail('course.approval', await User.findById(course.instructor), {
+      courseTitle: course.title,
+      decision: decision === 'approve' ? (publishImmediately ? 'approved and published' : 'approved') : 'not approved',
+      note: note || (decision === 'approve' ? 'You can now upload modules and publish.' : 'Update the course and re-submit.'),
+    });
 
     res.status(200).json({
       success: true,

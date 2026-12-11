@@ -17,6 +17,8 @@ const Grade = require('../models/Grade');
 const Course = require('../models/Course');
 const Enrollment = require('../models/Enrollment');
 const { createNotification, calculatePercentage, computeLetterGrade } = require('../utils/helpers');
+const { queueUserEmail } = require('../utils/mailer');
+const User = require('../models/User');
 const { recordAudit } = require('../utils/audit');
 
 const OBJECTIVE_TYPES = new Set(['mcq', 'truefalse']);
@@ -376,6 +378,13 @@ const gradeSubmission = async (req, res) => {
       returnToStudent ? 'warning' : 'info',
       `/grades`
     );
+
+    queueUserEmail('grade.published', await User.findById(submission.user), {
+      assessmentTitle: submission.assessment.title,
+      percentage,
+      letterGrade,
+      feedback: feedback || 'No written feedback.',
+    });
 
     res.status(200).json({
       success: true,

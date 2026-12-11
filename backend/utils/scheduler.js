@@ -10,6 +10,8 @@ const Module = require('../models/Module');
 const Course = require('../models/Course');
 const LectureSession = require('../models/LectureSession');
 const { createNotification } = require('./helpers');
+const User = require('../models/User');
+const { queueUserEmail } = require('./mailer');
 const { emitToUser } = require('./realtime');
 
 const TICK_MS = 60 * 1000;
@@ -63,6 +65,16 @@ const remindSessions = async (now) => {
     const mins = Math.max(1, Math.round((new Date(s.startAt) - now) / 60000));
     const msg = `"${s.title}" in "${course?.title || 'your course'}" starts in ${mins} minute(s).`;
     await Promise.all([...users, s.instructor].map((u) => createNotification(u, 'Lecture Starting Soon', msg, 'warning', '/schedule')));
+    const people = await User.find({ _id: { $in: [...users, s.instructor] } });
+    const appUrl = (process.env.CLIENT_URL || 'http://localhost:5173').split(',')[0].trim();
+    people.forEach((p) =>
+      queueUserEmail('lecture.reminder', p, {
+        sessionTitle: s.title,
+        courseTitle: course?.title || 'your course',
+        minutes: mins,
+        meetingUrl: s.meetingUrl || `${appUrl}/schedule`,
+      })
+    );
   }
   return upcoming.length;
 };

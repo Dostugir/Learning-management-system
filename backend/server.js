@@ -145,6 +145,7 @@ app.use('/api/submissions', require('./routes/submissionRoutes'));
 app.use('/api/discussions', require('./routes/discussionRoutes'));
 app.use('/api/notifications', require('./routes/notificationRoutes'));
 app.use('/api/admin/ai', require('./ai/routes/aiAdminRoutes'));
+app.use('/api/admin/email', require('./routes/emailRoutes'));
 app.use('/api/admin', require('./routes/adminRoutes'));
 app.use('/api/settings', require('./routes/settingsRoutes'));
 app.use('/api/withdrawals', require('./routes/withdrawalRoutes'));

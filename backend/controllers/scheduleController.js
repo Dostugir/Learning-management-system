@@ -24,6 +24,8 @@ const Module = require('../models/Module');
 const Lesson = require('../models/Lesson');
 const Enrollment = require('../models/Enrollment');
 const { createNotification } = require('../utils/helpers');
+const User = require('../models/User');
+const { queueUserEmail } = require('../utils/mailer');
 const { getPlatformSettings } = require('../utils/settingsHelper');
 const { recordAudit } = require('../utils/audit');
 
@@ -53,10 +55,14 @@ const coursesForUser = async (user) => {
   return ids.length ? Course.find({ _id: { $in: ids } }) : [];
 };
 
-const notifyEnrolled = async (courseId, title, message, type = 'info', link = '/schedule') => {
+const notifyEnrolled = async (courseId, title, message, type = 'info', link = '/schedule', emailVars = null) => {
   const enrollments = await Enrollment.find({ course: courseId });
   const active = enrollments.filter((e) => e.status !== 'dropped');
   await Promise.all(active.map((e) => createNotification(e.user, title, message, type, link)));
+  if (emailVars && active.length) {
+    const users = await User.find({ _id: { $in: active.map((e) => e.user) } });
+    users.forEach((u) => queueUserEmail('lecture.scheduled', u, emailVars));
+  }
   return active.length;
 };
 
@@ -267,7 +273,9 @@ const createSession = async (req, res) => {
       course._id,
       `${label} scheduled: ${title}`,
       `"${course.title}" — ${when} (${duration} min).`,
-      'info'
+      'info',
+      '/schedule',
+      { action: `${label} scheduled`, sessionTitle: title, courseTitle: course.title, when, duration: `${duration} minutes` }
     );
     await recordAudit(req, 'schedule.created', {
       entityType: 'lecture_session',
@@ -338,7 +346,15 @@ const updateSession = async (req, res) => {
         course._id,
         `Rescheduled: ${session.title}`,
         `"${course.title}" — now on ${fmt(session.startAt)} (${session.durationMinutes} min).`,
-        'warning'
+        'warning',
+        '/schedule',
+        {
+          action: 'Rescheduled',
+          sessionTitle: session.title,
+          courseTitle: course.title,
+          when: fmt(session.startAt),
+          duration: `${session.durationMinutes} minutes`,
+        }
       );
     }
     await recordAudit(req, 'schedule.updated', {
@@ -385,7 +401,15 @@ const cancelSession = async (req, res) => {
         targets.length > 1
           ? `${targets.length} upcoming sessions of "${session.title}" in "${course.title}" were cancelled.`
           : `"${course.title}" — the session on ${fmt(session.startAt)} was cancelled.`,
-        'error'
+        'error',
+        '/schedule',
+        {
+          action: targets.length > 1 ? `Cancelled (${targets.length} sessions)` : 'Cancelled',
+          sessionTitle: session.title,
+          courseTitle: course.title,
+          when: fmt(session.startAt),
+          duration: `${session.durationMinutes} minutes`,
+        }
       );
     }
     await recordAudit(req, 'schedule.cancelled', {

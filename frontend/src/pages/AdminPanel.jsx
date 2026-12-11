@@ -22,6 +22,8 @@ import {
   AdvancedSettings,
   InquiryStatusSelect,
 } from '../components/admin/AdminControlTabs';
+import EmailCenter from '../components/admin/EmailCenter';
+import { useAuth } from '../context/AuthContext';
 import toast from 'react-hot-toast';
 import {
   HiOutlineUserGroup,
@@ -124,6 +126,7 @@ const SWITCH_DEFINITIONS = [
 ];
 
 const AdminPanel = () => {
+  const { user } = useAuth();
   const [stats, setStats] = useState(null);
   const [settings, setSettings] = useState(null);
   const [courses, setCourses] = useState([]);
@@ -484,6 +487,7 @@ const AdminPanel = () => {
           { id: 'security', label: 'Security & Video', icon: HiOutlineLockClosed },
           { id: 'audit', label: 'Audit Trail', icon: HiOutlineClipboardList },
           { id: 'announcements', label: 'Announcements', icon: HiOutlineSpeakerphone },
+          { id: 'email', label: 'Email Center', icon: HiOutlineMail },
           { id: 'reports', label: 'Reports', icon: HiOutlineDocumentDownload },
           { id: 'overview', label: 'Analytics & Inquiries', icon: HiOutlineAcademicCap },
         ].map((t) => {
@@ -593,6 +597,7 @@ const AdminPanel = () => {
       {activeTab === 'security' && <SecurityTab />}
       {activeTab === 'audit' && <AuditTab />}
       {activeTab === 'announcements' && <AnnouncementsTab courses={courses} />}
+      {activeTab === 'email' && <EmailCenter adminEmail={user?.email} />}
       {activeTab === 'reports' && <ReportsTab />}
 
       {/* TAB 2: COURSE CREATION APPROVAL QUEUE */}

@@ -14,6 +14,7 @@ const InstructorPayout = require('../models/InstructorPayout');
 const Order = require('../models/Order');
 const User = require('../models/User');
 const { createNotification } = require('../utils/helpers');
+const { queueUserEmail } = require('../utils/mailer');
 const { getPlatformSettings, notifyAdmins } = require('../utils/settingsHelper');
 const { recordAudit } = require('../utils/audit');
 
@@ -209,6 +210,13 @@ const decidePayout = async (req, res) => {
       payout.status === 'rejected' ? 'error' : 'success',
       '/instructor/earnings'
     );
+    queueUserEmail('payout.update', instructor, {
+      status: label,
+      amount: `$${Number(payout.amount).toFixed(2)}`,
+      method: { bkash: 'bKash', nagad: 'Nagad', bank: 'Bank transfer' }[payout.method] || payout.method,
+      reference: payout.payoutReference || '-',
+      note: note || '-',
+    });
     await recordAudit(req, `payout.${payout.status}`, {
       entityType: 'payout',
       entityId: payout._id,

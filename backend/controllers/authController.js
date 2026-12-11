@@ -13,7 +13,8 @@ const crypto = require('crypto');
 const User = require('../models/User');
 const PasswordResetToken = require('../models/PasswordResetToken');
 const { getPlatformSettings } = require('../utils/settingsHelper');
-const { sendMail, isMailConfigured } = require('../utils/mailer');
+const OtpCode = require('../models/OtpCode');
+const { sendTemplate, queueUserEmail } = require('../utils/mailer');
 const { recordAudit, clientIp } = require('../utils/audit');
 
 const LOCK_MINUTES = 15;
@@ -65,6 +66,7 @@ const register = async (req, res) => {
     });
 
     // Generate JWT token using model instance method
+    queueUserEmail('auth.welcome', user, { role: user.role });
     const token = user.generateAuthToken();
 
     res.status(201).json({
@@ -324,6 +326,7 @@ const changePassword = async (req, res) => {
 
     user.password = newPassword;
     await user.save(); // Triggers pre-save bcrypt hash
+    queueUserEmail('auth.password_changed', user, { when: new Date().toUTCString(), ip: clientIp(req) || 'unknown' });
 
     res.status(200).json({
       success: true,
@@ -338,9 +341,14 @@ const changePassword = async (req, res) => {
   }
 };
 
+const OTP_MINUTES = 10;
+const OTP_MAX_ATTEMPTS = 5;
+const OTP_RESEND_SECONDS = 60;
+const hashOtp = (userId, code) => crypto.createHash('sha256').update(`${userId}:${code}:${process.env.JWT_SECRET || ''}`).digest('hex');
+
 /**
- * Request a password reset link
- * @route POST /api/auth/forgot-password
+ * Step 1 — email a 6-digit one-time code
+ * @route POST /api/auth/forgot-password  { email }
  * @access Public
  * Always answers 200 so the endpoint cannot be used to discover accounts.
  */
@@ -349,47 +357,106 @@ const forgotPassword = async (req, res) => {
     const email = String(req.body.email || '').toLowerCase().trim();
     const generic = {
       success: true,
-      message: 'If an account exists for that email, a password reset link has been sent.',
+      otpSent: true,
+      expiresInMinutes: OTP_MINUTES,
+      resendAfterSeconds: OTP_RESEND_SECONDS,
+      message: 'If an account exists for that email, a 6-digit code has been sent to it.',
     };
     const user = email ? await User.findOne({ email }) : null;
     if (!user || !user.isActive) {
       return res.status(200).json(generic);
     }
 
-    // Invalidate older unused tokens for this user
-    const older = await PasswordResetToken.find({ user: user._id, usedAt: null });
+    const open = await OtpCode.find({ user: user._id, purpose: 'password_reset', usedAt: null });
+    const newest = open.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))[0];
+    if (newest && Date.now() - new Date(newest.createdAt).getTime() < OTP_RESEND_SECONDS * 1000) {
+      const wait = Math.ceil((OTP_RESEND_SECONDS * 1000 - (Date.now() - new Date(newest.createdAt).getTime())) / 1000);
+      return res.status(429).json({ success: false, message: `Please wait ${wait}s before requesting another code.`, retryAfter: wait });
+    }
+    // Only the newest code is valid
     await Promise.all(
-      older.map((t) => {
-        t.usedAt = new Date();
-        return t.save();
+      open.map((o) => {
+        o.usedAt = new Date();
+        return o.save();
       })
     );
 
-    const rawToken = crypto.randomBytes(32).toString('hex');
-    await PasswordResetToken.create({
+    const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    await OtpCode.create({
       user: user._id,
-      tokenHash: hashToken(rawToken),
-      expiresAt: new Date(Date.now() + RESET_TOKEN_MINUTES * 60000),
+      email: user.email,
+      purpose: 'password_reset',
+      codeHash: hashOtp(user._id, code),
+      attempts: 0,
+      expiresAt: new Date(Date.now() + OTP_MINUTES * 60000),
       requestIp: clientIp(req),
     });
 
-    const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
-    const resetUrl = `${clientUrl}/reset-password/${rawToken}`;
-    await sendMail({
-      to: user.email,
-      subject: 'Reset your SmartLearn password',
-      text: `Hi ${user.firstName},\n\nUse this link within ${RESET_TOKEN_MINUTES} minutes to set a new password:\n${resetUrl}\n\nIf you did not request this, ignore this email.`,
-      html: `<p>Hi ${user.firstName},</p><p>Use the button below within ${RESET_TOKEN_MINUTES} minutes to set a new password.</p><p><a href="${resetUrl}" style="background:#0f766e;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none">Reset password</a></p><p>If you did not request this, you can ignore this email.</p>`,
-    });
+    const mail = await sendTemplate(
+      'auth.otp',
+      user.email,
+      { name: user.firstName, otp: code, minutes: OTP_MINUTES },
+      { userId: user._id }
+    );
 
-    // In local development without SMTP, hand the link back so the flow can be tested.
-    if (process.env.NODE_ENV !== 'production' && !isMailConfigured()) {
-      return res.status(200).json({ ...generic, devResetUrl: resetUrl });
+    // Local development without a working mailbox: show the code so the flow can be tested
+    if (!mail.delivered && process.env.NODE_ENV !== 'production') {
+      return res.status(200).json({ ...generic, devOtp: code, mailError: mail.reason });
     }
     return res.status(200).json(generic);
   } catch (error) {
     console.error('Error in forgotPassword:', error);
     res.status(500).json({ success: false, message: 'Could not start password reset.' });
+  }
+};
+
+/**
+ * Step 2 — verify the code; returns a short-lived reset token
+ * @route POST /api/auth/verify-reset-otp  { email, otp }
+ * @access Public
+ */
+const verifyResetOtp = async (req, res) => {
+  try {
+    const email = String(req.body.email || '').toLowerCase().trim();
+    const otp = String(req.body.otp || '').trim();
+    const invalid = { success: false, message: 'The code is incorrect or has expired.' };
+    const user = email ? await User.findOne({ email }) : null;
+    if (!user) return res.status(400).json(invalid);
+
+    const open = await OtpCode.find({ user: user._id, purpose: 'password_reset', usedAt: null });
+    const record = open.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))[0];
+    if (!record || new Date(record.expiresAt) < new Date()) return res.status(400).json(invalid);
+    if (Number(record.attempts) >= OTP_MAX_ATTEMPTS) {
+      return res.status(429).json({ success: false, message: 'Too many wrong codes. Request a new code.' });
+    }
+
+    const a = Buffer.from(record.codeHash);
+    const b = Buffer.from(hashOtp(user._id, otp));
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      record.attempts = Number(record.attempts || 0) + 1;
+      if (record.attempts >= OTP_MAX_ATTEMPTS) record.usedAt = new Date();
+      await record.save();
+      const left = Math.max(0, OTP_MAX_ATTEMPTS - record.attempts);
+      return res.status(400).json({
+        success: false,
+        message: left ? `The code is incorrect. ${left} attempt(s) left.` : 'Too many wrong codes. Request a new code.',
+      });
+    }
+
+    record.usedAt = new Date();
+    await record.save();
+
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    await PasswordResetToken.create({
+      user: user._id,
+      tokenHash: hashToken(rawToken),
+      expiresAt: new Date(Date.now() + 15 * 60000),
+      requestIp: clientIp(req),
+    });
+    res.status(200).json({ success: true, resetToken: rawToken, message: 'Code verified. Choose a new password.' });
+  } catch (error) {
+    console.error('Error in verifyResetOtp:', error);
+    res.status(500).json({ success: false, message: 'Could not verify the code.' });
   }
 };
 
@@ -415,10 +482,11 @@ const resetPassword = async (req, res) => {
     await user.save();
     record.usedAt = new Date();
     await record.save();
+    queueUserEmail('auth.password_changed', user, { when: new Date().toUTCString(), ip: clientIp(req) || 'unknown' });
     await recordAudit({ headers: req.headers, ip: req.ip, user }, 'auth.password_reset', {
       entityType: 'user',
       entityId: user._id,
-      summary: `Password reset via email link for ${user.email}`,
+      summary: `Password reset (email OTP) for ${user.email}`,
     });
     res.status(200).json({ success: true, message: 'Password updated. You can now sign in.' });
   } catch (error) {
@@ -428,6 +496,7 @@ const resetPassword = async (req, res) => {
 };
 
 module.exports = {
+  verifyResetOtp,
   forgotPassword,
   resetPassword,
   register,

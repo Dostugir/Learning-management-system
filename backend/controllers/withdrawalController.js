@@ -18,6 +18,7 @@ const Course = require('../models/Course');
 const Order = require('../models/Order');
 const User = require('../models/User');
 const { createNotification } = require('../utils/helpers');
+const { queueUserEmail } = require('../utils/mailer');
 const { getPlatformSettings, notifyAdmins } = require('../utils/settingsHelper');
 const { sendMail, isMailConfigured } = require('../utils/mailer');
 const {
@@ -473,6 +474,12 @@ const decideWithdrawalAdmin = async (req, res) => {
       'success',
       '/my-courses'
     );
+    if (refundAmount > 0) {
+      queueUserEmail('refund.processed', student, {
+        courseTitle: course?.title || 'your course',
+        amount: `$${refundAmount.toFixed(2)}`,
+      });
+    }
 
     if (withdrawal.instructor) {
       await createNotification(
