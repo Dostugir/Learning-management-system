@@ -39,6 +39,17 @@ const CLIENT_EVENTS = new Set([
   'devtools_open',
   'fullscreen_exit',
   'playback_started',
+  'recorder_blocked',
+  'watermark_tampered',
+  'pip_blocked',
+  'print_blocked',
+]);
+
+const HIGH_RISK_CAPTURE_EVENTS = new Set([
+  'capture_key',
+  'recorder_blocked',
+  'watermark_tampered',
+  'devtools_open',
 ]);
 
 const isLocalMedia = (url = '') => String(url).startsWith('/media/');
@@ -119,7 +130,7 @@ const getLessonStreamToken = async (req, res) => {
     }
 
     const minutes = settings.streamTokenMinutes || 15;
-    const { token, expiresAt } = createStreamToken(file, req.user._id, minutes);
+    const { token, expiresAt } = createStreamToken(file, req.user._id, minutes, clientIp(req));
     await logMedia(req, lesson._id, 'token_issued', file);
 
     // Flag the same account streaming from several networks at once (credential sharing)
@@ -161,7 +172,7 @@ const getPreviewToken = async (req, res) => {
     if (!file || !fs.existsSync(path.join(MEDIA_DIR, file))) {
       return res.status(404).json({ success: false, message: 'Video file not found.' });
     }
-    const { token, expiresAt } = createStreamToken(file, req.user._id, 30);
+    const { token, expiresAt } = createStreamToken(file, req.user._id, 30, clientIp(req));
     res.status(200).json({ success: true, streamUrl: `/media/${file}?t=${encodeURIComponent(token)}`, expiresAt });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Could not prepare the preview.' });
@@ -179,24 +190,48 @@ const reportMediaEvent = async (req, res) => {
     return res.status(400).json({ success: false, message: 'Unknown media event.' });
   }
   await logMedia(req, lessonId, event, detail);
+
+  if (HIGH_RISK_CAPTURE_EVENTS.has(event) && req.user) {
+    try {
+      const since = new Date(Date.now() - 10 * 60 * 1000);
+      const recentRiskCount = await MediaAccessLog.countDocuments({
+        user: req.user._id,
+        event,
+        createdAt: { $gte: since },
+      });
+      if (recentRiskCount === 3) {
+        await notifyAdmins(
+          'Screen Recording / Capture Attempt Detected',
+          `${req.user.firstName} ${req.user.lastName} (${req.user.email}) triggered "${event}" ${recentRiskCount} times in 10 minutes.`,
+          'warning',
+          '/admin?tab=security'
+        );
+      }
+    } catch (err) {
+      console.warn('[media capture alert] skipped:', err.message);
+    }
+  }
+
   res.status(201).json({ success: true });
 };
 
 /**
  * Express middleware placed in front of the static /media folder.
- * When protection is ON every request needs a valid token for that file,
- * must be a byte-range request (what <video> sends) and is never cached.
+ * When protection is ON every request needs a valid IP-bound token for that file,
+ * must be a byte-range request from a browser <video> element, and is never cached.
  */
 const mediaGuard = async (req, res, next) => {
   try {
     const settings = await getPlatformSettings();
-    res.setHeader('Cache-Control', 'no-store, private');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
     res.setHeader('Content-Disposition', 'inline');
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     if (!settings.enableVideoProtection) return next();
 
     const file = mediaFileName(req.path);
-    const check = verifyStreamToken(String(req.query.t || ''), file);
+    const check = verifyStreamToken(String(req.query.t || ''), file, clientIp(req));
     if (!check.ok) {
       return res.status(403).json({ success: false, message: `Video access denied (${check.reason}).` });
     }
@@ -204,8 +239,11 @@ const mediaGuard = async (req, res, next) => {
       // Browsers' <video> elements always stream with Range; whole-file grabs do not.
       return res.status(403).json({ success: false, message: 'Direct download of lecture videos is disabled.' });
     }
+    if (req.headers['sec-fetch-site'] === 'cross-site') {
+      return res.status(403).json({ success: false, message: 'Cross-site lecture video embedding is forbidden.' });
+    }
     const dest = req.headers['sec-fetch-dest'];
-    if (dest && !['video', 'audio', 'empty'].includes(dest)) {
+    if (dest && !['video', 'audio'].includes(dest)) {
       return res.status(403).json({ success: false, message: 'Lecture videos can only be played in the SmartLearn player.' });
     }
     return next();

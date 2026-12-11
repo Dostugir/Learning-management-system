@@ -498,6 +498,10 @@ const EVENT_LABEL = {
   tab_hidden: 'Left tab while playing',
   window_blur: 'Window lost focus',
   capture_key: 'Capture shortcut pressed',
+  recorder_blocked: 'Screen recorder blocked',
+  watermark_tampered: 'Watermark tamper detected',
+  pip_blocked: 'Picture-in-Picture blocked',
+  print_blocked: 'Print / PDF save blocked',
   context_menu: 'Right-click on video',
   devtools_open: 'Developer tools opened',
   fullscreen_exit: 'Exited fullscreen',
@@ -560,7 +564,15 @@ export const SecurityTab = () => {
                   <td className="py-2 pr-3">
                     <span
                       className={`px-2 py-0.5 rounded font-bold ${
-                        ['capture_key', 'suspicious_multi_ip', 'devtools_open'].includes(l.event)
+                        [
+                          'capture_key',
+                          'suspicious_multi_ip',
+                          'devtools_open',
+                          'recorder_blocked',
+                          'watermark_tampered',
+                          'pip_blocked',
+                          'print_blocked',
+                        ].includes(l.event)
                           ? 'bg-rose-50 text-rose-800'
                           : 'bg-surface-canvas text-dark-700'
                       }`}

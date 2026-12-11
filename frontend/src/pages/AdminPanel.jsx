@@ -93,18 +93,18 @@ const SWITCH_DEFINITIONS = [
   },
   {
     key: 'enableVideoProtection',
-    title: 'Protect Lecture Videos',
-    desc: 'Videos stream only through short-lived signed links for enrolled users; direct downloads are refused.',
+    title: 'Protect Lecture Videos & Restrict Recording',
+    desc: 'Uses short-lived IP-bound stream links, blocks in-tab screen recorders / PiP / DevTools inspection, and refuses direct downloads.',
   },
   {
     key: 'enableVideoWatermark',
-    title: 'Viewer Watermark on Videos',
-    desc: 'Overlays a moving watermark with the viewer’s name, email and ID to deter screen recording.',
+    title: 'Viewer Watermark & Anti-Tamper Guard',
+    desc: 'Overlays a moving dual-contrast watermark (name, email, ID, time) with tamper detection to deter screen recording.',
   },
   {
     key: 'pauseVideoOnTabSwitch',
-    title: 'Pause Video on Tab Switch',
-    desc: 'Pauses and blurs the lecture when the learner leaves the tab or window (common capture-tool behaviour).',
+    title: 'Blackout & Pause on Tab Switch / Capture',
+    desc: 'Blacks out and pauses playback whenever focus leaves the player or a screen-capture shortcut is pressed.',
   },
   {
     key: 'maintenanceMode',

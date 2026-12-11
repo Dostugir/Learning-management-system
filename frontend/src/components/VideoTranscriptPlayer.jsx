@@ -163,6 +163,7 @@ const VideoTranscriptPlayer = ({
 }) => {
   const videoRef = useRef(null);
   const frameRef = useRef(null);
+  const watermarkLayerRef = useRef(null);
   const seekBarRef = useRef(null);
   const hideTimerRef = useRef(null);
   const pauseTargetRef = useRef(null);
@@ -184,6 +185,9 @@ const VideoTranscriptPlayer = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [shield, setShield] = useState('');
   const [statusFlash, setStatusFlash] = useState('');
+  const [stampClock, setStampClock] = useState(() =>
+    new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  );
 
   const rawCandidate = lesson?.contentUrl || lesson?.videoUrl || '';
   const isNonVideoMaterial =
@@ -524,11 +528,34 @@ const VideoTranscriptPlayer = ({
     };
   }, [resolveSeekFromClientX, bumpControls]);
 
-  /* ---------- protection deterrents */
-  const protectedMode = source.needsSigning && !isYT;
+  /* ---------- screen-recorder & capture restrictions */
+  const protectedMode = source.needsSigning && !isYT && protection?.enabled !== false;
+  const showWatermark = Boolean(protectedMode && protection?.watermark !== false && source.watermark);
+
+  // Refresh dynamic watermark clock every 30s while watching
+  useEffect(() => {
+    if (!showWatermark) return undefined;
+    const updateClock = () =>
+      setStampClock(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+    const timer = setInterval(updateClock, 30000);
+    return () => clearInterval(timer);
+  }, [showWatermark]);
+
+  // Tab switch, blur, capture/recorder hotkeys, DevTools keys, print & stream capture blocking
   useEffect(() => {
     if (!protectedMode) return undefined;
     const pauseOnSwitch = protection?.pauseOnTabSwitch !== false;
+
+    const triggerShield = (reason, eventName = null, detail = '') => {
+      try {
+        videoRef.current?.pause();
+      } catch {
+        // Ignore pause errors
+      }
+      setShield(reason);
+      if (eventName) report(eventName, detail);
+    };
+
     const onVisibility = () => {
       if (document.hidden && videoRef.current && !videoRef.current.paused) {
         report('tab_hidden');
@@ -538,6 +565,7 @@ const VideoTranscriptPlayer = ({
         }
       }
     };
+
     const onBlur = () => {
       if (videoRef.current && !videoRef.current.paused && pauseOnSwitch) {
         report('window_blur');
@@ -545,35 +573,186 @@ const VideoTranscriptPlayer = ({
         setShield('blur');
       }
     };
+
     const onKey = (e) => {
-      const k = e.key;
-      const isCapture =
+      const k = String(e.key || '');
+      const lower = k.toLowerCase();
+
+      const isPrintScreen =
         k === 'PrintScreen' ||
-        (e.metaKey && e.shiftKey && ['3', '4', '5', 's', 'S'].includes(k)) ||
-        (e.ctrlKey && e.shiftKey && ['s', 'S'].includes(k) && e.altKey);
-      if (isCapture) {
-        report('capture_key', k);
-        videoRef.current?.pause();
-        setShield('blank');
+        e.code === 'PrintScreen' ||
+        (e.metaKey && e.shiftKey && ['3', '4', '5', '6', 's', 'S'].includes(k)) ||
+        (e.metaKey && e.altKey && ['r', 'R', 'g', 'G'].includes(k)) ||
+        (e.metaKey && lower === 'g') ||
+        (e.ctrlKey && e.shiftKey && e.altKey && lower === 's');
+
+      if (isPrintScreen) {
+        e.preventDefault?.();
+        triggerShield('blank', 'capture_key', k || e.code || 'CaptureKey');
         if (navigator.clipboard?.writeText) navigator.clipboard.writeText(' ').catch(() => {});
+        return;
+      }
+
+      const isDevToolsKey =
+        k === 'F12' ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && ['i', 'j', 'c', 'k'].includes(lower));
+      if (isDevToolsKey) {
+        e.preventDefault?.();
+        triggerShield('devtools', 'devtools_open', k);
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && ['p', 's', 'u'].includes(lower)) {
+        e.preventDefault?.();
+        triggerShield(
+          'blank',
+          lower === 'p' ? 'print_blocked' : 'capture_key',
+          `${e.ctrlKey ? 'Ctrl' : 'Cmd'}+${k.toUpperCase()}`
+        );
       }
     };
+
+    const onBeforePrint = () => triggerShield('blank', 'print_blocked', 'beforeprint');
+
     const onFsChange = () => {
-      if (!document.fullscreenElement && videoRef.current && !videoRef.current.paused) report('fullscreen_exit');
+      if (!document.fullscreenElement && videoRef.current && !videoRef.current.paused) {
+        report('fullscreen_exit');
+      }
     };
+
+    // Guard against in-tab browser getDisplayMedia recording calls while lecture is mounted
+    const md = navigator.mediaDevices;
+    const origGetDisplayMedia = md && typeof md.getDisplayMedia === 'function' ? md.getDisplayMedia : null;
+    if (md && origGetDisplayMedia) {
+      try {
+        md.getDisplayMedia = function blockedGetDisplayMedia() {
+          triggerShield('recorder', 'recorder_blocked', 'getDisplayMedia');
+          return Promise.reject(
+            new DOMException('Screen recording is restricted for protected lectures.', 'NotAllowedError')
+          );
+        };
+      } catch {
+        // Ignore read-only mediaDevices implementations
+      }
+    }
+
+    // Guard <video>.captureStream / Picture-in-Picture extraction
+    const v = videoRef.current;
+    const origCapture = v && typeof v.captureStream === 'function' ? v.captureStream : null;
+    const origMozCapture = v && typeof v.mozCaptureStream === 'function' ? v.mozCaptureStream : null;
+    const onEnterPip = () => {
+      document.exitPictureInPicture?.().catch(() => {});
+      triggerShield('recorder', 'pip_blocked', 'enterpictureinpicture');
+    };
+    if (v) {
+      v.addEventListener('enterpictureinpicture', onEnterPip);
+      try {
+        Object.defineProperty(v, 'captureStream', {
+          configurable: true,
+          value: () => {
+            triggerShield('recorder', 'recorder_blocked', 'captureStream');
+            throw new DOMException('Capture stream disabled for protected lectures.', 'NotAllowedError');
+          },
+        });
+        Object.defineProperty(v, 'mozCaptureStream', {
+          configurable: true,
+          value: () => {
+            triggerShield('recorder', 'recorder_blocked', 'mozCaptureStream');
+            throw new DOMException('Capture stream disabled for protected lectures.', 'NotAllowedError');
+          },
+        });
+      } catch {
+        // Fallback if video properties cannot be shadowed
+      }
+    }
+
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('blur', onBlur);
     window.addEventListener('keyup', onKey);
     window.addEventListener('keydown', onKey);
+    window.addEventListener('beforeprint', onBeforePrint);
     document.addEventListener('fullscreenchange', onFsChange);
+
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('blur', onBlur);
       window.removeEventListener('keyup', onKey);
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('beforeprint', onBeforePrint);
       document.removeEventListener('fullscreenchange', onFsChange);
+      if (md && origGetDisplayMedia) {
+        try {
+          md.getDisplayMedia = origGetDisplayMedia;
+        } catch {
+          // Ignore restore failure
+        }
+      }
+      if (v) {
+        v.removeEventListener('enterpictureinpicture', onEnterPip);
+        try {
+          if (origCapture) Object.defineProperty(v, 'captureStream', { configurable: true, value: origCapture });
+          else delete v.captureStream;
+          if (origMozCapture) Object.defineProperty(v, 'mozCaptureStream', { configurable: true, value: origMozCapture });
+          else delete v.mozCaptureStream;
+        } catch {
+          // Ignore restore failure
+        }
+      }
     };
-  }, [protectedMode, protection?.pauseOnTabSwitch, report]);
+  }, [protectedMode, protection?.pauseOnTabSwitch, report, mediaUrl]);
+
+  // Watermark anti-tamper monitor: pause & black out if watermark DOM/styles are altered or removed
+  useEffect(() => {
+    if (!protectedMode || !showWatermark || !mediaUrl) return undefined;
+    let lastReportedAt = 0;
+
+    const flagTamper = (detail) => {
+      videoRef.current?.pause();
+      setShield((prev) => (prev === 'tamper' ? prev : 'tamper'));
+      const now = Date.now();
+      if (now - lastReportedAt > 10000) {
+        lastReportedAt = now;
+        report('watermark_tampered', detail);
+      }
+    };
+
+    const checkIntegrity = () => {
+      const container = frameRef.current;
+      const layer = watermarkLayerRef.current;
+      if (!container || !layer || !container.contains(layer) || layer.children.length === 0) {
+        flagTamper('dom_missing');
+        return;
+      }
+      const st = window.getComputedStyle(layer);
+      if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) < 0.1) {
+        flagTamper('style_hidden');
+        return;
+      }
+      for (const child of Array.from(layer.children)) {
+        const cst = window.getComputedStyle(child);
+        if (cst.display === 'none' || cst.visibility === 'hidden' || Number(cst.opacity) < 0.05) {
+          flagTamper('child_hidden');
+          return;
+        }
+      }
+    };
+
+    const observer = typeof MutationObserver !== 'undefined' ? new MutationObserver(checkIntegrity) : null;
+    if (observer && frameRef.current && watermarkLayerRef.current) {
+      observer.observe(frameRef.current, { childList: true });
+      observer.observe(watermarkLayerRef.current, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['style', 'class', 'hidden'],
+      });
+    }
+    const interval = setInterval(checkIntegrity, 3000);
+    return () => {
+      observer?.disconnect();
+      clearInterval(interval);
+    };
+  }, [protectedMode, showWatermark, mediaUrl, report]);
 
   /* ---------- transcript right-side / overlay logic */
   const toggleRightTranscriptOverlay = useCallback(() => {
@@ -708,7 +887,6 @@ const VideoTranscriptPlayer = ({
   const hasVideo = Boolean(rawPath || lesson?.protectedVideo);
   if (!hasVideo && cues.length === 0) return null;
 
-  const showWatermark = protectedMode && protection?.watermark !== false && source.watermark;
   const progressPct = videoDurationSec > 0 ? Math.min(100, (currentTime / videoDurationSec) * 100) : 0;
   const bufferedPct = videoDurationSec > 0 ? Math.min(100, (bufferedEnd / videoDurationSec) * 100) : 0;
 
@@ -777,9 +955,10 @@ const VideoTranscriptPlayer = ({
                   playsInline
                   preload={prefs.quality === '480p' || prefs.quality === '360p' ? 'metadata' : 'auto'}
                   src={mediaUrl}
-                  controlsList="nodownload noremoteplayback"
+                  controlsList="nodownload noremoteplayback noplaybackrate"
                   disablePictureInPicture
                   disableRemotePlayback
+                  x-webkit-airplay="deny"
                   onClick={() => {
                     if (settingsOpen) {
                       setSettingsOpen(false);
@@ -791,6 +970,13 @@ const VideoTranscriptPlayer = ({
                   onLoadedMetadata={handleLoadedMetadata}
                   onTimeUpdate={handleTimeUpdate}
                   onPlay={() => {
+                    if (protectedMode && protection?.pauseOnTabSwitch !== false && !document.hasFocus()) {
+                      videoRef.current?.pause();
+                      setIsPlaying(false);
+                      setShield('blur');
+                      report('window_blur', 'play_without_focus');
+                      return;
+                    }
                     setIsPlaying(true);
                     setShield('');
                   }}
@@ -807,7 +993,9 @@ const VideoTranscriptPlayer = ({
                   }}
                   onError={handleVideoError}
                   onDragStart={(e) => e.preventDefault()}
-                  className="w-full h-full object-contain cursor-pointer"
+                  className={`w-full h-full object-contain cursor-pointer ${
+                    shield ? 'opacity-0 invisible' : ''
+                  }`}
                 />
               ) : (
                 <div className="w-full h-full flex items-center justify-center text-slate-300 text-sm">
@@ -815,13 +1003,27 @@ const VideoTranscriptPlayer = ({
                 </div>
               )}
 
-              {/* Viewer watermark */}
+              {/* Dual-contrast forensic watermark */}
               {showWatermark && (
-                <div className="pointer-events-none absolute inset-0 overflow-hidden z-10" aria-hidden="true">
-                  <div className="watermark-drift absolute top-0 left-0 text-[11px] sm:text-xs font-semibold text-white/35 whitespace-nowrap drop-shadow">
-                    {source.watermark}
+                <div
+                  ref={watermarkLayerRef}
+                  className="pointer-events-none absolute inset-0 overflow-hidden z-20 select-none"
+                  aria-hidden="true"
+                >
+                  <div
+                    style={{
+                      textShadow: '0 1px 2px rgba(0, 0, 0, 0.9), 0 0 6px rgba(0, 0, 0, 0.75)',
+                    }}
+                    className="watermark-drift absolute top-0 left-0 text-[11px] sm:text-xs font-semibold text-white/45 whitespace-nowrap"
+                  >
+                    {source.watermark} · {stampClock}
                   </div>
-                  <div className="absolute bottom-16 left-3 text-[10px] text-white/25 font-mono">
+                  <div
+                    style={{
+                      textShadow: '0 1px 2px rgba(0, 0, 0, 0.9)',
+                    }}
+                    className="absolute bottom-16 left-3 text-[10px] text-white/35 font-mono"
+                  >
                     {source.watermark}
                   </div>
                 </div>
@@ -1137,22 +1339,31 @@ const VideoTranscriptPlayer = ({
                 </div>
               )}
 
-              {/* Shield after tab switch / capture key */}
+              {/* Shield after tab switch, capture key, recorder hook, DevTools, or tamper */}
               {shield && (
                 <button
                   type="button"
-                  onClick={togglePlay}
-                  className={`absolute inset-0 z-50 flex flex-col items-center justify-center gap-2 text-white text-sm font-semibold ${
-                    shield === 'blank' ? 'bg-black' : 'bg-black/65 backdrop-blur-xl'
+                  onClick={() => {
+                    if (document.hidden || !document.hasFocus()) return;
+                    togglePlay();
+                  }}
+                  className={`absolute inset-0 z-50 flex flex-col items-center justify-center gap-2 text-white text-sm font-semibold px-6 text-center ${
+                    shield === 'blur' ? 'bg-black/95 backdrop-blur-2xl' : 'bg-black'
                   }`}
                 >
-                  <HiOutlineShieldCheck className="w-8 h-8" />
+                  <HiOutlineShieldCheck className="w-8 h-8 text-amber-400" />
                   <span>
-                    {shield === 'blank'
-                      ? 'Screen capture is not permitted for lecture videos.'
-                      : 'Paused while you were away.'}
+                    {shield === 'devtools'
+                      ? 'Developer tools inspection is restricted during protected lectures.'
+                      : shield === 'recorder'
+                      ? 'Screen recording and media stream capture are restricted on this lecture.'
+                      : shield === 'tamper'
+                      ? 'Watermark tampering detected — lecture playback paused.'
+                      : shield === 'blank'
+                      ? 'Screen capture and printing are not permitted for lecture videos.'
+                      : 'Paused while window or tab was out of focus.'}
                   </span>
-                  <span className="text-xs font-normal opacity-80">Click to resume</span>
+                  <span className="text-xs font-normal opacity-80">Return focus and click to resume</span>
                 </button>
               )}
             </div>
