@@ -43,6 +43,38 @@ import TranscriptPanel, { CueText } from './player/TranscriptPanel';
 import PlayerSettingsMenu from './player/PlayerSettingsMenu';
 
 const PREFS_STORAGE_KEY = 'smartlearn_personal_player_v1';
+const VIDEO_MOMENT_PREFIX = 'smartlearn_video_moment_v1_';
+
+const readVideoMoment = (lessonId) => {
+  if (!lessonId || typeof sessionStorage === 'undefined') return null;
+  try {
+    const raw = sessionStorage.getItem(`${VIDEO_MOMENT_PREFIX}${lessonId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.time === 'number' && parsed.time > 0.5) {
+      return parsed;
+    }
+  } catch {
+    // Ignore storage issues
+  }
+  return null;
+};
+
+const writeVideoMoment = (lessonId, time, wasPlaying = false) => {
+  if (!lessonId || typeof sessionStorage === 'undefined') return;
+  try {
+    sessionStorage.setItem(
+      `${VIDEO_MOMENT_PREFIX}${lessonId}`,
+      JSON.stringify({
+        time: Math.max(0, Number(time) || 0),
+        wasPlaying: Boolean(wasPlaying),
+        updatedAt: Date.now(),
+      })
+    );
+  } catch {
+    // Ignore quota limits
+  }
+};
 
 const DEFAULT_PREFS = {
   speed: 1,
@@ -74,32 +106,33 @@ const loadStoredPrefs = () => {
   }
 };
 
-const getEmbedVideoUrl = (url = '') => {
+const getEmbedVideoUrl = (url = '', startSec = 0) => {
   if (!url) return '';
+  const startParam = startSec >= 2 ? `&start=${Math.floor(startSec)}` : '';
   if (url.includes('youtube.com/watch?v=')) {
     const vid = url.split('watch?v=')[1]?.split('&')[0];
-    return `https://www.youtube-nocookie.com/embed/${vid}?rel=0&modestbranding=1`;
+    return `https://www.youtube-nocookie.com/embed/${vid}?rel=0&modestbranding=1${startParam}`;
   }
   if (url.includes('youtu.be/')) {
     const vid = url.split('youtu.be/')[1]?.split('?')[0];
-    return `https://www.youtube-nocookie.com/embed/${vid}?rel=0&modestbranding=1`;
+    return `https://www.youtube-nocookie.com/embed/${vid}?rel=0&modestbranding=1${startParam}`;
   }
   return url;
 };
 
 /* ---------------------------------------------------------------- signed source */
 const useLectureSource = (lesson, rawPath) => {
-  const [state, setState] = useState({
-    url: '',
+  const isYT = isYouTubeUrl(rawPath);
+  const needsSigning = !isYT && (lesson?.protectedVideo || isLocalMediaPath(rawPath));
+  const [state, setState] = useState(() => ({
+    url: !needsSigning && rawPath ? resolveMediaUrl(rawPath) : '',
     loading: false,
     error: '',
     protection: null,
     watermark: '',
     expiresAt: null,
-    qualities: null,
-  });
-  const isYT = isYouTubeUrl(rawPath);
-  const needsSigning = !isYT && (lesson?.protectedVideo || isLocalMediaPath(rawPath));
+    qualities: lesson?.qualitySources || null,
+  }));
 
   const fetchSource = useCallback(async () => {
     if (!needsSigning) {
@@ -169,9 +202,11 @@ const VideoTranscriptPlayer = ({
   const pauseTargetRef = useRef(null);
   const resumeRef = useRef(null);
   const isDraggingSeekRef = useRef(false);
+  const lastMomentSaveAtRef = useRef(0);
+  const latestPlaybackRef = useRef({ lessonId: null, time: 0, playing: false });
 
   const [prefs, setPrefs] = useState(loadStoredPrefs);
-  const [currentTime, setCurrentTime] = useState(0);
+  const [currentTime, setCurrentTime] = useState(() => readVideoMoment(lesson?._id)?.time || 0);
   const [videoDurationSec, setVideoDurationSec] = useState(0);
   const [bufferedEnd, setBufferedEnd] = useState(0);
   const [nativeHeight, setNativeHeight] = useState(0);
@@ -244,7 +279,19 @@ const VideoTranscriptPlayer = ({
   );
 
   useEffect(() => {
-    setCurrentTime(0);
+    latestPlaybackRef.current = {
+      lessonId: lesson?._id || null,
+      time: currentTime,
+      playing: isPlaying,
+    };
+  }, [lesson?._id, currentTime, isPlaying]);
+
+  useEffect(() => {
+    const activeLessonId = lesson?._id;
+    const saved = readVideoMoment(activeLessonId);
+    const savedTime = saved?.time || 0;
+
+    setCurrentTime(savedTime);
     setVideoDurationSec(0);
     setBufferedEnd(0);
     setNativeHeight(0);
@@ -252,8 +299,23 @@ const VideoTranscriptPlayer = ({
     setIsPlaying(false);
     setSettingsOpen(false);
     pauseTargetRef.current = null;
+    resumeRef.current =
+      savedTime > 0.5 ? { time: savedTime, play: Boolean(saved?.wasPlaying) } : null;
     setSearchQuery('');
     setShield('');
+
+    return () => {
+      const v = videoRef.current;
+      const snap = latestPlaybackRef.current;
+      const useVideoClock = Boolean(
+        v && v.readyState >= 1 && !resumeRef.current && Number.isFinite(v.currentTime)
+      );
+      const t = useVideoClock ? v.currentTime : snap.time;
+      const playing = useVideoClock ? !v.paused : snap.playing;
+      if (activeLessonId && Number.isFinite(t) && t > 0) {
+        writeVideoMoment(activeLessonId, t, playing);
+      }
+    };
   }, [lesson?._id]);
 
   /* ---------- stream qualities */
@@ -399,6 +461,11 @@ const VideoTranscriptPlayer = ({
     if (!v) return;
     const t = v.currentTime || 0;
     setCurrentTime(t);
+    const now = Date.now();
+    if (lesson?._id && now - lastMomentSaveAtRef.current >= 500) {
+      lastMomentSaveAtRef.current = now;
+      writeVideoMoment(lesson._id, t, !v.paused);
+    }
     if (v.buffered && v.buffered.length > 0) {
       setBufferedEnd(v.buffered.end(v.buffered.length - 1));
     }
@@ -934,7 +1001,7 @@ const VideoTranscriptPlayer = ({
             >
               {isYT ? (
                 <iframe
-                  src={getEmbedVideoUrl(rawPath)}
+                  src={getEmbedVideoUrl(rawPath, currentTime)}
                   title={lesson.title}
                   className="w-full h-full border-0"
                   allow="accelerometer; autoplay; encrypted-media; gyroscope"
@@ -983,11 +1050,17 @@ const VideoTranscriptPlayer = ({
                   onPause={() => {
                     setIsPlaying(false);
                     setControlsVisible(true);
+                    if (lesson?._id && videoRef.current) {
+                      writeVideoMoment(lesson._id, videoRef.current.currentTime || 0, false);
+                    }
                   }}
                   onEnded={() => {
                     if (!prefs.loop) {
                       setIsPlaying(false);
                       pauseTargetRef.current = null;
+                      if (lesson?._id) {
+                        writeVideoMoment(lesson._id, 0, false);
+                      }
                       setControlsVisible(true);
                     }
                   }}

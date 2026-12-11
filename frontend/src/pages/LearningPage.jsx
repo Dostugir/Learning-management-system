@@ -19,6 +19,7 @@ import { useParams, useSearchParams, Link } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import API from '../api/axios';
 import { useAuth } from '../context/AuthContext';
+import { useNavigation } from '../context/NavigationContext';
 import LoadingSpinner from '../components/LoadingSpinner';
 import VideoTranscriptPlayer from '../components/VideoTranscriptPlayer';
 import LessonDocumentViewer from '../components/LessonDocumentViewer';
@@ -43,22 +44,40 @@ import {
 
 const LearningPage = () => {
   const { courseId } = useParams();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user, isAdmin, isStudent } = useAuth();
+  const { saveRouteState, getRouteState, updateCurrentLabel } = useNavigation();
 
-  const [course, setCourse] = useState(null);
-  const [assessments, setAssessments] = useState([]);
-  const [currentLesson, setCurrentLesson] = useState(null);
-  const [completedLessonIds, setCompletedLessonIds] = useState(new Set());
-  const [progress, setProgress] = useState(0);
-  const [trackType, setTrackType] = useState('verified');
-  const [earnedCertNumber, setEarnedCertNumber] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const snapshotKey = `learning_${courseId}`;
+  const cachedClassroom = useMemo(() => getRouteState(snapshotKey), [snapshotKey, getRouteState]);
+  const initialLessons = useMemo(
+    () => (cachedClassroom?.course?.modules || []).flatMap((m) => m.lessons || []),
+    [cachedClassroom]
+  );
+
+  const [course, setCourse] = useState(() => cachedClassroom?.course || null);
+  const [assessments, setAssessments] = useState(() => cachedClassroom?.assessments || []);
+  const [currentLesson, setCurrentLesson] = useState(() => {
+    const target = searchParams.get('lesson') || cachedClassroom?.currentLessonId || null;
+    if (target && initialLessons.length > 0) {
+      return initialLessons.find((l) => l._id === target) || initialLessons[0] || null;
+    }
+    return initialLessons[0] || null;
+  });
+  const [completedLessonIds, setCompletedLessonIds] = useState(
+    () => new Set(cachedClassroom?.completedLessonIds || [])
+  );
+  const [progress, setProgress] = useState(() => cachedClassroom?.progress || 0);
+  const [trackType, setTrackType] = useState(() => cachedClassroom?.trackType || 'verified');
+  const [earnedCertNumber, setEarnedCertNumber] = useState(
+    () => cachedClassroom?.earnedCertNumber || null
+  );
+  const [loading, setLoading] = useState(() => !cachedClassroom?.course);
   const [lessonEditOpen, setLessonEditOpen] = useState(false);
 
   // Focus Theme: 'paper' (light editorial) or 'dark' (cinema focus)
-  const [focusTheme, setFocusTheme] = useState('paper');
-  const [theaterMode, setTheaterMode] = useState(false);
+  const [focusTheme, setFocusTheme] = useState(() => cachedClassroom?.focusTheme || 'paper');
+  const [theaterMode, setTheaterMode] = useState(() => Boolean(cachedClassroom?.theaterMode));
   const [transcriptSlot, setTranscriptSlot] = useState(null);
   const [transcriptState, setTranscriptState] = useState({
     hasTranscript: false,
@@ -66,20 +85,26 @@ const LearningPage = () => {
     inSidebar: false,
   });
   const [transcriptCommand, setTranscriptCommand] = useState(null);
-  const [activeDockTab, setActiveDockTab] = useState('summary');
+  const [activeDockTab, setActiveDockTab] = useState(
+    () => cachedClassroom?.activeDockTab || 'summary'
+  );
 
-  // AI Lesson Summary
-  const [aiSummary, setAiSummary] = useState('');
+  // AI Lesson Summary (cached per lesson ID)
+  const [aiSummaryMap, setAiSummaryMap] = useState(() => cachedClassroom?.aiSummaryMap || {});
   const [summarizing, setSummarizing] = useState(false);
+  const aiSummary = currentLesson?._id ? aiSummaryMap[currentLesson._id] || '' : '';
 
   // Inline Lesson AI Tutor
   const [tutorInput, setTutorInput] = useState('');
-  const [tutorMessages, setTutorMessages] = useState([
-    {
-      sender: 'ai',
-      text: 'Ask any question about this lecture unit—I will ground my answer in your course material.',
-    },
-  ]);
+  const [tutorMessages, setTutorMessages] = useState(
+    () =>
+      cachedClassroom?.tutorMessages || [
+        {
+          sender: 'ai',
+          text: 'Ask any question about this lecture unit—I will ground my answer in your course material.',
+        },
+      ]
+  );
   const [tutorLoading, setTutorLoading] = useState(false);
 
   // Persistent Personal Study Notes
@@ -87,9 +112,9 @@ const LearningPage = () => {
   const [savingNote, setSavingNote] = useState(false);
 
   const fetchClassroomData = useCallback(
-    async (preferredLessonId = null) => {
+    async (preferredLessonId = null, { silent = false } = {}) => {
       try {
-        setLoading(true);
+        if (!silent) setLoading(true);
         const [courseRes, enrRes] = await Promise.all([
           API.get(`/courses/${courseId}`),
           isStudent
@@ -117,11 +142,21 @@ const LearningPage = () => {
         }
 
         const allLessons = (courseData.modules || []).flatMap((m) => m.lessons || []);
+        const urlLesson = new URLSearchParams(window.location.search).get('lesson');
         const targetId =
-          preferredLessonId || searchParams.get('lesson') || myEnr?.lastAccessedLesson || null;
+          preferredLessonId ||
+          urlLesson ||
+          cachedClassroom?.currentLessonId ||
+          myEnr?.lastAccessedLesson ||
+          null;
         const selected = targetId ? allLessons.find((l) => l._id === targetId) : null;
-        if (selected) setCurrentLesson(selected);
-        else if (allLessons[0]) setCurrentLesson(allLessons[0]);
+        const resolved = selected || allLessons[0] || null;
+        if (resolved) {
+          setCurrentLesson(resolved);
+          if (!urlLesson) {
+            setSearchParams({ lesson: resolved._id }, { replace: true });
+          }
+        }
       } catch (err) {
         console.error('Failed to load classroom:', err);
         toast.error('Failed to load course lessons.');
@@ -129,16 +164,15 @@ const LearningPage = () => {
         setLoading(false);
       }
     },
-    [courseId, isStudent]
+    [courseId, isStudent, cachedClassroom]
   );
 
   useEffect(() => {
-    fetchClassroomData();
-  }, [fetchClassroomData]);
+    fetchClassroomData(null, { silent: Boolean(cachedClassroom?.course) });
+  }, [fetchClassroomData, cachedClassroom]);
 
   // Load personal note whenever current lesson changes
   useEffect(() => {
-    setAiSummary('');
     if (!currentLesson?._id) return;
     const loadNote = async () => {
       try {
@@ -154,6 +188,71 @@ const LearningPage = () => {
   const flatLessons = useMemo(() => {
     return (course?.modules || []).flatMap((m) => m.lessons || []);
   }, [course]);
+
+  // Keep active lesson synced cleanly when navigating Back/Forward across ?lesson= URL params
+  const urlLessonParam = searchParams.get('lesson');
+  useEffect(() => {
+    if (!urlLessonParam || flatLessons.length === 0) return;
+    const matched = flatLessons.find((l) => l._id === urlLessonParam);
+    if (matched && matched._id !== currentLesson?._id) {
+      setCurrentLesson(matched);
+    }
+  }, [urlLessonParam, flatLessons, currentLesson?._id]);
+
+  // Select lesson via URL history entry so Back/Forward moves step-by-step between units
+  const selectLesson = useCallback(
+    (les) => {
+      if (!les || les._id === currentLesson?._id) return;
+      setCurrentLesson(les);
+      setSearchParams({ lesson: les._id });
+    },
+    [currentLesson?._id, setSearchParams]
+  );
+
+  // Persist classroom state continuously so Back/Forward never resets theme, tab, summaries, or course
+  useEffect(() => {
+    if (!course) return;
+    saveRouteState(
+      snapshotKey,
+      {
+        course,
+        assessments,
+        currentLessonId: currentLesson?._id || null,
+        completedLessonIds: Array.from(completedLessonIds),
+        progress,
+        trackType,
+        earnedCertNumber,
+        focusTheme,
+        theaterMode,
+        activeDockTab,
+        aiSummaryMap,
+        tutorMessages: tutorMessages.slice(-20),
+      },
+      { persistSession: true }
+    );
+  }, [
+    snapshotKey,
+    saveRouteState,
+    course,
+    assessments,
+    currentLesson?._id,
+    completedLessonIds,
+    progress,
+    trackType,
+    earnedCertNumber,
+    focusTheme,
+    theaterMode,
+    activeDockTab,
+    aiSummaryMap,
+    tutorMessages,
+  ]);
+
+  // Update Navbar history tooltip with the active unit title
+  useEffect(() => {
+    if (currentLesson?.title) {
+      updateCurrentLabel(`Classroom • ${currentLesson.title}`);
+    }
+  }, [currentLesson?.title, updateCurrentLabel]);
 
   const currentIdx = flatLessons.findIndex((l) => l._id === currentLesson?._id);
   const prevLesson = currentIdx > 0 ? flatLessons[currentIdx - 1] : null;
@@ -189,7 +288,7 @@ const LearningPage = () => {
         lessonId: currentLesson._id,
         text: currentLesson.content,
       });
-      setAiSummary(data.summary);
+      setAiSummaryMap((prev) => ({ ...prev, [currentLesson._id]: data.summary }));
     } catch {
       toast.error('Failed to synthesize AI summary.');
     } finally {
@@ -376,7 +475,10 @@ const LearningPage = () => {
       {/* Main Split Workspace */}
       <div className={`flex-1 flex flex-col ${effectiveTheater ? '' : 'lg:flex-row'}`}>
         {/* Left/Center Content Column */}
-        <div className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto">
+        <div
+          data-scroll-restore={`learning-main-${courseId}`}
+          className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto"
+        >
           {currentLesson ? (
             <div className={`mx-auto space-y-6 transition-all duration-200 ${effectiveTheater ? 'max-w-[1600px]' : 'max-w-5xl'}`}>
               {/* Lesson Card */}
@@ -504,7 +606,7 @@ const LearningPage = () => {
                     <button
                       type="button"
                       disabled={!prevLesson}
-                      onClick={() => prevLesson && setCurrentLesson(prevLesson)}
+                      onClick={() => prevLesson && selectLesson(prevLesson)}
                       className={`px-3.5 py-2 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-40 transition ${
                         isDark
                           ? 'border-slate-700 hover:bg-slate-800 text-slate-200'
@@ -518,7 +620,7 @@ const LearningPage = () => {
                     <button
                       type="button"
                       disabled={!nextLesson}
-                      onClick={() => nextLesson && setCurrentLesson(nextLesson)}
+                      onClick={() => nextLesson && selectLesson(nextLesson)}
                       className={`px-3.5 py-2 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-40 transition ${
                         isDark
                           ? 'border-slate-700 hover:bg-slate-800 text-slate-200'
@@ -730,6 +832,7 @@ const LearningPage = () => {
 
         {/* Right Sidebar: Shows Transcript when open (hiding Courseware Outline), or Courseware Outline otherwise */}
         <aside
+          data-scroll-restore={`learning-sidebar-${courseId}`}
           className={`overflow-y-auto ${
             effectiveTheater
               ? 'w-full border-t'
@@ -795,7 +898,7 @@ const LearningPage = () => {
                       <button
                         key={les._id}
                         type="button"
-                        onClick={() => setCurrentLesson(les)}
+                        onClick={() => selectLesson(les)}
                         className={`w-full text-left px-3.5 py-2.5 text-xs flex items-center justify-between gap-2 transition ${
                           isActive
                             ? 'bg-primary-600 text-white font-bold'

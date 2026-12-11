@@ -17,8 +17,9 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import toast from 'react-hot-toast';
 import { useLiveEvent } from '../utils/socket';
-import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useNavigation } from '../context/NavigationContext';
 import API from '../api/axios';
 import { getInitials } from '../utils/helpers';
 import {
@@ -39,11 +40,13 @@ import {
   HiOutlineChevronDown,
   HiOutlineBadgeCheck,
   HiOutlineOfficeBuilding,
+  HiOutlineArrowLeft,
   HiOutlineArrowRight,
   HiOutlineBookmark,
   HiOutlinePlusCircle,
   HiOutlineCalendar,
   HiOutlineClipboardCheck,
+  HiOutlineLockClosed,
 } from 'react-icons/hi';
 
 const EXPLORE_SUBJECTS = [
@@ -109,7 +112,16 @@ const DISCOVER_ITEMS = [
 
 const Navbar = () => {
   const { user, isAuthenticated, isAdmin, isInstructor, isStudent, logout } = useAuth();
-  const navigate = useNavigate();
+  const {
+    canGoBack,
+    canGoForward,
+    backTarget,
+    forwardTarget,
+    goBack,
+    goForward,
+    navigateSafely,
+    strictGuard,
+  } = useNavigation();
   const location = useLocation();
 
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -263,7 +275,7 @@ const Navbar = () => {
     }
     setOpenMenu(null);
     if (n.link) {
-      navigate(n.link);
+      navigateSafely(n.link);
     }
   };
 
@@ -272,16 +284,36 @@ const Navbar = () => {
     const q = searchQuery.trim();
     setSearchOpen(false);
     if (q) {
-      navigate(`/courses?search=${encodeURIComponent(q)}`);
+      navigateSafely(`/courses?search=${encodeURIComponent(q)}`);
     } else {
-      navigate('/courses');
+      navigateSafely('/courses');
     }
   };
 
   const handleLogout = () => {
+    if (strictGuard?.active) {
+      setOpenMenu(null);
+      strictGuard.onAttemptExit?.({ type: 'logout' });
+      return;
+    }
     setOpenMenu(null);
     logout();
-    navigate('/');
+    navigateSafely('/');
+  };
+
+  const handleStrictHeaderClickCapture = (e) => {
+    if (!strictGuard?.active) return;
+    const anchor = e.target?.closest?.('a[href]');
+    if (anchor) {
+      e.preventDefault();
+      e.stopPropagation();
+      setOpenMenu(null);
+      setMobileOpen(false);
+      strictGuard.onAttemptExit?.({
+        type: 'link',
+        href: anchor.getAttribute('href'),
+      });
+    }
   };
 
   const getRoleLinks = () => {
@@ -408,12 +440,13 @@ const Navbar = () => {
   return (
     <header
       ref={navContainerRef}
+      onClickCapture={handleStrictHeaderClickCapture}
       className="sticky top-0 z-40 bg-white border-b border-surface-border shadow-sm"
     >
       <div className="max-w-7xl mx-auto px-3 sm:px-5 lg:px-8">
         <div className="flex items-center justify-between h-16 gap-2 sm:gap-3 lg:gap-4">
-          {/* Left: Fluid Brand + Hover Explore Mega-Menu */}
-          <div className="flex items-center gap-2 sm:gap-3 lg:gap-4 flex-shrink-0">
+          {/* Left: History Controls + Fluid Brand + Hover Explore Mega-Menu */}
+          <div className="flex items-center gap-1.5 sm:gap-2.5 lg:gap-3 flex-shrink-0">
             <Link to="/" className="flex items-center gap-2 flex-shrink-0">
               <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-primary-900 flex items-center justify-center text-white shadow-sm">
                 <HiOutlineAcademicCap className="w-5 h-5 text-gold-300" />
@@ -427,6 +460,74 @@ const Navbar = () => {
                 </span>
               </div>
             </Link>
+
+            {/* Persistent History Back & Forward Controls */}
+            <div
+              className={`inline-flex items-center rounded-lg border p-0.5 transition ${
+                strictGuard?.active
+                  ? 'border-amber-300 bg-amber-50/80'
+                  : 'border-surface-border bg-surface-canvas'
+              }`}
+              role="group"
+              aria-label="Page history navigation"
+            >
+              <button
+                type="button"
+                onClick={() => goBack()}
+                disabled={!canGoBack && !strictGuard?.active}
+                aria-label={backTarget ? `Back to ${backTarget.label}` : 'Back'}
+                title={
+                  strictGuard?.active
+                    ? 'Locked in Exam Strict Mode (click for options)'
+                    : canGoBack
+                    ? `Back to ${backTarget?.label || 'previous page'}`
+                    : 'No previous page'
+                }
+                className={`p-1.5 rounded-md transition flex items-center justify-center ${
+                  strictGuard?.active
+                    ? 'text-amber-700 hover:bg-amber-100 cursor-pointer'
+                    : canGoBack
+                    ? 'text-dark-700 hover:bg-white hover:text-primary-800 hover:shadow-xs'
+                    : 'text-dark-300 cursor-not-allowed'
+                }`}
+              >
+                <HiOutlineArrowLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              </button>
+              <span className="w-px h-3.5 bg-surface-border mx-0.5" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={() => goForward()}
+                disabled={!canGoForward && !strictGuard?.active}
+                aria-label={forwardTarget ? `Forward to ${forwardTarget.label}` : 'Forward'}
+                title={
+                  strictGuard?.active
+                    ? 'Locked in Exam Strict Mode (click for options)'
+                    : canGoForward
+                    ? `Forward to ${forwardTarget?.label || 'next page'}`
+                    : 'No forward page'
+                }
+                className={`p-1.5 rounded-md transition flex items-center justify-center ${
+                  strictGuard?.active
+                    ? 'text-amber-700 hover:bg-amber-100 cursor-pointer'
+                    : canGoForward
+                    ? 'text-dark-700 hover:bg-white hover:text-primary-800 hover:shadow-xs'
+                    : 'text-dark-300 cursor-not-allowed'
+                }`}
+              >
+                <HiOutlineArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              </button>
+              {strictGuard?.active && (
+                <button
+                  type="button"
+                  onClick={() => strictGuard.onAttemptExit?.({ type: 'badge' })}
+                  title="Strict Exam Mode active — navigation locked"
+                  className="ml-0.5 px-1.5 py-0.5 rounded-md bg-amber-200/80 hover:bg-amber-300/80 text-amber-900 inline-flex items-center gap-1 text-[10px] font-bold transition"
+                >
+                  <HiOutlineLockClosed className="w-3 h-3" />
+                  <span className="hidden xl:inline">Strict</span>
+                </button>
+              )}
+            </div>
 
             {/* Explore Mega Menu (Auto-opens on cursor hover + click) */}
             <div

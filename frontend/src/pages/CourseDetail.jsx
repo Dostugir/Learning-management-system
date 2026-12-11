@@ -12,10 +12,11 @@
  * - Verified Learner Reviews & Rating Breakdown
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import API from '../api/axios';
 import { useAuth } from '../context/AuthContext';
+import { useNavigation } from '../context/NavigationContext';
 import LoadingSpinner from '../components/LoadingSpinner';
 import Modal from '../components/Modal';
 import VideoTranscriptPlayer from '../components/VideoTranscriptPlayer';
@@ -46,28 +47,39 @@ const CourseDetail = () => {
   const { id } = useParams();
   const { user, isAuthenticated, isStudent, isAdmin, refreshUser } = useAuth();
   const navigate = useNavigate();
+  const { getRouteState, saveRouteState, updateCurrentLabel } = useNavigation();
 
-  const [course, setCourse] = useState(null);
-  const [assessments, setAssessments] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [enrollment, setEnrollment] = useState(null);
+  const detailKey = `course_detail_${id}`;
+  const cachedDetail = useMemo(() => getRouteState(detailKey), [detailKey, getRouteState]);
+
+  const [course, setCourse] = useState(() => cachedDetail?.course || null);
+  const [assessments, setAssessments] = useState(() => cachedDetail?.assessments || []);
+  const [loading, setLoading] = useState(() => !cachedDetail?.course);
+  const [enrollment, setEnrollment] = useState(() => cachedDetail?.enrollment || null);
   const [enrolling, setEnrolling] = useState(false);
-  const [activeTab, setActiveTab] = useState('syllabus');
-  const [selectedTrack, setSelectedTrack] = useState('verified');
-  const [expandedModules, setExpandedModules] = useState(new Set([0]));
-  const [bookmarked, setBookmarked] = useState(false);
+  const [activeTab, setActiveTab] = useState(() => cachedDetail?.activeTab || 'syllabus');
+  const [selectedTrack, setSelectedTrack] = useState(
+    () => cachedDetail?.selectedTrack || 'verified'
+  );
+  const [expandedModules, setExpandedModules] = useState(
+    () => new Set(cachedDetail?.expandedModules || [0])
+  );
+  const [bookmarked, setBookmarked] = useState(() => Boolean(cachedDetail?.bookmarked));
 
   // Free Preview Lesson Modal
   const [previewLesson, setPreviewLesson] = useState(null);
   const [previewTheater, setPreviewTheater] = useState(false);
 
   // Reviews State
-  const [reviewData, setReviewData] = useState({
-    reviews: [],
-    count: 0,
-    averageRating: 0,
-    breakdown: { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 },
-  });
+  const [reviewData, setReviewData] = useState(
+    () =>
+      cachedDetail?.reviewData || {
+        reviews: [],
+        count: 0,
+        averageRating: 0,
+        breakdown: { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 },
+      }
+  );
   const [reviewForm, setReviewForm] = useState({ rating: 5, title: '', comment: '' });
   const [submittingReview, setSubmittingReview] = useState(false);
 
@@ -77,8 +89,8 @@ const CourseDetail = () => {
   const [cardNumber, setCardNumber] = useState('4242 •••• •••• 4242');
   const [mobileNumber, setMobileNumber] = useState('01700-000000');
   const [processingPayment, setProcessingPayment] = useState(false);
-  const [settings, setSettings] = useState(null);
-  const [pendingOrder, setPendingOrder] = useState(null);
+  const [settings, setSettings] = useState(() => cachedDetail?.settings || null);
+  const [pendingOrder, setPendingOrder] = useState(() => cachedDetail?.pendingOrder || null);
 
   const loadReviews = async (courseId) => {
     try {
@@ -93,9 +105,9 @@ const CourseDetail = () => {
   };
 
   useEffect(() => {
-    const fetchCourseData = async () => {
+    const fetchCourseData = async ({ silent = false } = {}) => {
       try {
-        setLoading(true);
+        if (!silent) setLoading(true);
         const [courseRes, setRes] = await Promise.all([
           API.get(`/courses/${id}`),
           API.get('/settings').catch(() => ({ data: { settings: null } })),
@@ -103,7 +115,9 @@ const CourseDetail = () => {
         const courseObj = courseRes.data.course;
         setCourse(courseObj);
         setSettings(setRes.data?.settings || null);
-        setSelectedTrack(courseObj.price > 0 ? 'verified' : 'verified');
+        if (!cachedDetail?.selectedTrack) {
+          setSelectedTrack(courseObj.price > 0 ? 'verified' : 'verified');
+        }
 
         await loadReviews(courseObj._id);
 
@@ -144,8 +158,39 @@ const CourseDetail = () => {
       }
     };
 
-    fetchCourseData();
-  }, [id, isAuthenticated, isStudent]);
+    fetchCourseData({ silent: Boolean(cachedDetail?.course) });
+  }, [id, isAuthenticated, isStudent, cachedDetail]);
+
+  useEffect(() => {
+    if (!course) return;
+    updateCurrentLabel(course.title || 'Course Details');
+    saveRouteState(detailKey, {
+      course,
+      assessments,
+      enrollment,
+      settings,
+      reviewData,
+      activeTab,
+      selectedTrack,
+      expandedModules: Array.from(expandedModules),
+      bookmarked,
+      pendingOrder,
+    });
+  }, [
+    detailKey,
+    saveRouteState,
+    updateCurrentLabel,
+    course,
+    assessments,
+    enrollment,
+    settings,
+    reviewData,
+    activeTab,
+    selectedTrack,
+    expandedModules,
+    bookmarked,
+    pendingOrder,
+  ]);
 
   const handleToggleBookmark = async () => {
     if (!isAuthenticated) {

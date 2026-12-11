@@ -125,9 +125,12 @@ const AdminPanel = () => {
   const [loading, setLoading] = useState(true);
   const [searchParams, setSearchParams] = useSearchParams();
   const [activeTab, setActiveTabState] = useState(searchParams.get('tab') || 'operations');
+  useEffect(() => {
+    setActiveTabState(searchParams.get('tab') || 'operations');
+  }, [searchParams]);
   const setActiveTab = (tab) => {
     setActiveTabState(tab);
-    setSearchParams(tab === 'operations' ? {} : { tab }, { replace: true });
+    setSearchParams(tab === 'operations' ? {} : { tab });
   };
   const [savingSwitch, setSavingSwitch] = useState(null);
   const [busyId, setBusyId] = useState(null);

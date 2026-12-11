@@ -4,10 +4,11 @@
  * ============================================================
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import API from '../api/axios';
 import { useAuth } from '../context/AuthContext';
+import { useNavigation } from '../context/NavigationContext';
 import CourseCard from '../components/CourseCard';
 import LoadingSpinner from '../components/LoadingSpinner';
 import EmptyState from '../components/EmptyState';
@@ -33,11 +34,7 @@ const CREDENTIAL_TYPES = ['Course', 'Certificate', 'Micro-Program', 'Executive']
 const CourseList = () => {
   const { isAuthenticated } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
-
-  const [courses, setCourses] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
-  const [bookmarkedIds, setBookmarkedIds] = useState(new Set());
+  const { getRouteState, saveRouteState } = useNavigation();
 
   const normalizeList = (raw, validList) => {
     if (!raw) return [];
@@ -48,39 +45,81 @@ const CourseList = () => {
       .map((item) => validList.find((v) => v.toLowerCase() === item.toLowerCase()) || item);
   };
 
-  const [search, setSearch] = useState(searchParams.get('search') || '');
-  const [submittedSearch, setSubmittedSearch] = useState(searchParams.get('search') || '');
+  const catalogCacheKey = useMemo(
+    () => `courses_list_${searchParams.toString() || 'all'}`,
+    [searchParams]
+  );
+  const cachedCatalog = useMemo(() => getRouteState(catalogCacheKey), [catalogCacheKey, getRouteState]);
+
+  const [courses, setCourses] = useState(() => cachedCatalog?.courses || []);
+  const [loading, setLoading] = useState(() => !cachedCatalog?.courses);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [bookmarkedIds, setBookmarkedIds] = useState(new Set());
+
+  const [search, setSearch] = useState(() => searchParams.get('search') ?? cachedCatalog?.search ?? '');
+  const [submittedSearch, setSubmittedSearch] = useState(
+    () => searchParams.get('search') ?? cachedCatalog?.submittedSearch ?? ''
+  );
   const [selectedCategories, setSelectedCategories] = useState(() =>
-    normalizeList(searchParams.get('category'), CATEGORIES)
+    searchParams.get('category')
+      ? normalizeList(searchParams.get('category'), CATEGORIES)
+      : cachedCatalog?.selectedCategories || []
   );
   const [selectedLevels, setSelectedLevels] = useState(() =>
-    normalizeList(searchParams.get('level'), LEVELS)
+    searchParams.get('level')
+      ? normalizeList(searchParams.get('level'), LEVELS)
+      : cachedCatalog?.selectedLevels || []
   );
   const [selectedCredentials, setSelectedCredentials] = useState(() =>
-    normalizeList(searchParams.get('credentialType'), CREDENTIAL_TYPES)
+    searchParams.get('credentialType')
+      ? normalizeList(searchParams.get('credentialType'), CREDENTIAL_TYPES)
+      : cachedCatalog?.selectedCredentials || []
   );
-  const [access, setAccess] = useState(searchParams.get('access') || 'all');
-  const [minRating, setMinRating] = useState(searchParams.get('minRating') || '');
-  const [sort, setSort] = useState(searchParams.get('sort') || 'popular');
+  const [access, setAccess] = useState(
+    () => searchParams.get('access') || cachedCatalog?.access || 'all'
+  );
+  const [minRating, setMinRating] = useState(
+    () => searchParams.get('minRating') || cachedCatalog?.minRating || ''
+  );
+  const [sort, setSort] = useState(() => searchParams.get('sort') || cachedCatalog?.sort || 'popular');
 
-  // Sync URL query params when navigated via Navbar mega menu / Home links
+  // Sync URL query params when navigated via Navbar mega menu / Home links or Back/Forward
   useEffect(() => {
-    const urlSearch = searchParams.get('search') || '';
+    const hasExplicitParams = searchParams.toString().length > 0;
+    const urlSearch = searchParams.get('search');
     const urlCat = searchParams.get('category');
     const urlLevel = searchParams.get('level');
     const urlCred = searchParams.get('credentialType');
     const urlAccess = searchParams.get('access');
-    setSearch(urlSearch);
-    setSubmittedSearch(urlSearch);
-    setSelectedCategories(normalizeList(urlCat, CATEGORIES));
-    setSelectedLevels(normalizeList(urlLevel, LEVELS));
-    setSelectedCredentials(normalizeList(urlCred, CREDENTIAL_TYPES));
-    if (urlAccess) setAccess(urlAccess);
-  }, [searchParams]);
+    if (hasExplicitParams) {
+      setSearch(urlSearch || '');
+      setSubmittedSearch(urlSearch || '');
+      setSelectedCategories(normalizeList(urlCat, CATEGORIES));
+      setSelectedLevels(normalizeList(urlLevel, LEVELS));
+      setSelectedCredentials(normalizeList(urlCred, CREDENTIAL_TYPES));
+      setAccess(urlAccess || 'all');
+    } else if (cachedCatalog) {
+      setSearch(cachedCatalog.search || '');
+      setSubmittedSearch(cachedCatalog.submittedSearch || '');
+      setSelectedCategories(cachedCatalog.selectedCategories || []);
+      setSelectedLevels(cachedCatalog.selectedLevels || []);
+      setSelectedCredentials(cachedCatalog.selectedCredentials || []);
+      setAccess(cachedCatalog.access || 'all');
+      setMinRating(cachedCatalog.minRating || '');
+      setSort(cachedCatalog.sort || 'popular');
+    } else {
+      setSearch('');
+      setSubmittedSearch('');
+      setSelectedCategories([]);
+      setSelectedLevels([]);
+      setSelectedCredentials([]);
+      setAccess('all');
+    }
+  }, [searchParams, cachedCatalog]);
 
-  const fetchCourses = useCallback(async () => {
+  const fetchCourses = useCallback(async ({ silent = false } = {}) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const params = new URLSearchParams();
       if (submittedSearch.trim()) params.append('search', submittedSearch.trim());
       if (selectedCategories.length > 0) params.append('category', selectedCategories.join(','));
@@ -91,17 +130,29 @@ const CourseList = () => {
       if (sort) params.append('sort', sort);
 
       const { data } = await API.get(`/courses?${params.toString()}`);
-      setCourses(data.courses || []);
+      const list = data.courses || [];
+      setCourses(list);
+      saveRouteState(catalogCacheKey, {
+        courses: list,
+        search: submittedSearch,
+        submittedSearch,
+        selectedCategories,
+        selectedLevels,
+        selectedCredentials,
+        access,
+        minRating,
+        sort,
+      });
     } catch (err) {
       console.error('Failed to retrieve course list:', err);
     } finally {
       setLoading(false);
     }
-  }, [submittedSearch, selectedCategories, selectedLevels, selectedCredentials, access, minRating, sort]);
+  }, [submittedSearch, selectedCategories, selectedLevels, selectedCredentials, access, minRating, sort, catalogCacheKey, saveRouteState]);
 
   useEffect(() => {
-    fetchCourses();
-  }, [fetchCourses]);
+    fetchCourses({ silent: Boolean(cachedCatalog?.courses) });
+  }, [fetchCourses, cachedCatalog]);
 
   useEffect(() => {
     if (!isAuthenticated) return;
