@@ -74,7 +74,7 @@ const SWITCH_DEFINITIONS = [
   {
     key: 'requireAdminPaymentApproval',
     title: 'Require Admin Payment Acceptance',
-    desc: 'Paid checkouts stay Pending until Admin accepts payment; enrollment and 80% instructor share activate upon Admin approval.',
+    desc: 'Paid checkouts are held in Admin account until Admin accepts; 90% transfers to the Instructor account and 10% remains as Admin earning upon approval.',
   },
   {
     key: 'allowStudentWithdrawals',
@@ -616,30 +616,58 @@ const AdminPanel = () => {
       {/* TAB 3: PAYMENT RECEIVE & ACCEPTANCE */}
       {activeTab === 'payments' && (
         <div className="space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
             <div className="bg-white rounded-xl p-4 border border-surface-border shadow-card">
-              <span className="text-xs font-bold uppercase text-dark-500">Completed Volume</span>
+              <span className="text-[11px] font-bold uppercase text-dark-500">
+                Total Revenue (100%)
+              </span>
+              <p className="text-2xl font-mono font-extrabold text-dark-900 mt-1">
+                ${Number(orderSummary?.totalRevenue ?? orderSummary?.totalVolume ?? 0).toFixed(2)}
+              </p>
+              <span className="text-[11px] text-dark-500">
+                {orderSummary?.completedCount || 0} completed orders
+              </span>
+            </div>
+            <div className="bg-white rounded-xl p-4 border border-emerald-200 bg-emerald-50/30 shadow-card">
+              <span className="text-[11px] font-bold uppercase text-emerald-700">
+                To Instructors (90%)
+              </span>
               <p className="text-2xl font-mono font-extrabold text-emerald-700 mt-1">
-                ${orderSummary?.totalVolume || 0}
+                ${Number(orderSummary?.instructorTransferredTotal || 0).toFixed(2)}
               </p>
+              <span className="text-[11px] text-emerald-700/80">Settled to instructor accounts</span>
             </div>
-            <div className="bg-white rounded-xl p-4 border border-surface-border shadow-card">
-              <span className="text-xs font-bold uppercase text-dark-500">Platform Share (20%)</span>
+            <div className="bg-white rounded-xl p-4 border border-primary-200 bg-primary-50/30 shadow-card">
+              <span className="text-[11px] font-bold uppercase text-primary-700">
+                Admin Earning (10%)
+              </span>
               <p className="text-2xl font-mono font-extrabold text-primary-700 mt-1">
-                ${orderSummary?.platformRevenue || 0}
+                ${Number(orderSummary?.adminEarnings ?? orderSummary?.platformRevenue ?? 0).toFixed(2)}
               </p>
+              <span className="text-[11px] text-primary-700/80">Net platform commission</span>
             </div>
             <div className="bg-white rounded-xl p-4 border border-surface-border shadow-card">
-              <span className="text-xs font-bold uppercase text-dark-500">Pending Approval</span>
-              <p className="text-2xl font-mono font-extrabold text-amber-600 mt-1">
-                {orderSummary?.pendingCount || 0}
+              <span className="text-[11px] font-bold uppercase text-dark-500">
+                Admin Account Balance
+              </span>
+              <p className="text-2xl font-mono font-extrabold text-indigo-700 mt-1">
+                ${Number(orderSummary?.adminAccount?.walletBalance || 0).toFixed(2)}
               </p>
+              <span className="text-[11px] text-dark-500 truncate block">
+                {orderSummary?.adminAccount?.email || 'Primary Treasury'}
+              </span>
             </div>
             <div className="bg-white rounded-xl p-4 border border-surface-border shadow-card">
-              <span className="text-xs font-bold uppercase text-dark-500">Refunded Total</span>
-              <p className="text-2xl font-mono font-extrabold text-rose-600 mt-1">
-                ${orderSummary?.refundedVolume || 0}
+              <span className="text-[11px] font-bold uppercase text-dark-500">
+                Pending / Refunded
+              </span>
+              <p className="text-lg font-mono font-extrabold text-amber-600 mt-1">
+                {orderSummary?.pendingCount || 0} pending ($
+                {Number(orderSummary?.pendingEscrowTotal || 0).toFixed(2)})
               </p>
+              <span className="text-xs font-mono text-rose-600 font-semibold">
+                Refunded: ${Number(orderSummary?.refundedVolume || 0).toFixed(2)}
+              </span>
             </div>
           </div>
 
@@ -828,7 +856,7 @@ const AdminPanel = () => {
                       <th className="px-5 py-3">Course</th>
                       <th className="px-5 py-3">Instructor</th>
                       <th className="px-5 py-3">Method</th>
-                      <th className="px-5 py-3">Amount</th>
+                      <th className="px-5 py-3">Gross / Split (90% • 10%)</th>
                       <th className="px-5 py-3">Status</th>
                       <th className="px-5 py-3 text-right">Admin Action</th>
                     </tr>
@@ -852,8 +880,14 @@ const AdminPanel = () => {
                             </span>
                           )}
                         </td>
-                        <td className="px-5 py-3.5 font-mono font-bold text-dark-900">
-                          ${Number(ord.amount || 0).toFixed(2)}
+                        <td className="px-5 py-3.5 font-mono">
+                          <div className="font-bold text-dark-900">
+                            ${Number(ord.amount || 0).toFixed(2)}
+                          </div>
+                          <div className="text-[10px] text-dark-500">
+                            Inst: ${Number(ord.instructorEarnings || 0).toFixed(2)} • Admin: $
+                            {Number(ord.platformFee || 0).toFixed(2)}
+                          </div>
                         </td>
                         <td className="px-5 py-3.5">
                           <span
@@ -869,6 +903,15 @@ const AdminPanel = () => {
                           >
                             {ord.status}
                           </span>
+                          {ord.settledToInstructor ? (
+                            <span className="block text-[10px] text-emerald-700 font-semibold mt-0.5">
+                              90% transferred
+                            </span>
+                          ) : ord.collectedToAdmin && ord.status === 'pending' ? (
+                            <span className="block text-[10px] text-amber-700 font-semibold mt-0.5">
+                              Held in Admin acct
+                            </span>
+                          ) : null}
                         </td>
                         <td className="px-5 py-3.5 text-right">
                           {ord.status === 'pending' &&
@@ -1026,6 +1069,33 @@ const AdminPanel = () => {
       {/* TAB 6: ANALYTICS & ENTERPRISE INQUIRIES */}
       {activeTab === 'overview' && (
         <div className="space-y-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            <div className="bg-white rounded-xl p-5 border border-surface-border shadow-card text-center">
+              <span className="text-xs font-bold uppercase text-dark-500">Total Revenue (100%)</span>
+              <p className="text-3xl font-mono font-extrabold text-dark-900 mt-1.5">
+                ${Number(orderSummary?.totalRevenue ?? orderSummary?.totalVolume ?? 0).toFixed(2)}
+              </p>
+            </div>
+            <div className="bg-white rounded-xl p-5 border border-emerald-200 shadow-card text-center">
+              <span className="text-xs font-bold uppercase text-emerald-700">Instructor Transfers (90%)</span>
+              <p className="text-3xl font-mono font-extrabold text-emerald-700 mt-1.5">
+                ${Number(orderSummary?.instructorTransferredTotal || 0).toFixed(2)}
+              </p>
+            </div>
+            <div className="bg-white rounded-xl p-5 border border-primary-200 shadow-card text-center">
+              <span className="text-xs font-bold uppercase text-primary-700">Admin Earning (10%)</span>
+              <p className="text-3xl font-mono font-extrabold text-primary-700 mt-1.5">
+                ${Number(orderSummary?.adminEarnings ?? orderSummary?.platformRevenue ?? 0).toFixed(2)}
+              </p>
+            </div>
+            <div className="bg-white rounded-xl p-5 border border-surface-border shadow-card text-center">
+              <span className="text-xs font-bold uppercase text-indigo-600">Admin Account Balance</span>
+              <p className="text-3xl font-mono font-extrabold text-indigo-700 mt-1.5">
+                ${Number(orderSummary?.adminAccount?.walletBalance || 0).toFixed(2)}
+              </p>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             <div className="bg-white rounded-xl p-6 border border-surface-border shadow-card text-center">
               <span className="text-xs font-bold uppercase text-primary-600">Learners</span>

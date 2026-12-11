@@ -1,6 +1,6 @@
 /**
  * SmartLearn LMS - Instructor payout panel
- * Shows the withdrawable balance (completed 80 % earnings minus payouts in
+ * Shows the withdrawable balance (completed 90 % earnings minus payouts in
  * progress or paid), lets the instructor request a payout to bKash / Nagad /
  * bank, and lists payout history with Admin decisions and transfer references.
  */
@@ -57,7 +57,7 @@ const PayoutPanel = () => {
       <div className="px-6 py-4 border-b border-gray-100">
         <h3 className="text-base font-bold text-gray-900">Payouts</h3>
         <p className="text-xs text-gray-500">
-          Withdraw your 80 % share of completed sales. The Admin approves the request and records the transfer reference.
+          Withdraw your 90 % share of completed sales transferred from Admin account. The Admin approves payout requests and records the transfer reference.
         </p>
       </div>
       <div className="p-6 grid grid-cols-1 lg:grid-cols-5 gap-6">

@@ -562,10 +562,13 @@ const seedDatabase = async () => {
       instructor: instructor1._id,
       transactionId: 'TXN-2026-9921',
       amount: 49.0,
-      instructorEarnings: 39.2,
-      platformFee: 9.8,
+      instructorEarnings: 44.1,
+      platformFee: 4.9,
       paymentMethod: 'card',
       status: 'completed',
+      collectedToAdmin: true,
+      settledToInstructor: true,
+      settledAt: new Date(),
     });
 
     await Review.create([

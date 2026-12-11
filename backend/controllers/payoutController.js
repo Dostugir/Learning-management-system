@@ -195,6 +195,12 @@ const decidePayout = async (req, res) => {
     await payout.save();
 
     const instructor = await User.findById(payout.instructor);
+    if (decision === 'mark_paid' && instructor) {
+      instructor.walletBalance = round2(
+        Math.max(0, (Number(instructor.walletBalance) || 0) - Number(payout.amount || 0))
+      );
+      await instructor.save();
+    }
     const label = { approved: 'approved', rejected: 'declined', paid: 'paid' }[payout.status];
     await createNotification(
       payout.instructor,

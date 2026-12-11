@@ -166,7 +166,7 @@ const Dashboard = () => {
             {isStudent &&
               'Track your study goals, resume active courses, manage saved bookmarks, and verify credentials.'}
             {isInstructor &&
-              'Author structured courses, generate AI assessments, evaluate student essays, and monitor 80% revenue share.'}
+              'Author structured courses, generate AI assessments, evaluate student essays, and monitor your 90% account revenue share.'}
             {isAdmin &&
               'Oversee platform growth, manage user roles, and review incoming enterprise cohort inquiries.'}
           </p>
@@ -574,7 +574,7 @@ const Dashboard = () => {
       {/* ── INSTRUCTOR WORKSPACE ── */}
       {isInstructor && (
         <>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
             <StatCard
               title="Courses Authored"
               value={instructorCourses.length}
@@ -592,6 +592,12 @@ const Dashboard = () => {
               value={instructorCourses.filter((c) => c.status === 'published').length}
               icon={HiOutlineBadgeCheck}
               color="gold"
+            />
+            <StatCard
+              title="Instructor Account (90%)"
+              value={`$${Number(user?.walletBalance || 0).toFixed(2)}`}
+              icon={HiOutlineCurrencyDollar}
+              color="accent"
             />
           </div>
 
@@ -748,10 +754,42 @@ const Dashboard = () => {
       {isAdmin && adminStats && (
         <>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+            <StatCard
+              title="Total Revenue (100%)"
+              value={`$${Number(adminStats.totalRevenue || 0).toFixed(2)}`}
+              icon={HiOutlineCurrencyDollar}
+              color="teal"
+            />
+            <StatCard
+              title="Admin Earning (10%)"
+              value={`$${Number(adminStats.adminEarnings || 0).toFixed(2)}`}
+              icon={HiOutlineBadgeCheck}
+              color="emerald"
+            />
+            <StatCard
+              title="Admin Account Balance"
+              value={`$${Number(adminStats.adminWalletBalance || 0).toFixed(2)}`}
+              icon={HiOutlineCurrencyDollar}
+              color="gold"
+            />
+            <StatCard
+              title="Pending Payments"
+              value={adminStats.pendingPaymentApprovals || 0}
+              icon={HiOutlineBookOpen}
+              color="ai"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
             <StatCard title="Total Users" value={adminStats.totalUsers} icon={HiOutlineUserGroup} color="teal" />
             <StatCard title="Pending Course Approvals" value={adminStats.pendingCourseApprovals || 0} icon={HiOutlineBookOpen} color="gold" />
-            <StatCard title="Pending Payments" value={adminStats.pendingPaymentApprovals || 0} icon={HiOutlineCurrencyDollar} color="ai" />
-            <StatCard title="Open Withdrawals" value={adminStats.pendingWithdrawals || 0} icon={HiOutlineBadgeCheck} color="emerald" />
+            <StatCard
+              title="Transferred to Instructors (90%)"
+              value={`$${Number(adminStats.instructorTransferredTotal || 0).toFixed(2)}`}
+              icon={HiOutlineCurrencyDollar}
+              color="emerald"
+            />
+            <StatCard title="Open Withdrawals" value={adminStats.pendingWithdrawals || 0} icon={HiOutlineBadgeCheck} color="ai" />
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

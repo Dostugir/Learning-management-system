@@ -15,6 +15,7 @@ class OrderModel extends BaseModel {
   constructor() {
     super('orders', {
       modelName: 'Order',
+      booleanFields: ['collectedToAdmin', 'settledToInstructor'],
       numericFields: ['amount', 'instructorEarnings', 'platformFee'],
       relations: {
         user: 'User',

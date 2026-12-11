@@ -26,6 +26,7 @@ const {
 } = require('../utils/settingsHelper');
 const { recordAudit } = require('../utils/audit');
 const { createNotification } = require('../utils/helpers');
+const { round2, getPrimaryAdminAccount } = require('../utils/moneyTransfer');
 const {
   encryptGatewaySecret,
   isMaskedSecret,
@@ -66,6 +67,21 @@ const getDashboardStats = async (req, res) => {
     const totalAssessments = await Assessment.countDocuments();
     const totalSubmissions = await Submission.countDocuments();
 
+    const [completedOrders, adminAccount] = await Promise.all([
+      Order.find({ status: 'completed' }),
+      getPrimaryAdminAccount(),
+    ]);
+    const totalRevenue = round2(
+      completedOrders.reduce((sum, o) => sum + Number(o.amount || 0), 0)
+    );
+    const instructorTransferredTotal = round2(
+      completedOrders.reduce((sum, o) => sum + Number(o.instructorEarnings || 0), 0)
+    );
+    const adminEarnings = round2(
+      completedOrders.reduce((sum, o) => sum + Number(o.platformFee || 0), 0)
+    );
+    const adminWalletBalance = round2(adminAccount?.walletBalance || 0);
+
     // Top 5 popular courses
     const popularCourses = await Course.find({ status: 'published' })
       .sort({ enrollmentCount: -1 })
@@ -89,6 +105,10 @@ const getDashboardStats = async (req, res) => {
         completedEnrollments,
         totalAssessments,
         totalSubmissions,
+        totalRevenue,
+        instructorTransferredTotal,
+        adminEarnings,
+        adminWalletBalance,
       },
       popularCourses,
     });

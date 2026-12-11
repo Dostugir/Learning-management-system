@@ -379,7 +379,7 @@ const Navbar = () => {
         {
           to: '/instructor/earnings',
           label: 'Earnings & Payouts',
-          desc: '80% revenue split, balance & payouts',
+          desc: '90% revenue split, account balance & payouts',
           icon: HiOutlineCurrencyDollar,
         },
         {

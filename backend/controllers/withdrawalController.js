@@ -19,6 +19,7 @@ const Order = require('../models/Order');
 const User = require('../models/User');
 const { createNotification } = require('../utils/helpers');
 const { getPlatformSettings, notifyAdmins } = require('../utils/settingsHelper');
+const { reverseOrderTransferOnRefund } = require('../utils/moneyTransfer');
 
 /**
  * Student submits a course withdrawal & refund request
@@ -412,10 +413,11 @@ const decideWithdrawalAdmin = async (req, res) => {
       }
     }
 
-    // Mark payment order refunded so it is excluded from revenue totals
+    // Mark payment order refunded & reverse settled Admin (10%) / Instructor (90%) wallet shares
     if (withdrawal.orderId) {
       const order = await Order.findById(withdrawal.orderId);
       if (order && order.status === 'completed') {
+        await reverseOrderTransferOnRefund(order);
         order.status = 'refunded';
         order.approvalNote = `Refunded on withdrawal${note ? `: ${note}` : ''}`;
         order.approvedBy = req.user._id;

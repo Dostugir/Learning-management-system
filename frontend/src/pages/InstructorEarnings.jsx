@@ -104,28 +104,28 @@ const InstructorEarnings = () => {
       {/* Financial Metrics */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
         <StatCard
-          title="Net Earnings (80%)"
-          value={`$${earningsData?.netEarnings || 0}`}
+          title="Net Earnings (90%)"
+          value={`$${Number(earningsData?.netEarnings || 0).toFixed(2)}`}
           icon={HiOutlineCurrencyDollar}
           color="emerald"
         />
         <StatCard
-          title="Gross Completed Sales"
-          value={`$${earningsData?.grossRevenue || 0}`}
+          title="Instructor Account Balance"
+          value={`$${Number(earningsData?.instructorWalletBalance || 0).toFixed(2)}`}
+          icon={HiOutlineCreditCard}
+          color="teal"
+        />
+        <StatCard
+          title="Gross Completed Sales (100%)"
+          value={`$${Number(earningsData?.grossRevenue || 0).toFixed(2)}`}
           icon={HiOutlineTrendingUp}
           color="blue"
         />
         <StatCard
           title="Pending Admin Approval"
-          value={`${earningsData?.pendingCount || 0} ($${earningsData?.pendingAmount || 0})`}
+          value={`${earningsData?.pendingCount || 0} ($${Number(earningsData?.pendingAmount || 0).toFixed(2)})`}
           icon={HiOutlineClock}
           color="amber"
-        />
-        <StatCard
-          title="Refunded Orders"
-          value={`${earningsData?.refundedCount || 0} ($${earningsData?.refundedAmount || 0})`}
-          icon={HiOutlineReceiptTax}
-          color="indigo"
         />
       </div>
 
@@ -235,8 +235,9 @@ const InstructorEarnings = () => {
                   <th className="px-6 py-4">Student</th>
                   <th className="px-6 py-4">Method</th>
                   <th className="px-6 py-4">Status</th>
-                  <th className="px-6 py-4">Amount</th>
-                  <th className="px-6 py-4 text-right">Your 80% Share</th>
+                  <th className="px-6 py-4">Gross Paid</th>
+                  <th className="px-6 py-4">10% Admin Fee</th>
+                  <th className="px-6 py-4 text-right">Your 90% Account Share</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -265,12 +266,17 @@ const InstructorEarnings = () => {
                         {sale.status}
                       </span>
                     </td>
-                    <td className="px-6 py-4 font-semibold text-gray-800">${sale.amount}</td>
-                    <td className="px-6 py-4 text-right font-black text-emerald-600">
+                    <td className="px-6 py-4 font-semibold text-gray-800 font-mono">
+                      ${Number(sale.amount || 0).toFixed(2)}
+                    </td>
+                    <td className="px-6 py-4 text-xs font-mono text-gray-500">
+                      ${Number(sale.platformFee || 0).toFixed(2)}
+                    </td>
+                    <td className="px-6 py-4 text-right font-black text-emerald-600 font-mono">
                       {sale.status === 'completed'
-                        ? `+$${sale.instructorEarnings}`
+                        ? `+$${Number(sale.instructorEarnings || 0).toFixed(2)}`
                         : sale.status === 'pending'
-                        ? 'Pending'
+                        ? 'In Admin Escrow'
                         : '$0.00'}
                     </td>
                   </tr>

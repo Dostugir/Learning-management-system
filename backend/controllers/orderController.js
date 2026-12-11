@@ -4,7 +4,7 @@
  * ============================================================
  * 
  * Manages commercial monetization, checkout, payment processing,
- * and instructor revenue sharing (80/20 split).
+ * and account settlement (100% -> Admin Account -> 90% Instructor / 10% Admin).
  * 
  * @module controllers/orderController
  */
@@ -20,6 +20,14 @@ const {
   initiateShurjoPayCheckout,
   verifyShurjoPayOrder,
 } = require('../utils/shurjopay');
+const {
+  round2,
+  calculateRevenueSplit,
+  getPrimaryAdminAccount,
+  collectPaymentToAdminAccount,
+  transferInstructorShareFromAdmin,
+  reverseAdminEscrowOnReject,
+} = require('../utils/moneyTransfer');
 
 const resolveTrustedClientOrigin = (req) => {
   const allowed = (process.env.CLIENT_URL || 'http://localhost:5173')
@@ -190,8 +198,8 @@ const activateVerifiedEnrollmentAndNotify = async (order, course, studentId, isA
   if (course.instructor) {
     await createNotification(
       course.instructor,
-      isAdminAcceptance ? 'Payment Accepted — Verified Sale' : 'Verified Enrollment Sale',
-      `Verified purchase for "${course.title}" confirmed. You earned $${order.instructorEarnings} (80% split).`,
+      isAdminAcceptance ? 'Payment Accepted — 90% Transferred' : 'Verified Enrollment Sale — 90% Credited',
+      `Verified purchase ($${Number(order.amount || 0).toFixed(2)}) for "${course.title}" settled. $${Number(order.instructorEarnings || 0).toFixed(2)} (90%) transferred from Admin Account to your Instructor Account ($${Number(order.platformFee || 0).toFixed(2)} / 10% platform fee).`,
       'success',
       '/instructor/earnings'
     );
@@ -233,8 +241,7 @@ const checkout = async (req, res) => {
       await buyer.save();
     }
 
-    const instructorEarnings = Math.round(amount * 0.8 * 100) / 100;
-    const platformFee = Math.round(amount * 0.2 * 100) / 100;
+    const { instructorEarnings, platformFee } = calculateRevenueSplit(amount);
     const transactionId = `TXN-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
 
     const requiresApproval = amount > 0 && settings.requireAdminPaymentApproval;
@@ -249,23 +256,28 @@ const checkout = async (req, res) => {
       platformFee,
       paymentMethod,
       status: requiresApproval ? 'pending' : 'completed',
+      collectedToAdmin: false,
+      settledToInstructor: false,
       approvalNote: '',
       approvedBy: requiresApproval ? null : req.user._id,
       approvedAt: requiresApproval ? null : new Date(),
     });
 
+    // Step 1: Send 100% of paid funds to the Primary Admin Account
+    await collectPaymentToAdminAccount(order);
+
     if (requiresApproval) {
       await notifyAdmins(
-        'Payment Acceptance Required',
-        `${req.user.firstName} ${req.user.lastName} paid $${amount} via ${paymentMethod} for "${course.title}" (${transactionId}). Accept to activate enrollment.`,
+        'Payment Received in Admin Account — Acceptance Required',
+        `${req.user.firstName} ${req.user.lastName} paid $${amount.toFixed(2)} via ${paymentMethod} for "${course.title}" (${transactionId}). Accept to transfer $${instructorEarnings.toFixed(2)} (90%) to instructor and retain $${platformFee.toFixed(2)} (10%).`,
         'warning',
-        '/admin'
+        '/admin?tab=payments'
       );
 
       await createNotification(
         req.user._id,
-        'Payment Pending Admin Acceptance',
-        `Your $${amount} payment for "${course.title}" (${transactionId}) was received and is awaiting Admin acceptance.`,
+        'Payment Sent to Admin Account — Pending Acceptance',
+        `Your $${amount.toFixed(2)} payment for "${course.title}" (${transactionId}) reached Admin Account and awaits acceptance.`,
         'info',
         '/my-courses'
       );
@@ -273,11 +285,14 @@ const checkout = async (req, res) => {
       return res.status(201).json({
         success: true,
         requiresApproval: true,
-        message: 'Payment submitted! Verified Track access will unlock once Admin accepts your payment.',
+        message: 'Payment sent to Admin account! Verified Track unlocks once Admin accepts.',
         order,
         walletBalance: buyer ? Number(buyer.walletBalance) : undefined,
       });
     }
+
+    // Step 2: Immediately settle 90% from Admin Account -> Instructor Account, keeping 10%
+    const transfer = await transferInstructorShareFromAdmin(order);
 
     const { enrollment, certificate, wasUpgrade } = await activateVerifiedEnrollmentAndNotify(
       order,
@@ -290,11 +305,12 @@ const checkout = async (req, res) => {
       success: true,
       requiresApproval: false,
       message: wasUpgrade
-        ? 'Upgraded to Verified Track! Assessments and certificate unlocked.'
-        : 'Checkout completed! Verified Track access unlocked.',
+        ? 'Upgraded to Verified Track! 90% transferred to instructor & 10% retained.'
+        : 'Checkout completed! Payment settled (90% instructor / 10% platform).',
       order,
       enrollment,
       certificate,
+      transfer,
       walletBalance: buyer ? Number(buyer.walletBalance) : undefined,
     });
   } catch (error) {
@@ -338,30 +354,40 @@ const getMyOrders = async (req, res) => {
  */
 const getInstructorEarnings = async (req, res) => {
   try {
-    const allOrders = await Order.find({ instructor: req.user._id })
-      .populate('course', 'title price')
-      .populate('user', 'firstName lastName email')
-      .sort({ createdAt: -1 });
+    const [allOrders, instructorUser] = await Promise.all([
+      Order.find({ instructor: req.user._id })
+        .populate('course', 'title price')
+        .populate('user', 'firstName lastName email')
+        .sort({ createdAt: -1 }),
+      User.findById(req.user._id),
+    ]);
 
     const completedOrders = allOrders.filter((o) => o.status === 'completed');
-    const pendingOrders = allOrders.filter((o) => o.status === 'pending');
+    const pendingOrders = allOrders.filter(
+      (o) =>
+        o.status === 'pending' &&
+        !(o.paymentMethod === 'shurjopay' && o.gatewayStatus === 'initiated')
+    );
     const refundedOrders = allOrders.filter((o) => o.status === 'refunded');
 
     const totalSales = completedOrders.length;
     const grossRevenue = completedOrders.reduce((sum, o) => sum + Number(o.amount || 0), 0);
     const netEarnings = completedOrders.reduce((sum, o) => sum + Number(o.instructorEarnings || 0), 0);
+    const platformFeeTotal = completedOrders.reduce((sum, o) => sum + Number(o.platformFee || 0), 0);
     const pendingAmount = pendingOrders.reduce((sum, o) => sum + Number(o.instructorEarnings || 0), 0);
     const refundedAmount = refundedOrders.reduce((sum, o) => sum + Number(o.amount || 0), 0);
 
     res.status(200).json({
       success: true,
       totalSales,
-      grossRevenue: Math.round(grossRevenue * 100) / 100,
-      netEarnings: Math.round(netEarnings * 100) / 100,
+      grossRevenue: round2(grossRevenue),
+      netEarnings: round2(netEarnings),
+      platformFeeTotal: round2(platformFeeTotal),
+      instructorWalletBalance: round2(instructorUser?.walletBalance || 0),
       pendingCount: pendingOrders.length,
-      pendingAmount: Math.round(pendingAmount * 100) / 100,
+      pendingAmount: round2(pendingAmount),
       refundedCount: refundedOrders.length,
-      refundedAmount: Math.round(refundedAmount * 100) / 100,
+      refundedAmount: round2(refundedAmount),
       recentSales: completedOrders,
       pendingSales: pendingOrders,
       refundedSales: refundedOrders,
@@ -383,18 +409,30 @@ const getInstructorEarnings = async (req, res) => {
  */
 const getAllOrdersAdmin = async (req, res) => {
   try {
-    const orders = await Order.find()
-      .populate('user', 'firstName lastName email')
-      .populate('course', 'title price')
-      .populate('instructor', 'firstName lastName email')
-      .sort({ createdAt: -1 });
+    const [orders, adminUser] = await Promise.all([
+      Order.find()
+        .populate('user', 'firstName lastName email')
+        .populate('course', 'title price')
+        .populate('instructor', 'firstName lastName email walletBalance')
+        .sort({ createdAt: -1 }),
+      getPrimaryAdminAccount(),
+    ]);
 
     const completedOrders = orders.filter((o) => o.status === 'completed');
-    const pendingOrders = orders.filter((o) => o.status === 'pending');
+    const pendingOrders = orders.filter(
+      (o) =>
+        o.status === 'pending' &&
+        !(o.paymentMethod === 'shurjopay' && o.gatewayStatus === 'initiated')
+    );
     const refundedOrders = orders.filter((o) => o.status === 'refunded');
 
-    const totalVolume = completedOrders.reduce((sum, o) => sum + Number(o.amount || 0), 0);
-    const platformRevenue = completedOrders.reduce((sum, o) => sum + Number(o.platformFee || 0), 0);
+    const totalRevenue = completedOrders.reduce((sum, o) => sum + Number(o.amount || 0), 0);
+    const instructorTransferredTotal = completedOrders.reduce(
+      (sum, o) => sum + Number(o.instructorEarnings || 0),
+      0
+    );
+    const adminEarnings = completedOrders.reduce((sum, o) => sum + Number(o.platformFee || 0), 0);
+    const pendingEscrowTotal = pendingOrders.reduce((sum, o) => sum + Number(o.amount || 0), 0);
     const refundedVolume = refundedOrders.reduce((sum, o) => sum + Number(o.amount || 0), 0);
 
     res.status(200).json({
@@ -403,9 +441,21 @@ const getAllOrdersAdmin = async (req, res) => {
       completedCount: completedOrders.length,
       pendingCount: pendingOrders.length,
       refundedCount: refundedOrders.length,
-      totalVolume: Math.round(totalVolume * 100) / 100,
-      platformRevenue: Math.round(platformRevenue * 100) / 100,
-      refundedVolume: Math.round(refundedVolume * 100) / 100,
+      totalRevenue: round2(totalRevenue),
+      totalVolume: round2(totalRevenue),
+      instructorTransferredTotal: round2(instructorTransferredTotal),
+      adminEarnings: round2(adminEarnings),
+      platformRevenue: round2(adminEarnings),
+      pendingEscrowTotal: round2(pendingEscrowTotal),
+      refundedVolume: round2(refundedVolume),
+      adminAccount: adminUser
+        ? {
+            _id: adminUser._id,
+            name: `${adminUser.firstName || ''} ${adminUser.lastName || ''}`.trim() || adminUser.email,
+            email: adminUser.email,
+            walletBalance: round2(adminUser.walletBalance || 0),
+          }
+        : null,
       orders,
     });
   } catch (error) {
@@ -461,6 +511,7 @@ const decideOrderPayment = async (req, res) => {
     order.approvalNote = note;
 
     if (decision === 'reject') {
+      await reverseAdminEscrowOnReject(order);
       order.status = 'failed';
       await order.save();
 
@@ -468,7 +519,7 @@ const decideOrderPayment = async (req, res) => {
         const student = await User.findById(order.user);
         if (student) {
           student.walletBalance =
-            Math.round(((Number(student.walletBalance) || 0) + Number(order.amount)) * 100) / 100;
+            round2((Number(student.walletBalance) || 0) + Number(order.amount));
           await student.save();
         }
       }
@@ -491,6 +542,9 @@ const decideOrderPayment = async (req, res) => {
     order.status = 'completed';
     await order.save();
 
+    // Transfer 90% from Admin Account -> Instructor Account, retaining 10% platform earning
+    const transfer = await transferInstructorShareFromAdmin(order);
+
     const { enrollment, certificate } = await activateVerifiedEnrollmentAndNotify(
       order,
       course,
@@ -500,8 +554,9 @@ const decideOrderPayment = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      message: 'Payment accepted! Student Verified Track unlocked and instructor credited.',
+      message: `Payment accepted! $${Number(order.instructorEarnings || 0).toFixed(2)} (90%) sent to instructor account; $${Number(order.platformFee || 0).toFixed(2)} (10%) Admin earning retained.`,
       order,
+      transfer,
       enrollment,
       certificate,
     });
@@ -547,8 +602,7 @@ const initiateShurjoPay = async (req, res) => {
       });
     }
 
-    const instructorEarnings = Math.round(amount * 0.8 * 100) / 100;
-    const platformFee = Math.round(amount * 0.2 * 100) / 100;
+    const { instructorEarnings, platformFee } = calculateRevenueSplit(amount);
     const transactionId = `SP-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
     order = await Order.create({
@@ -564,6 +618,8 @@ const initiateShurjoPay = async (req, res) => {
       gatewayOrderId: '',
       gatewayStatus: 'initiated',
       gatewayPayload: '',
+      collectedToAdmin: false,
+      settledToInstructor: false,
       approvalNote: '',
       approvedBy: null,
       approvedAt: null,
@@ -688,6 +744,9 @@ const verifyShurjoPay = async (req, res) => {
       order.approvalNote = `shurjoPay Bank Tx: ${verification.bankTrxId} (${verification.method})`;
     }
 
+    // Step 1: Verified payment enters Admin Account
+    await collectPaymentToAdminAccount(order);
+
     const requiresApproval = Number(order.amount || 0) > 0 && settings.requireAdminPaymentApproval;
 
     if (requiresApproval) {
@@ -695,16 +754,16 @@ const verifyShurjoPay = async (req, res) => {
       await order.save();
 
       await notifyAdmins(
-        'shurjoPay Payment Verified — Acceptance Required',
-        `${req.user.firstName} ${req.user.lastName} paid $${order.amount} via shurjoPay (${verification.bankTrxId || order.transactionId}) for "${course.title}". Accept to activate Verified Track.`,
+        'shurjoPay Received in Admin Account — Acceptance Required',
+        `${req.user.firstName} ${req.user.lastName} paid $${order.amount} via shurjoPay (${verification.bankTrxId || order.transactionId}) for "${course.title}". Accept to transfer 90% ($${Number(order.instructorEarnings || 0).toFixed(2)}) to instructor & keep 10% ($${Number(order.platformFee || 0).toFixed(2)}).`,
         'info',
         '/admin?tab=payments'
       );
 
       await createNotification(
         req.user._id,
-        'shurjoPay Verified — Pending Admin Acceptance',
-        `Your shurjoPay payment (${order.transactionId}) for "${course.title}" was verified and awaits Admin acceptance.`,
+        'shurjoPay Sent to Admin Account — Pending Acceptance',
+        `Your shurjoPay payment (${order.transactionId}) for "${course.title}" reached Admin Account and awaits acceptance.`,
         'info',
         '/my-courses'
       );
@@ -712,7 +771,7 @@ const verifyShurjoPay = async (req, res) => {
       return res.status(200).json({
         success: true,
         requiresApproval: true,
-        message: 'shurjoPay payment verified! Verified Track unlocks once Admin accepts.',
+        message: 'shurjoPay verified and received in Admin Account! Verified Track unlocks once Admin accepts.',
         order,
         course,
         verification,
@@ -723,6 +782,9 @@ const verifyShurjoPay = async (req, res) => {
     order.approvedBy = req.user._id;
     order.approvedAt = new Date();
     await order.save();
+
+    // Step 2: Settle 90% to Instructor Account, keep 10% Admin earning
+    const transfer = await transferInstructorShareFromAdmin(order);
 
     const { enrollment, certificate, wasUpgrade } = await activateVerifiedEnrollmentAndNotify(
       order,
@@ -735,12 +797,13 @@ const verifyShurjoPay = async (req, res) => {
       success: true,
       requiresApproval: false,
       message: wasUpgrade
-        ? 'shurjoPay verified & upgraded to Verified Track!'
-        : 'shurjoPay verified! Verified Track access unlocked.',
+        ? 'shurjoPay verified! 90% transferred to instructor & Upgraded to Verified Track.'
+        : 'shurjoPay verified! 90% transferred to instructor & Verified Track unlocked.',
       order,
       course,
       enrollment,
       certificate,
+      transfer,
       verification,
     });
   } catch (error) {
