@@ -229,8 +229,6 @@ const ShurjoPayCallback = ({ mode = 'callback' }) => {
                   ? 'Verified — Awaiting Admin Approval'
                   : status === 'cancelled'
                   ? 'Payment Cancelled'
-                  : result?.sessionExpired
-                  ? 'Payment Session Timed Out (10 Min)'
                   : 'Payment Not Verified'}
               </h1>
             </div>
