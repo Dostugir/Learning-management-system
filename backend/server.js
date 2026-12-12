@@ -22,6 +22,19 @@ const jwt = require('jsonwebtoken');
 // Load environment variables
 dotenv.config();
 
+// Several features sign data with JWT_SECRET (logins, video and file links,
+// OTP hashes, stored mailbox passwords). Never run in production on a weak
+// or missing secret, because the code's development fallbacks are public.
+{
+  const secret = process.env.JWT_SECRET || '';
+  const weak = secret.length < 32 || /change|example|your_|secret_key|smartlearn/i.test(secret);
+  if (weak && process.env.NODE_ENV === 'production') {
+    console.error('FATAL: JWT_SECRET is missing or too weak (need 32+ random characters). Refusing to start.');
+    process.exit(1);
+  }
+  if (weak) console.warn('WARNING: JWT_SECRET is missing or weak. Fine for development, but set a long random value before deploying.');
+}
+
 // Connect to MySQL Database (XAMPP)
 const connectDB = require('./config/db');
 connectDB();
@@ -103,14 +116,8 @@ if (process.env.NODE_ENV === 'development') {
 // protection is on, every byte-range request needs a short-lived signed token.
 const { mediaGuard } = require('./controllers/mediaController');
 const { apiLimiter, aiLimiter } = require('./middleware/rateLimiters');
-app.use(
-  '/uploads',
-  (req, res, next) => {
-    res.setHeader('Content-Disposition', 'inline');
-    next();
-  },
-  express.static(path.join(__dirname, 'uploads'))
-);
+const { uploadsGuard } = require('./middleware/uploadsGuard');
+app.use('/uploads', uploadsGuard, express.static(path.join(__dirname, 'uploads')));
 app.use('/media', mediaGuard, express.static(path.join(__dirname, 'media'), { acceptRanges: true }));
 
 // Global API rate limit

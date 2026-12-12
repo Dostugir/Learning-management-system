@@ -280,23 +280,29 @@ d:\Antigravity\project one\
 │   ├── middleware/
 │   │   ├── auth.js                    # JWT verification & RBAC authorization
 │   │   ├── errorHandler.js            # Global error handling middleware
-│   │   └── upload.js                  # Multer file upload configuration
-│   ├── models/                        # 14 MySQL Table Models (Active Record)
+│   │   ├── rateLimiters.js            # Login / OTP / API / AI rate limits
+│   │   ├── validate.js                # express-validator request rules
+│   │   ├── upload.js                  # Multer file upload configuration
+│   │   └── uploadsGuard.js            # Signed links for lesson documents in /uploads
+│   ├── models/                        # MySQL table models (Active Record) — users, courses, orders, mail, OTP, …
 │   │   ├── User.js, Course.js, Module.js, Lesson.js, Enrollment.js
 │   │   ├── Assessment.js, Question.js, Submission.js, Grade.js, Order.js
 │   │   └── Discussion.js, Reply.js, Notification.js, Certificate.js
 │   ├── controllers/                   # Business logic handlers
 │   │   ├── authController.js, courseController.js, enrollmentController.js
 │   │   ├── assessmentController.js, submissionController.js, discussionController.js
-│   │   ├── notificationController.js, adminController.js, aiController.js
-│   │   └── orderController.js
+│   │   ├── notificationController.js, adminController.js, emailController.js
+│   │   └── orderController.js, scheduleController.js, payoutController.js, …
 │   ├── routes/                        # Express REST routers
-│   ├── services/
-│   │   └── aiService.js               # Google Gemini AI & heuristic fallback service
+│   ├── ai/                            # AI subsystem — use require('./ai') from any controller
+│   │   ├── index.js                   # Single entry point: summarizeText, generateQuizQuestions, …
+│   │   ├── providers/                 # Gemini, OpenAI, Anthropic adapters + router
+│   │   ├── skills/                    # Tutor, quiz, summary, grading, plagiarism, study plan
+│   │   ├── agents/                    # Multi-step workflows (tutor, curriculum, evaluator)
+│   │   └── controllers/, routes/, models/   # /api/ai and admin AI management
 │   ├── seed/
 │   │   └── seedData.js                # Database seeder with mock data
-│   └── utils/
-│       └── helpers.js                 # Reusable utility functions
+│   └── utils/                         # mailer, emailTemplates, shurjopay, scheduler, streamToken, …
 └── frontend/
     ├── package.json                   # Frontend dependencies
     ├── vite.config.js                 # Vite bundler & API proxy configuration
@@ -310,7 +316,7 @@ d:\Antigravity\project one\
     │   ├── context/
     │   │   └── AuthContext.jsx        # Authentication state provider
     │   ├── components/                # Reusable UI components
-    │   │   ├── Navbar.jsx, Footer.jsx, Sidebar.jsx, Modal.jsx
+    │   │   ├── Navbar.jsx, Footer.jsx, Modal.jsx, OtpInput.jsx
     │   │   ├── CourseCard.jsx, StatCard.jsx, EmptyState.jsx
     │   │   ├── LoadingSpinner.jsx, ProtectedRoute.jsx, QuizQuestion.jsx
     │   └── pages/                     # Application views

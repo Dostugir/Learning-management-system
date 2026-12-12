@@ -15,6 +15,7 @@ const mammoth = require('mammoth');
 const JSZip = require('jszip');
 
 const UPLOADS_DIR = path.join(__dirname, '..', 'uploads');
+const { createFileToken } = require('./streamToken');
 
 const decodeXmlEntities = (str = '') =>
   String(str)
@@ -282,7 +283,7 @@ const inferDocumentCategory = (ext = '') => {
 /**
  * Inspect and parse any uploaded lesson material inside `backend/uploads/`.
  */
-const buildDocumentPreview = async (fileUrl) => {
+const buildDocumentPreview = async (fileUrl, viewerId = 'guest') => {
   const cleanUrl = String(fileUrl || '').split('?')[0].trim();
   const filename = path.basename(cleanUrl);
   const fullPath = path.join(UPLOADS_DIR, filename);
@@ -297,6 +298,8 @@ const buildDocumentPreview = async (fileUrl) => {
 
   const stat = fs.statSync(resolved);
   const ext = path.extname(filename).toLowerCase();
+  // Short-lived signed link; /uploads refuses lesson documents without it
+  const signedUrl = `/uploads/${encodeURIComponent(filename)}?t=${encodeURIComponent(createFileToken(filename, viewerId, 30).token)}`;
 
   if (ext === '.pdf') {
     return {
@@ -304,7 +307,7 @@ const buildDocumentPreview = async (fileUrl) => {
       filename,
       ext,
       size: stat.size,
-      fileUrl: `/uploads/${filename}`,
+      fileUrl: signedUrl,
     };
   }
 
@@ -315,7 +318,7 @@ const buildDocumentPreview = async (fileUrl) => {
       filename,
       ext,
       size: stat.size,
-      fileUrl: `/uploads/${filename}`,
+      fileUrl: signedUrl,
       htmlContent,
     };
   }
@@ -327,7 +330,7 @@ const buildDocumentPreview = async (fileUrl) => {
       filename,
       ext,
       size: stat.size,
-      fileUrl: `/uploads/${filename}`,
+      fileUrl: signedUrl,
       htmlContent: sanitizeConvertedHtml(result.value || ''),
     };
   }
@@ -339,7 +342,7 @@ const buildDocumentPreview = async (fileUrl) => {
       filename,
       ext,
       size: stat.size,
-      fileUrl: `/uploads/${filename}`,
+      fileUrl: signedUrl,
       slides,
     };
   }
@@ -351,7 +354,7 @@ const buildDocumentPreview = async (fileUrl) => {
       filename,
       ext,
       size: stat.size,
-      fileUrl: `/uploads/${filename}`,
+      fileUrl: signedUrl,
       sheets,
     };
   }
@@ -363,7 +366,7 @@ const buildDocumentPreview = async (fileUrl) => {
       filename,
       ext,
       size: stat.size,
-      fileUrl: `/uploads/${filename}`,
+      fileUrl: signedUrl,
       rows: parseCsvText(raw, 500),
     };
   }
@@ -374,7 +377,7 @@ const buildDocumentPreview = async (fileUrl) => {
       filename,
       ext,
       size: stat.size,
-      fileUrl: `/uploads/${filename}`,
+      fileUrl: signedUrl,
       textContent: fs.readFileSync(resolved, 'utf8'),
     };
   }
@@ -386,7 +389,7 @@ const buildDocumentPreview = async (fileUrl) => {
       filename,
       ext,
       size: stat.size,
-      fileUrl: `/uploads/${filename}`,
+      fileUrl: signedUrl,
       textContent: ext === '.rtf' ? stripRtfText(raw) : raw,
     };
   }
@@ -396,7 +399,7 @@ const buildDocumentPreview = async (fileUrl) => {
     filename,
     ext,
     size: stat.size,
-    fileUrl: `/uploads/${filename}`,
+    fileUrl: signedUrl,
     message: `Binary file format (${ext || 'file'}) requires downloading or opening natively. For inline viewing, upload .pdf, .docx, .pptx, .xlsx, .html, .md, .csv, or .txt.`,
   };
 };

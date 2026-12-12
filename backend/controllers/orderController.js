@@ -686,6 +686,8 @@ const initiateShurjoPay = async (req, res) => {
 
     order.gatewayOrderId = spSession.spOrderId || order.transactionId;
     order.gatewayPayload = JSON.stringify(spSession.raw || {});
+    order.gatewayAmount = Number(spSession.payableAmount) || 0;
+    order.gatewayCurrency = String(spSession.currency || '');
     await order.save();
 
     res.status(201).json({
@@ -783,6 +785,26 @@ const verifyShurjoPay = async (req, res) => {
         order,
         course,
         verification,
+      });
+    }
+
+    // The gateway must confirm at least the amount we asked it to charge
+    const expected = Number(order.gatewayAmount) || 0;
+    const paid = Number(verification.amount || verification.payableAmount) || 0;
+    const currencyOk =
+      !order.gatewayCurrency || !verification.currency ||
+      String(order.gatewayCurrency).toUpperCase() === String(verification.currency).toUpperCase();
+    if (expected > 0 && (paid + 0.01 < expected || !currencyOk)) {
+      order.status = 'failed';
+      order.gatewayStatus = 'amount_mismatch';
+      order.approvalNote = `shurjoPay reported ${paid} ${verification.currency || ''}, expected ${expected} ${order.gatewayCurrency || ''}.`;
+      await order.save();
+      console.warn(`[shurjoPay] amount mismatch on order ${order._id}: ${order.approvalNote}`);
+      return res.status(400).json({
+        success: false,
+        message: 'The paid amount does not match this order. Please contact support with your transaction ID.',
+        order,
+        course,
       });
     }
 

@@ -840,7 +840,7 @@ const previewLessonDocument = async (req, res) => {
       return res.status(401).json({ success: false, message: 'Not authorized to preview unsaved files.' });
     }
 
-    const preview = await buildDocumentPreview(requestedUrl);
+    const preview = await buildDocumentPreview(requestedUrl, req.user?._id || 'guest');
     res.status(200).json({ success: true, ...preview });
   } catch (error) {
     console.error('Error in previewLessonDocument:', error);

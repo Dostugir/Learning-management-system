@@ -51,4 +51,13 @@ const verifyStreamToken = (token, lessonId, viewerIp = '') => {
   return { ok: true, userId };
 };
 
-module.exports = { createStreamToken, verifyStreamToken, normalizeIp };
+/**
+ * Lesson documents in /uploads (PDF, Word, slides, HTML…) use the same signed
+ * format, scoped to one file name and not bound to IP (PDF viewers and
+ * downloads may come through a different network path).
+ */
+const createFileToken = (fileName, userId = 'guest', minutes = 30) =>
+  createStreamToken(`doc:${fileName}`, userId, minutes, '');
+const verifyFileToken = (token, fileName) => verifyStreamToken(token, `doc:${fileName}`, '');
+
+module.exports = { createStreamToken, verifyStreamToken, createFileToken, verifyFileToken, normalizeIp };

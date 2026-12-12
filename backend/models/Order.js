@@ -16,7 +16,7 @@ class OrderModel extends BaseModel {
     super('orders', {
       modelName: 'Order',
       booleanFields: ['collectedToAdmin', 'settledToInstructor'],
-      numericFields: ['amount', 'instructorEarnings', 'platformFee'],
+      numericFields: ['amount', 'instructorEarnings', 'platformFee', 'gatewayAmount'],
       relations: {
         user: 'User',
         course: 'Course',

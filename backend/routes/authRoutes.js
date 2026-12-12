@@ -12,6 +12,8 @@
 const express = require('express');
 const router = express.Router();
 const {
+  verifySignup,
+  resendSignupCode,
   verifyResetOtp,
   forgotPassword,
   resetPassword,
@@ -27,6 +29,8 @@ const { authLimiter, passwordResetLimiter, otpVerifyLimiter } = require('../midd
 
 // Public routes (rate limited + validated)
 router.post('/register', authLimiter, rules.register, register);
+router.post('/register/verify', otpVerifyLimiter, rules.verifyOtp, verifySignup);
+router.post('/register/resend', passwordResetLimiter, rules.forgotPassword, resendSignupCode);
 router.post('/login', authLimiter, rules.login, login);
 router.post('/forgot-password', passwordResetLimiter, rules.forgotPassword, forgotPassword);
 router.post('/verify-reset-otp', otpVerifyLimiter, rules.verifyOtp, verifyResetOtp);

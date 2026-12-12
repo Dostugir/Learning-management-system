@@ -28,6 +28,7 @@ class PlatformSettingModel extends BaseModel {
         'enableVideoWatermark',
         'pauseVideoOnTabSwitch',
         'allowLectureScheduling',
+        'requireEmailVerification',
         'shurjopayEnabled',
       ],
       numericFields: ['streamTokenMinutes', 'maxLoginAttempts', 'minPayoutAmount', 'shurjopayExchangeRate'],

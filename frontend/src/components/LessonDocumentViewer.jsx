@@ -172,7 +172,10 @@ const LessonDocumentViewer = ({ lesson, isDark = false }) => {
   const activeItem = materials[selectedIdx] || materials[0] || null;
   const activeUrl = activeItem?.url || '';
   const isLocalUpload = activeUrl.startsWith('/uploads/');
-  const resolvedDirectUrl = resolveMediaUrl(activeUrl);
+  // Local uploads need the signed, short-lived link the preview endpoint returns
+  const resolvedDirectUrl = isLocalUpload
+    ? (preview?.fileUrl ? resolveMediaUrl(preview.fileUrl) : '')
+    : resolveMediaUrl(activeUrl);
 
   useEffect(() => {
     const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -205,7 +208,7 @@ const LessonDocumentViewer = ({ lesson, isDark = false }) => {
           setPreview(data);
 
           if (data.kind === 'pdf') {
-            const pdfRes = await fetch(resolveMediaUrl(data.fileUrl || activeUrl));
+            const pdfRes = await fetch(resolveMediaUrl(data.fileUrl));
             if (pdfRes.ok) {
               const blob = await pdfRes.blob();
               if (!cancelled) {
@@ -374,6 +377,7 @@ const LessonDocumentViewer = ({ lesson, isDark = false }) => {
             <HiOutlineArrowsExpand className="w-3.5 h-3.5" />
           </button>
 
+          {resolvedDirectUrl && (<>
           <a
             href={resolvedDirectUrl}
             target="_blank"
@@ -393,6 +397,7 @@ const LessonDocumentViewer = ({ lesson, isDark = false }) => {
             <HiOutlineDownload className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Download</span>
           </a>
+          </>)}
         </div>
       </div>
 
@@ -405,6 +410,7 @@ const LessonDocumentViewer = ({ lesson, isDark = false }) => {
         ) : error ? (
           <div className="p-10 text-center space-y-2">
             <p className="text-sm font-semibold text-rose-600">{error}</p>
+{resolvedDirectUrl && (
             <a
               href={resolvedDirectUrl}
               target="_blank"
@@ -413,6 +419,7 @@ const LessonDocumentViewer = ({ lesson, isDark = false }) => {
             >
               Open or download directly instead
             </a>
+            )}
           </div>
         ) : preview?.kind === 'pdf' ? (
           <div className={`${viewportHeightCls} w-full bg-slate-800`}>

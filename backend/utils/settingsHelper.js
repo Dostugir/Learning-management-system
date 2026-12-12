@@ -23,6 +23,7 @@ const DEFAULT_SETTINGS = {
   enableVideoWatermark: true,
   pauseVideoOnTabSwitch: true,
   allowLectureScheduling: true,
+  requireEmailVerification: true,
   shurjopayEnabled: true,
   shurjopayMode: 'sandbox',
   shurjopayEndpoint: '',
@@ -51,6 +52,7 @@ const SETTING_KEYS = [
   'enableVideoWatermark',
   'pauseVideoOnTabSwitch',
   'allowLectureScheduling',
+  'requireEmailVerification',
   'shurjopayEnabled',
 ];
 

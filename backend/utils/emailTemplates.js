@@ -37,6 +37,18 @@ const DEFAULT_TEMPLATES = [
 <p>If you did not request this, you can ignore this email — your password stays the same. Never share this code with anyone, including SmartLearn staff.</p>`,
   },
   {
+    templateKey: 'auth.verify_email',
+    name: 'Verify email (signup)',
+    purpose: 'security',
+    description: 'Six-digit code sent to confirm the email address before a new account is created.',
+    variables: [...COMMON_VARS, 'otp', 'minutes'],
+    subject: '{{otp}} — confirm your email for {{appName}}',
+    bodyHtml: `<p>Hi {{name}},</p>
+<p>Welcome! Enter this code on the sign-up page to confirm your email address and create your account. It expires in <b>{{minutes}} minutes</b>.</p>
+<p style="font-size:32px;letter-spacing:8px;font-weight:700;color:#1f3a5f;background:#f1f5f9;border-radius:10px;padding:14px 18px;display:inline-block;margin:8px 0">{{otp}}</p>
+<p>If you did not try to create an account, you can safely ignore this email — no account will be created.</p>`,
+  },
+  {
     templateKey: 'auth.password_changed',
     name: 'Password changed',
     purpose: 'security',

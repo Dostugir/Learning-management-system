@@ -42,7 +42,6 @@ import AIAssignmentGrader from './pages/AIAssignmentGrader';
 import AdminPanel from './pages/AdminPanel';
 import AdminUsers from './pages/AdminUsers';
 import ForgotPassword from './pages/ForgotPassword';
-import ResetPassword from './pages/ResetPassword';
 import Schedule from './pages/Schedule';
 import InstructorGrading from './pages/InstructorGrading';
 
@@ -70,8 +69,8 @@ const App = () => {
           <Route path="/" element={<Home />} />
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
+          <Route path="/reset-password/*" element={<Navigate to="/forgot-password" replace />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
-          <Route path="/reset-password/:token" element={<ResetPassword />} />
           <Route path="/courses" element={<CourseList />} />
           <Route path="/courses/:id" element={<CourseDetail />} />
           <Route path="/programs" element={<Programs />} />

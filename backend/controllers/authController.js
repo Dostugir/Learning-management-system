@@ -10,10 +10,12 @@
  */
 
 const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
 const User = require('../models/User');
 const PasswordResetToken = require('../models/PasswordResetToken');
 const { getPlatformSettings } = require('../utils/settingsHelper');
 const OtpCode = require('../models/OtpCode');
+const PendingSignup = require('../models/PendingSignup');
 const { sendTemplate, queueUserEmail } = require('../utils/mailer');
 const { recordAudit, clientIp } = require('../utils/audit');
 
@@ -21,14 +23,69 @@ const LOCK_MINUTES = 15;
 const RESET_TOKEN_MINUTES = 30;
 const hashToken = (raw) => crypto.createHash('sha256').update(String(raw)).digest('hex');
 
+const SIGNUP_CODE_MINUTES = 15;
+const SIGNUP_MAX_ATTEMPTS = 5;
+const SIGNUP_RESEND_SECONDS = 60;
+const SIGNUP_MAX_SENDS = 6;
+const hashSignupCode = (email, code) =>
+  crypto.createHash('sha256').update(`signup:${String(email).toLowerCase()}:${code}:${process.env.JWT_SECRET || ''}`).digest('hex');
+
+/** Public user shape returned after sign-up / sign-in */
+const authUser = (user) => ({
+  id: user._id,
+  firstName: user.firstName,
+  lastName: user.lastName,
+  email: user.email,
+  phone: user.phone || '',
+  role: user.role,
+  avatar: user.avatar,
+  bio: user.bio,
+  emailVerified: Boolean(user.emailVerifiedAt),
+  walletBalance: Number(user.walletBalance) || 0,
+  canCreateCourse: user.canCreateCourse !== false,
+  canUploadModule: user.canUploadModule !== false,
+  canReceivePayment: user.canReceivePayment !== false,
+});
+
+/** Creates the account, sends the welcome email and returns the sign-in payload. */
+const finishSignup = async (res, data, { verified }) => {
+  const user = await User.create({
+    firstName: data.firstName,
+    lastName: data.lastName,
+    email: data.email,
+    password: data.password, // plain or bcrypt hash — the User save hook only hashes plain text
+    role: data.role,
+    phone: data.phone,
+    bio: data.bio,
+    termsAcceptedAt: new Date(),
+    emailVerifiedAt: verified ? new Date() : null,
+  });
+  queueUserEmail('auth.welcome', user, { role: user.role });
+  return res.status(201).json({
+    success: true,
+    message: verified ? 'Email verified — welcome to SmartLearn LMS!' : 'Registration successful! Welcome to SmartLearn LMS.',
+    token: user.generateAuthToken(),
+    user: authUser(user),
+  });
+};
+
+const sendSignupCode = async (pending, code) =>
+  sendTemplate('auth.verify_email', pending.email, {
+    name: pending.payload?.firstName || 'there',
+    otp: code,
+    minutes: SIGNUP_CODE_MINUTES,
+  });
+
 /**
- * Register a new user
+ * Register a new user. When the Admin requires email verification (default),
+ * nothing is created yet: a 6-digit code is emailed and the sign-up waits in
+ * pending_signups until POST /api/auth/register/verify.
  * @route POST /api/auth/register
  * @access Public
  */
 const register = async (req, res) => {
   try {
-    const { firstName, lastName, email, password, role } = req.body;
+    const { firstName, lastName, email, password, role, phone = '', expertise = '' } = req.body;
 
     if (!firstName || !lastName || !email || !password) {
       return res.status(400).json({
@@ -37,7 +94,6 @@ const register = async (req, res) => {
       });
     }
 
-    // Check if user already exists
     const settings = await getPlatformSettings();
     if (!settings.allowRegistration) {
       return res.status(403).json({
@@ -46,7 +102,8 @@ const register = async (req, res) => {
       });
     }
 
-    const existingUser = await User.findOne({ email: email.toLowerCase() });
+    const normalizedEmail = String(email).toLowerCase().trim();
+    const existingUser = await User.findOne({ email: normalizedEmail });
     if (existingUser) {
       return res.status(400).json({
         success: false,
@@ -54,45 +111,178 @@ const register = async (req, res) => {
       });
     }
 
-    // Create user (role can be 'student' or 'instructor' during self-registration, 'admin' cannot be self-registered)
+    // Self-registration may only create student or instructor accounts
     const allowedRole = role === 'instructor' ? 'instructor' : 'student';
-
-    const user = await User.create({
-      firstName,
-      lastName,
-      email: email.toLowerCase(),
-      password,
+    const data = {
+      firstName: String(firstName).trim(),
+      lastName: String(lastName).trim(),
+      email: normalizedEmail,
       role: allowedRole,
-    });
+      phone: String(phone || '').replace(/[\s-]/g, ''),
+      bio: allowedRole === 'instructor' ? String(expertise || '').trim() : '',
+    };
 
-    // Generate JWT token using model instance method
-    queueUserEmail('auth.welcome', user, { role: user.role });
-    const token = user.generateAuthToken();
+    if (!settings.requireEmailVerification) {
+      return finishSignup(res, { ...data, password }, { verified: false });
+    }
 
-    res.status(201).json({
+    // Keep only a bcrypt hash of the password while the code is pending
+    const passwordHash = await bcrypt.hash(password, await bcrypt.genSalt(10));
+    const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    const expiresAt = new Date(Date.now() + SIGNUP_CODE_MINUTES * 60000);
+
+    let pending = await PendingSignup.findOne({ email: normalizedEmail });
+    if (pending && pending.lastSentAt && Date.now() - new Date(pending.lastSentAt).getTime() < SIGNUP_RESEND_SECONDS * 1000) {
+      const wait = Math.ceil((SIGNUP_RESEND_SECONDS * 1000 - (Date.now() - new Date(pending.lastSentAt).getTime())) / 1000);
+      return res.status(429).json({
+        success: false,
+        verificationRequired: true,
+        email: normalizedEmail,
+        retryAfter: wait,
+        message: `A code was just sent to this email. Please wait ${wait}s before requesting another.`,
+      });
+    }
+    if (pending) {
+      pending.payload = { ...data, passwordHash };
+      pending.codeHash = hashSignupCode(normalizedEmail, code);
+      pending.attempts = 0;
+      pending.expiresAt = expiresAt;
+      pending.lastSentAt = new Date();
+      pending.sendCount = 1;
+      pending.requestIp = clientIp(req);
+      await pending.save();
+    } else {
+      pending = await PendingSignup.create({
+        email: normalizedEmail,
+        payload: { ...data, passwordHash },
+        codeHash: hashSignupCode(normalizedEmail, code),
+        attempts: 0,
+        expiresAt,
+        lastSentAt: new Date(),
+        sendCount: 1,
+        requestIp: clientIp(req),
+      });
+    }
+
+    const mail = await sendSignupCode(pending, code);
+    const body = {
       success: true,
-      message: 'Registration successful! Welcome to SmartLearn LMS.',
-      token,
-      user: {
-        id: user._id,
-        firstName: user.firstName,
-        lastName: user.lastName,
-        email: user.email,
-        role: user.role,
-        avatar: user.avatar,
-        bio: user.bio,
-        walletBalance: Number(user.walletBalance) || 0,
-        canCreateCourse: user.canCreateCourse !== false,
-        canUploadModule: user.canUploadModule !== false,
-        canReceivePayment: user.canReceivePayment !== false,
-      },
-    });
+      verificationRequired: true,
+      email: normalizedEmail,
+      expiresInMinutes: SIGNUP_CODE_MINUTES,
+      resendAfterSeconds: SIGNUP_RESEND_SECONDS,
+      message: `We sent a 6-digit code to ${normalizedEmail}. Enter it to create your account.`,
+    };
+    if (!mail.delivered) {
+      if (process.env.NODE_ENV !== 'production') {
+        return res.status(202).json({ ...body, devOtp: code, mailError: mail.reason });
+      }
+      return res.status(502).json({ success: false, message: 'We could not send the verification email. Please try again shortly.' });
+    }
+    return res.status(202).json(body);
   } catch (error) {
     console.error('Error in register controller:', error);
     res.status(500).json({
       success: false,
       message: error.message || 'Server error during registration.',
     });
+  }
+};
+
+/**
+ * Confirm the emailed code and create the account
+ * @route POST /api/auth/register/verify  { email, otp }
+ * @access Public
+ */
+const verifySignup = async (req, res) => {
+  try {
+    const email = String(req.body.email || '').toLowerCase().trim();
+    const otp = String(req.body.otp || '').trim();
+    const pending = await PendingSignup.findOne({ email });
+    if (!pending) {
+      return res.status(400).json({ success: false, message: 'No sign-up is waiting for this email. Please start again.' });
+    }
+    if (new Date(pending.expiresAt) < new Date()) {
+      return res.status(400).json({ success: false, expired: true, message: 'This code has expired. Request a new one.' });
+    }
+    if (Number(pending.attempts) >= SIGNUP_MAX_ATTEMPTS) {
+      return res.status(429).json({ success: false, message: 'Too many wrong codes. Request a new code.' });
+    }
+    const a = Buffer.from(pending.codeHash);
+    const b = Buffer.from(hashSignupCode(email, otp));
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      pending.attempts = Number(pending.attempts || 0) + 1;
+      await pending.save();
+      const left = Math.max(0, SIGNUP_MAX_ATTEMPTS - pending.attempts);
+      return res.status(400).json({
+        success: false,
+        message: left ? `That code is incorrect. ${left} attempt(s) left.` : 'Too many wrong codes. Request a new code.',
+      });
+    }
+
+    // Someone may have registered this email meanwhile
+    if (await User.findOne({ email })) {
+      await PendingSignup.findByIdAndDelete(pending._id);
+      return res.status(400).json({ success: false, message: 'An account with this email address already exists.' });
+    }
+
+    const p = pending.payload || {};
+    await PendingSignup.findByIdAndDelete(pending._id);
+    return finishSignup(
+      res,
+      { firstName: p.firstName, lastName: p.lastName, email, password: p.passwordHash, role: p.role, phone: p.phone, bio: p.bio },
+      { verified: true }
+    );
+  } catch (error) {
+    console.error('Error in verifySignup:', error);
+    res.status(500).json({ success: false, message: 'Could not verify the code.' });
+  }
+};
+
+/**
+ * Send a fresh code for a pending sign-up
+ * @route POST /api/auth/register/resend  { email }
+ * @access Public
+ */
+const resendSignupCode = async (req, res) => {
+  try {
+    const email = String(req.body.email || '').toLowerCase().trim();
+    const pending = await PendingSignup.findOne({ email });
+    if (!pending) {
+      return res.status(400).json({ success: false, message: 'No sign-up is waiting for this email. Please start again.' });
+    }
+    const since = Date.now() - new Date(pending.lastSentAt || 0).getTime();
+    if (since < SIGNUP_RESEND_SECONDS * 1000) {
+      const wait = Math.ceil((SIGNUP_RESEND_SECONDS * 1000 - since) / 1000);
+      return res.status(429).json({ success: false, retryAfter: wait, message: `Please wait ${wait}s before requesting another code.` });
+    }
+    if (Number(pending.sendCount || 0) >= SIGNUP_MAX_SENDS) {
+      return res.status(429).json({ success: false, message: 'Too many codes sent. Please start the sign-up again later.' });
+    }
+    const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    pending.codeHash = hashSignupCode(email, code);
+    pending.attempts = 0;
+    pending.expiresAt = new Date(Date.now() + SIGNUP_CODE_MINUTES * 60000);
+    pending.lastSentAt = new Date();
+    pending.sendCount = Number(pending.sendCount || 0) + 1;
+    await pending.save();
+    const mail = await sendSignupCode(pending, code);
+    const body = {
+      success: true,
+      resendAfterSeconds: SIGNUP_RESEND_SECONDS,
+      expiresInMinutes: SIGNUP_CODE_MINUTES,
+      message: `A new code was sent to ${email}.`,
+    };
+    if (!mail.delivered && process.env.NODE_ENV !== 'production') {
+      return res.status(200).json({ ...body, devOtp: code, mailError: mail.reason });
+    }
+    if (!mail.delivered) {
+      return res.status(502).json({ success: false, message: 'We could not send the verification email. Please try again shortly.' });
+    }
+    return res.status(200).json(body);
+  } catch (error) {
+    console.error('Error in resendSignupCode:', error);
+    res.status(500).json({ success: false, message: 'Could not resend the code.' });
   }
 };
 
@@ -189,6 +379,7 @@ const login = async (req, res) => {
         firstName: user.firstName,
         lastName: user.lastName,
         email: user.email,
+        phone: user.phone || '',
         role: user.role,
         avatar: user.avatar,
         bio: user.bio,
@@ -229,6 +420,7 @@ const getMe = async (req, res) => {
         firstName: user.firstName,
         lastName: user.lastName,
         email: user.email,
+        phone: user.phone || '',
         role: user.role,
         avatar: user.avatar,
         bio: user.bio,
@@ -277,6 +469,7 @@ const updateProfile = async (req, res) => {
         firstName: user.firstName,
         lastName: user.lastName,
         email: user.email,
+        phone: user.phone || '',
         role: user.role,
         avatar: user.avatar,
         bio: user.bio,
@@ -496,6 +689,8 @@ const resetPassword = async (req, res) => {
 };
 
 module.exports = {
+  verifySignup,
+  resendSignupCode,
   verifyResetOtp,
   forgotPassword,
   resetPassword,

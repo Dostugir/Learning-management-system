@@ -100,22 +100,49 @@ export const AuthProvider = ({ children }) => {
   /* ────────────────────────────────────────────────────────
    * register — POST new account, persist token + user.
    * ──────────────────────────────────────────────────────── */
+  const persistSession = (data) => {
+    localStorage.setItem('smartlearn_token', data.token);
+    localStorage.setItem('smartlearn_user', JSON.stringify(data.user));
+    setToken(data.token);
+    setUser(data.user);
+  };
+
   const register = useCallback(async (userData) => {
     try {
       const { data } = await API.post('/auth/register', userData);
 
-      localStorage.setItem('smartlearn_token', data.token);
-      localStorage.setItem('smartlearn_user', JSON.stringify(data.user));
+      // Email verification required: no account yet, a 6-digit code was emailed
+      if (data.verificationRequired) {
+        return { success: true, verificationRequired: true, ...data };
+      }
 
-      setToken(data.token);
-      setUser(data.user);
-
+      persistSession(data);
       toast.success('Account created successfully!');
       return { success: true };
     } catch (err) {
-      const msg = err.response?.data?.message || 'Registration failed. Please try again.';
+      const body = err.response?.data || {};
+      const msg = body.message || 'Registration failed. Please try again.';
+      // A code was sent moments ago — go straight to the code step
+      if (body.verificationRequired && body.retryAfter) {
+        return { success: true, verificationRequired: true, ...body };
+      }
       toast.error(msg);
       return { success: false, message: msg };
+    }
+  }, []);
+
+  /* ────────────────────────────────────────────────────────
+   * verifySignup — confirm the emailed code, create account, sign in.
+   * ──────────────────────────────────────────────────────── */
+  const verifySignup = useCallback(async (email, otp) => {
+    try {
+      const { data } = await API.post('/auth/register/verify', { email, otp });
+      persistSession(data);
+      toast.success(data.message || 'Email verified — welcome!');
+      return { success: true };
+    } catch (err) {
+      const body = err.response?.data || {};
+      return { success: false, message: body.message || 'That code did not work.', expired: Boolean(body.expired) };
     }
   }, []);
 
@@ -164,6 +191,7 @@ export const AuthProvider = ({ children }) => {
     loading,
     login,
     register,
+    verifySignup,
     logout,
     updateProfile,
     refreshUser,

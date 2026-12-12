@@ -24,22 +24,30 @@ const rules = {
   register: [
     body('firstName').trim().isLength({ min: 1, max: 100 }).withMessage('First name is required.'),
     body('lastName').trim().isLength({ min: 1, max: 100 }).withMessage('Last name is required.'),
-    body('email').trim().isEmail().withMessage('A valid email address is required.').normalizeEmail({ gmail_remove_dots: false }),
+    body('email').trim().isEmail().withMessage('A valid email address is required.').normalizeEmail({ gmail_remove_dots: false, gmail_remove_subaddress: false, outlookdotcom_remove_subaddress: false, yahoo_remove_subaddress: false, icloud_remove_subaddress: false }),
     strongPassword(),
     body('role').optional().isIn(['student', 'instructor']).withMessage('Role must be student or instructor.'),
+    body('phone')
+      .optional({ checkFalsy: true })
+      .trim()
+      .customSanitizer((v) => String(v).replace(/[\s-]/g, ''))
+      .matches(/^(\+?880|0)1[3-9]\d{8}$/)
+      .withMessage('Enter a valid Bangladesh mobile number, e.g. 01712345678.'),
+    body('expertise').optional({ checkFalsy: true }).trim().isLength({ max: 200 }).withMessage('Area of expertise can be up to 200 characters.'),
+    body('acceptTerms').custom((v) => v === true || v === 'true').withMessage('Please accept the Terms of Use and Privacy Policy.'),
     handleValidation,
   ],
   login: [
-    body('email').trim().isEmail().withMessage('A valid email address is required.').normalizeEmail({ gmail_remove_dots: false }),
+    body('email').trim().isEmail().withMessage('A valid email address is required.').normalizeEmail({ gmail_remove_dots: false, gmail_remove_subaddress: false, outlookdotcom_remove_subaddress: false, yahoo_remove_subaddress: false, icloud_remove_subaddress: false }),
     body('password').isString().isLength({ min: 1, max: 128 }).withMessage('Password is required.'),
     handleValidation,
   ],
   forgotPassword: [
-    body('email').trim().isEmail().withMessage('A valid email address is required.').normalizeEmail({ gmail_remove_dots: false }),
+    body('email').trim().isEmail().withMessage('A valid email address is required.').normalizeEmail({ gmail_remove_dots: false, gmail_remove_subaddress: false, outlookdotcom_remove_subaddress: false, yahoo_remove_subaddress: false, icloud_remove_subaddress: false }),
     handleValidation,
   ],
   verifyOtp: [
-    body('email').trim().isEmail().withMessage('A valid email address is required.').normalizeEmail({ gmail_remove_dots: false }),
+    body('email').trim().isEmail().withMessage('A valid email address is required.').normalizeEmail({ gmail_remove_dots: false, gmail_remove_subaddress: false, outlookdotcom_remove_subaddress: false, yahoo_remove_subaddress: false, icloud_remove_subaddress: false }),
     body('otp').trim().matches(/^\d{6}$/).withMessage('Enter the 6-digit code from your email.'),
     handleValidation,
   ],

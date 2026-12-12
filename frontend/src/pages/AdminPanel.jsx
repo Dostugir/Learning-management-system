@@ -98,6 +98,11 @@ const SWITCH_DEFINITIONS = [
     desc: 'Turn OFF to close sign-ups (existing users can still sign in).',
   },
   {
+    key: 'requireEmailVerification',
+    title: 'Verify Email at Sign-up',
+    desc: 'New users must enter a 6-digit code emailed to them before their account is created.',
+  },
+  {
     key: 'allowLectureScheduling',
     title: 'Allow Lecture Scheduling',
     desc: 'Instructors can schedule live classes, premieres and office hours with reminders.',

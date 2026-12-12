@@ -724,6 +724,21 @@ const tableSchemas = [
     INDEX idx_otp_lookup (email, purpose),
     CONSTRAINT fk_otp_user FOREIGN KEY (\`user\`) REFERENCES users(_id) ON DELETE CASCADE ON UPDATE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  // ───────────────────────── 36. PENDING_SIGNUPS (email verification before account creation) ─────────────────────────
+  `CREATE TABLE IF NOT EXISTS pending_signups (
+    _id VARCHAR(36) PRIMARY KEY,
+    email VARCHAR(191) NOT NULL UNIQUE,
+    payload LONGTEXT NOT NULL,
+    codeHash VARCHAR(128) NOT NULL,
+    attempts INT DEFAULT 0,
+    expiresAt DATETIME NOT NULL,
+    lastSentAt DATETIME NULL,
+    sendCount INT DEFAULT 1,
+    requestIp VARCHAR(45) DEFAULT '',
+    createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
 ];
 
 const columnPatches = [
@@ -731,6 +746,11 @@ const columnPatches = [
   { table: 'lessons', column: 'releaseAt', sql: 'ALTER TABLE `lessons` ADD COLUMN `releaseAt` DATETIME NULL;' },
   { table: 'lessons', column: 'availableUntil', sql: 'ALTER TABLE `lessons` ADD COLUMN `availableUntil` DATETIME NULL;' },
   { table: 'lessons', column: 'releaseNotifiedAt', sql: 'ALTER TABLE `lessons` ADD COLUMN `releaseNotifiedAt` DATETIME NULL;' },
+  // v3: signup details
+  { table: 'users', column: 'emailVerifiedAt', sql: 'ALTER TABLE `users` ADD COLUMN `emailVerifiedAt` DATETIME NULL;' },
+  { table: 'platform_settings', column: 'requireEmailVerification', sql: 'ALTER TABLE `platform_settings` ADD COLUMN `requireEmailVerification` TINYINT(1) DEFAULT 1;' },
+  { table: 'users', column: 'phone', sql: 'ALTER TABLE `users` ADD COLUMN `phone` VARCHAR(20) DEFAULT \'\';' },
+  { table: 'users', column: 'termsAcceptedAt', sql: 'ALTER TABLE `users` ADD COLUMN `termsAcceptedAt` DATETIME NULL;' },
   // v2: account security
   { table: 'users', column: 'failedLoginAttempts', sql: 'ALTER TABLE `users` ADD COLUMN `failedLoginAttempts` INT DEFAULT 0;' },
   { table: 'users', column: 'lockedUntil', sql: 'ALTER TABLE `users` ADD COLUMN `lockedUntil` DATETIME NULL;' },
@@ -756,6 +776,7 @@ const columnPatches = [
   { table: 'platform_settings', column: 'shurjopayExchangeRate', sql: 'ALTER TABLE `platform_settings` ADD COLUMN `shurjopayExchangeRate` DECIMAL(10,2) DEFAULT 120.00;' },
   { table: 'orders', column: 'gatewayOrderId', sql: "ALTER TABLE `orders` ADD COLUMN `gatewayOrderId` VARCHAR(120) DEFAULT '', ADD COLUMN `gatewayStatus` VARCHAR(60) DEFAULT '', ADD COLUMN `gatewayPayload` LONGTEXT, MODIFY COLUMN `paymentMethod` ENUM('card', 'bkash', 'nagad', 'stripe', 'shurjopay', 'wallet', 'free') DEFAULT 'card';" },
   { table: 'orders', column: 'collectedToAdmin', sql: 'ALTER TABLE `orders` ADD COLUMN `collectedToAdmin` TINYINT(1) DEFAULT 0, ADD COLUMN `settledToInstructor` TINYINT(1) DEFAULT 0, ADD COLUMN `settledAt` DATETIME NULL;' },
+  { table: 'orders', column: 'gatewayAmount', sql: 'ALTER TABLE `orders` ADD COLUMN `gatewayAmount` DECIMAL(12,2) DEFAULT 0, ADD COLUMN `gatewayCurrency` VARCHAR(8) DEFAULT \'\';' },
   { table: 'orders', column: 'expiresAt', sql: 'ALTER TABLE `orders` ADD COLUMN `expiresAt` DATETIME NULL;' },
   { table: 'withdrawal_requests', column: 'instructorReturnedToAdmin', sql: 'ALTER TABLE `withdrawal_requests` ADD COLUMN `instructorReturnedToAdmin` TINYINT(1) DEFAULT 0, ADD COLUMN `instructorReturnedAmount` DECIMAL(10,2) DEFAULT 0.00, ADD COLUMN `adminReturnedToStudent` TINYINT(1) DEFAULT 0;' },
   { table: 'modules', column: 'description', sql: 'ALTER TABLE \`modules\` ADD COLUMN \`description\` TEXT;' },
