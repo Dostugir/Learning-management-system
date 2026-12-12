@@ -56,7 +56,7 @@ cd "d:\Antigravity\Learning management system"
 1. `cd backend`
 2. `npm install`
 3. Copy `.env.example` to `.env` and fill your local MySQL, `JWT_SECRET`, AI, SMTP, and shurjoPay settings.
-4. Seed demo data (optional): `npm run seed`
+4. Create or promote a real Admin account (optional): `npm run create-admin`
 5. Start the API server (`http://localhost:5000`, health check at `http://localhost:5000/api/health`):
    ```bash
    npm run dev
@@ -72,15 +72,14 @@ cd "d:\Antigravity\Learning management system"
 
 ---
 
-## 🔑 Demo Login Credentials
+## 🔑 Account & Admin Setup
 
-| Persona | Email Address | Password |
-|---|---|---|
-| **👑 System Admin** | `admin@smartlearn.com` | `admin123` |
-| **👨‍🏫 Instructor** | `instructor1@smartlearn.com` | `instructor123` |
-| **👨‍🏫 Co-Instructor** | `instructor2@smartlearn.com` | `instructor123` |
-| **👨‍🎓 Student 1** | `student1@smartlearn.com` | `student123` |
-| **👨‍🎓 Student 2** | `student2@smartlearn.com` | `student123` |
+- **Students & Instructors:** Register directly at `/register` using a real email address (verified via 6-digit OTP when Admin email verification is enabled).
+- **Administrators:** Public registration cannot create Admins. Create a verified Admin account or promote an existing real user with:
+  ```bash
+  cd backend
+  npm run create-admin
+  ```
 
 ---
 
@@ -134,7 +133,7 @@ d:\Antigravity\Learning management system\
 │   │   ├── models/                    # `AIProvider` and `AICapability` MySQL models
 │   │   ├── controllers/               # User/Faculty `/api/ai` and Admin `/api/admin/ai` controllers
 │   │   └── routes/                    # Express routers for AI execution and Admin key management
-│   ├── seed/                          # `seedData.js` — populates realistic demo courses, users & orders
+│   ├── scripts/                       # `createAdmin.js` — creates or promotes verified Admin accounts
 │   ├── media/                         # Protected raw lecture video storage (served behind `mediaGuard`)
 │   └── uploads/                       # Uploaded PDF/Docs/HTML/thumbnails (served behind `uploadsGuard`)
 │

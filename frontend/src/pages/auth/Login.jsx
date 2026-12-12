@@ -33,11 +33,6 @@ const Login = () => {
     }
   };
 
-  const handleAutofill = (demoEmail, demoPassword) => {
-    setEmail(demoEmail);
-    setPassword(demoPassword);
-  };
-
   return (
     <div className="min-h-screen bg-surface-canvas flex flex-col justify-center py-12 sm:px-6 lg:px-8">
       <div className="sm:mx-auto sm:w-full sm:max-w-md text-center px-4">
@@ -70,7 +65,7 @@ const Login = () => {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@smartlearn.com"
+                  placeholder="you@example.com"
                   className="block w-full pl-10 pr-3.5 py-2.5 border border-surface-border rounded-lg text-sm focus:ring-2 focus:ring-primary-100 focus:border-primary-600 outline-none transition"
                 />
               </div>
@@ -107,40 +102,10 @@ const Login = () => {
             </button>
           </form>
 
-          {/* Demo Role Switcher */}
-          <div className="mt-8 pt-6 border-t border-surface-border">
-            <p className="text-[11px] font-bold text-dark-500 uppercase tracking-wider mb-3 text-center">
-              Quick Demo Role Autofill
-            </p>
-            <div className="grid grid-cols-3 gap-2 text-xs font-bold">
-              <button
-                type="button"
-                onClick={() => handleAutofill('student1@smartlearn.com', 'student123')}
-                className="p-2 border border-primary-200 bg-primary-50 hover:bg-primary-100 text-primary-700 rounded-lg text-center transition"
-              >
-                Learner
-              </button>
-              <button
-                type="button"
-                onClick={() => handleAutofill('instructor1@smartlearn.com', 'instructor123')}
-                className="p-2 border border-secondary-200 bg-secondary-50 hover:bg-secondary-100 text-secondary-700 rounded-lg text-center transition"
-              >
-                Faculty
-              </button>
-              <button
-                type="button"
-                onClick={() => handleAutofill('admin@smartlearn.com', 'admin123')}
-                className="p-2 border border-gold-200 bg-gold-50 hover:bg-gold-100 text-gold-700 rounded-lg text-center transition"
-              >
-                Admin
-              </button>
-            </div>
-          </div>
-
-          <div className="mt-6 text-center text-sm text-dark-500">
+          <div className="mt-8 pt-6 border-t border-surface-border text-center text-sm text-dark-500">
             New to SmartLearn Academy?{' '}
             <Link to="/register" className="font-bold text-primary-600 hover:underline">
-              Create a free account
+              Create an account
             </Link>
           </div>
         </div>

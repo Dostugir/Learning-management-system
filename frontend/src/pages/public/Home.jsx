@@ -255,7 +255,7 @@ const Home = () => {
                   to="/login"
                   className="py-2.5 px-4 rounded-lg border border-surface-border hover:bg-surface-sand text-dark-900 text-xs font-bold text-center transition"
                 >
-                  Sign In / Demo Accounts
+                  Sign In
                 </Link>
               </div>
             </div>
