@@ -1,6 +1,6 @@
 # 🎓 SmartLearn LMS — AI-Integrated Learning Management System
 
-> **A full-stack Learning Management System (LMS) built with React, Node.js/Express, MySQL (XAMPP MariaDB), modular multi-provider AI (`backend/ai/`), protected media streaming, and commercial revenue settlement.**
+> **A full-stack Learning Management System (LMS) built with React 18, Node.js/Express, MySQL (XAMPP MariaDB), a self-contained multi-provider AI subsystem (`backend/ai/`), protected media & document streaming, and commercial 90/10 revenue settlement.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-v18%2B-green.svg)](https://nodejs.org/)
@@ -12,20 +12,23 @@
 
 ## 📌 Project Overview
 
-**SmartLearn LMS** connects **Students**, **Instructors**, and **Administrators** inside a unified institutional learning workspace combining courseware, quizzes/strict proctored exams, live schedules, peer discussions, **multi-provider AI**, and **90/10 commercial revenue sharing**:
+**SmartLearn LMS** connects **Students**, **Instructors**, and **Administrators** inside a unified academic learning workspace combining courseware, quizzes/strict proctored exams, live schedules, peer discussions, **multi-provider AI**, and **90/10 commercial revenue sharing**:
 
 ### 🤖 Modular AI Subsystem (`backend/ai/`)
-1. **Multi-Provider Router & Admin Key Manager**: Manage Google Gemini, OpenAI, Anthropic Claude, and OpenAI-compatible API keys directly from the Admin Panel (`backend/ai/providers/`) with intelligent fallback when no API key is configured.
-2. **24/7 AI Virtual Course Tutor (RAG)**: Answers student questions grounded in lesson content (`backend/ai/skills/ragTutorSkill.js` + `tutorAgent.js`).
-3. **AI Automated Quiz Generator**: Generates MCQ, True/False, and short-answer questions directly into course assessments (`quizGeneratorSkill.js` + `curriculumAgent.js`).
-4. **AI Content Summarizer & Study Plan**: Produces bulleted revision notes and performance-driven learning recommendations (`summarizeSkill.js`, `studyPlanSkill.js`).
-5. **AI Essay Grader & Plagiarism Scanner**: Evaluates written answers against rubrics and scans similarity (`essayGraderSkill.js`, `plagiarismCheckSkill.js`, `evaluatorAgent.js`).
+1. **Multi-Provider Router & Admin Key Manager** (`backend/ai/providers/`, `aiAdminController.js`): Configure and switch between **Google Gemini**, **OpenAI** (including `o1`/`o3`/`o4` reasoning models via `max_completion_tokens`), **Anthropic Claude**, and **OpenAI-compatible** providers (Groq, DeepSeek, OpenRouter, Ollama) directly from the Admin Panel — with native JSON mode, multi-turn conversation history, capability-to-default provider failover, one-shot JSON repair retry, and additive Admin prompt guidance (`composeSystemInstruction`).
+2. **Access-Checked Transcript + Notes RAG Retrieval** (`backend/ai/utils/courseContext.js`): Combines lesson info summaries, lecture notes, and video transcripts (`transcriptText` / `transcriptCues`), prioritizes the active lesson, keyword-ranks relevant lessons, and enforces enrollment, release-date, free-preview, and ownership rules before sending context to any AI model.
+3. **6 Atomic Skills & 3 Orchestrated Agents** (`backend/ai/skills/`, `backend/ai/agents/`):
+   - **`skill:chat` & `agent:tutor`** (`ragTutorSkill.js`, `tutorAgent.js`): Multi-turn course tutor with bold lesson citations, prompt-injection boundaries, optional progress-based study coaching, and extractive keyword-matched offline fallback.
+   - **`skill:summarize`** (`summarizeSkill.js`): Grounded Markdown summarizer (`Overview`, `Core Concepts & Definitions`, `Key Takeaways`, `Quick Self-Check`) over notes + transcripts, with text-extractive offline fallback.
+   - **`skill:quiz` & `agent:curriculum`** (`quizGeneratorSkill.js`, `curriculumAgent.js`): Bloom-calibrated MCQ & True/False generator with strict schema validation/deduplication (`1..20` questions), course/lesson targeting, assessment mark syncing, and content-aware extractive fallback.
+   - **`skill:recommendations`** (`studyPlanSkill.js`): Telemetry-grounded study coach referencing real remaining lesson titles, low-scoring assessments, and actual grade status (`hasGrades`), without fabricated defaults.
+   - **`skill:grade_essay`, `skill:plagiarism` & `agent:evaluator`** (`essayGraderSkill.js`, `plagiarismCheckSkill.js`, `evaluatorAgent.js`): Anti-prompt-injection rubric auto-grader supporting model answers/rubrics, combined with deterministic lexical diversity, repetition, and 5-gram course-reference overlap analysis.
 
 ### 💼 Commercial Model, Protected Media & Operations
-1. **Audit vs. Verified Track & shurjoPay v2**: Free Audit enrollment or Verified Track checkout via shurjoPay v2, Wallet, Card, and MFS with automatic 90% Instructor / 10% Platform Admin revenue settlement (`backend/services/moneyTransfer.js`, `shurjopay.js`).
-2. **Two-Step Course Withdrawals & Refunds**: Student submits preset/custom reason -> Instructor returns 90% share to Admin Account -> Admin completes 100% student wallet refund, with direct Admin-to-Instructor/Student Mail & Notification tools.
-3. **Protected Video & Inline Document Workspace**: Signed byte-range streaming (`backend/media/`), dynamic viewer watermarks, screen-capture deterrents, synced transcript playback, and signed `/uploads` previewing for PDF, DOCX, PPTX, XLSX, HTML, CSV, and Markdown (`backend/services/documentPreview.js`, `middleware/uploadsGuard.js`).
-4. **Account Security & Email Center**: OTP email verification before signup completion, OTP password reset, multi-account SMTP routing with AES-256-GCM credential encryption, strict exam mode, and scheduled lectures (`backend/services/scheduler.js`, `mailer.js`).
+1. **Audit vs. Verified Track & shurjoPay v2**: Free Audit enrollment or Verified Track checkout via **shurjoPay v2**, Wallet, Card, and MFS with automatic 90% Instructor / 10% Platform Admin revenue settlement (`backend/services/moneyTransfer.js`, `shurjopay.js`).
+2. **Two-Step Course Withdrawals & Refunds**: Student submits preset or custom withdrawal reason → Instructor returns 90% share to Admin Account → Admin completes 100% student wallet refund, with direct Admin-to-Instructor/Student Mail & Notification tools.
+3. **Protected Video & Inline Document Workspace**: Signed HMAC byte-range streaming (`backend/media/` behind `mediaGuard`), moving viewer watermarks, screen-capture deterrents, synced transcript playback, theater mode, and signed `/uploads` previewing for PDF, DOCX, PPTX, XLSX, HTML, CSV, and Markdown (`backend/services/documentPreview.js`, `middleware/uploadsGuard.js`).
+4. **Account Security, Navigation & Email Center**: OTP email verification before signup completion, OTP password reset, multi-account SMTP routing with AES-256-GCM credential encryption, strict exam mode, Back/Forward scroll/state preservation, and scheduled lectures (`backend/services/scheduler.js`, `mailer.js`).
 
 ---
 
@@ -33,10 +36,10 @@
 
 | Layer | Technologies Used |
 |---|---|
-| **Frontend** | React 18, Vite, Tailwind CSS, React Router v6, Axios, Recharts, React Hot Toast, Socket.io Client |
+| **Frontend** | React 18, Vite, Tailwind CSS, React Router v6, Axios, React Markdown, Recharts, React Hot Toast, Socket.io Client |
 | **Backend** | Node.js, Express.js, MySQL / MariaDB (XAMPP via `mysql2`), JWT, Bcrypt.js, Helmet, Multer, Nodemailer |
-| **Database** | MySQL (`smartlearn_lms`) — **36 Relational Tables** with foreign keys, JSON fields, and automatic patches |
-| **AI Subsystem** | Self-contained `backend/ai/` (`providers/`, `skills/`, `agents/`, `models/`, `controllers/`, `routes/`) |
+| **Database** | MySQL (`smartlearn_lms`) — **36 Relational Tables** (`backend/config/mysql.js`) with foreign keys, JSON fields, and automatic column patches |
+| **AI Subsystem** | Self-contained `backend/ai/` (`providers/`, `skills/`, `agents/`, `utils/`, `models/`, `controllers/`, `routes/`) |
 | **Real-time** | Socket.io authenticated per-user/role rooms (`backend/services/realtime.js`) |
 
 ---
@@ -47,39 +50,62 @@
 - **Node.js** (v18.0.0 or higher)
 - **XAMPP** (MySQL/MariaDB running at `localhost:3306`)
 
-### Step 1: Navigate to Project
-```bash
-cd "d:\Antigravity\Learning management system"
-```
-
-### Step 2: Setup and Start the Backend
-1. `cd backend`
-2. `npm install`
-3. Copy `.env.example` to `.env` and fill your local MySQL, `JWT_SECRET`, AI, SMTP, and shurjoPay settings.
-4. Create or promote a real Admin account (optional): `npm run create-admin`
-5. Start the API server (`http://localhost:5000`, health check at `http://localhost:5000/api/health`):
+### Step 1: Configure Environment (`backend/.env`)
+1. Copy `backend/.env.example` to `backend/.env` and configure your local settings:
+   - **Database:** `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_DATABASE` (default `smartlearn_lms`)
+   - **Security:** `JWT_SECRET`, `JWT_EXPIRES_IN`, and optional `MAIL_SECRET` for SMTP password encryption
+   - **AI (Optional bootstrap):** `GEMINI_API_KEY` (additional OpenAI / Anthropic / OpenAI-compatible keys can be added and switched dynamically from the Admin AI panel)
+   - **Email & Payment (Optional):** `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USER`, `EMAIL_PASS`, `CLIENT_URL`, and `SHURJOPAY_*` variables
+2. Install dependencies and start the backend API (`http://localhost:5000`, health check at `http://localhost:5000/api/health`):
    ```bash
+   cd "d:\Antigravity\Learning management system\backend"
+   npm install
    npm run dev
    ```
+   *(For production, run `npm start`.)*
 
-### Step 3: Setup and Start the Frontend
-1. Open a new terminal in `frontend/`: `cd "d:\Antigravity\Learning management system\frontend"`
-2. `npm install`
-3. Start Vite (`http://localhost:5173`):
+### Step 2: Account & Real Admin Setup
+There are **no demo or seeded dummy accounts**. Every user signs in with real email credentials:
+- **Students & Instructors:** Register directly at `/register` using a real email address (verified via 6-digit OTP when Admin email verification is enabled).
+- **Administrators:** Public signup cannot assign `admin`. Create a new verified Admin or promote an existing real user account via the non-destructive CLI script:
+  ```bash
+  cd "d:\Antigravity\Learning management system\backend"
+  npm run create-admin
+  ```
+  You can also pass arguments directly:
+  ```bash
+  node scripts/createAdmin.js --email you@example.com --password YourPassword123 --firstName First --lastName Last
+  ```
+
+### Step 3: Start or Build the Frontend
+1. Open a new terminal in `frontend/`:
    ```bash
+   cd "d:\Antigravity\Learning management system\frontend"
+   npm install
    npm run dev
+   ```
+   Vite serves the app at `http://localhost:5173` and proxies `/api` requests to the backend.
+2. To create an optimized static production bundle in `frontend/dist/`:
+   ```bash
+   npm run build
    ```
 
 ---
 
-## 🔑 Account & Admin Setup
+## 🌐 Backend API Namespaces (`backend/server.js`)
 
-- **Students & Instructors:** Register directly at `/register` using a real email address (verified via 6-digit OTP when Admin email verification is enabled).
-- **Administrators:** Public registration cannot create Admins. Create a verified Admin account or promote an existing real user with:
-  ```bash
-  cd backend
-  npm run create-admin
-  ```
+| Route Prefix | Domain |
+|---|---|
+| `/api/health` | API liveness check |
+| `/api/auth` | Registration + OTP verification, login, password reset, profile |
+| `/api/courses`, `/api/programs` | Course catalog, modules, lessons, stacked credential programs |
+| `/api/enrollments`, `/api/assessments`, `/api/submissions` | Enrollments, completion tracking, notes, quizzes, exams, grading |
+| `/api/discussions`, `/api/notifications`, `/api/reviews`, `/api/bookmarks`, `/api/announcements` | Community Q&A, real-time alerts, ratings, saved courses, broadcasts |
+| `/api/orders`, `/api/withdrawals`, `/api/payouts` | Checkout, shurjoPay v2 callbacks, 90/10 split, 2-step refunds, instructor payouts |
+| `/api/schedule`, `/api/enterprise` | Live session schedules, reminders, enterprise inquiries |
+| `/api/media`, `/media/*`, `/uploads/*` | Token-guarded video streaming, capture audit logs, signed document previews |
+| `/api/admin`, `/api/admin/email`, `/api/settings` | User & permission management, multi-SMTP Email Center, feature toggles |
+| `/api/ai`, `/api/admin/ai` | User/faculty AI skills & multi-step agents; Admin provider, key & capability controls |
 
 ---
 
@@ -94,10 +120,10 @@ d:\Antigravity\Learning management system\
 │
 ├── backend/
 │   ├── .env.example                   # Environment variable template (MySQL, JWT, SMTP, AI, shurjoPay)
-│   ├── package.json                   # Express, mysql2, socket.io, multer, nodemailer dependencies
-│   ├── server.js                      # Application entry point: middleware, guarded assets, API routes, Socket.io
+│   ├── package.json                   # Express, mysql2, socket.io, multer, nodemailer (`dev`, `start`, `create-admin`)
+│   ├── server.js                      # Application entry point: Helmet, CORS, rate limiters, guards, 22 routers, Socket.io
 │   ├── config/
-│   │   ├── db.js                      # Initializes MySQL pool and seeds default mail templates
+│   │   ├── db.js                      # Initializes MySQL pool and seeds default email templates
 │   │   ├── mysql.js                   # Connection pool, 36-table DDL schemas & incremental column patches
 │   │   └── mysqlModel.js              # Active Record BaseModel & QueryBuilder (CRUD, populate, aggregates)
 │   ├── middleware/
@@ -107,10 +133,10 @@ d:\Antigravity\Learning management system\
 │   │   ├── upload.js                  # Multer disk storage & MIME/extension filters for media and docs
 │   │   ├── uploadsGuard.js            # Signed `?t=` access & CSP sandbox enforcement for `/uploads`
 │   │   └── validate.js                # express-validator request rules for auth, mail, schedule & payouts
-│   ├── models/                        # 34 Active-Record MySQL table models (Users, Courses, Orders, Mail, OTP...)
-│   ├── controllers/                   # REST route business logic handlers (auth, courses, orders, admin, etc.)
-│   ├── routes/                        # Express routers mounted under `/api/*`
-│   ├── services/                      # Stateful domain & infrastructure integrations
+│   ├── models/                        # 34 core Active-Record MySQL table models (Users, Courses, Orders, Mail, OTP...)
+│   ├── controllers/                   # 17 core REST business logic controllers
+│   ├── routes/                        # 20 core Express routers mounted under `/api/*`
+│   ├── services/                      # 7 stateful domain & infrastructure integrations
 │   │   ├── documentPreview.js         # Converts PDF, DOCX, PPTX, XLSX, HTML, CSV, MD for classroom viewing
 │   │   ├── emailTemplates.js          # Built-in branded HTML email templates & wrapper layout
 │   │   ├── mailer.js                  # Multi-account SMTP engine, AES-256-GCM secrets & email logging
@@ -118,7 +144,7 @@ d:\Antigravity\Learning management system\
 │   │   ├── realtime.js                # Socket.io room publisher (`emitToUser`)
 │   │   ├── scheduler.js               # 1-minute background tick for drip lecture releases & live reminders
 │   │   └── shurjopay.js               # shurjoPay v2 token, initiate, verify & health-check client
-│   ├── utils/                         # Stateless cross-cutting helpers
+│   ├── utils/                         # 6 stateless cross-cutting helpers
 │   │   ├── audit.js                   # Request IP extraction & administrative AuditLog helper
 │   │   ├── helpers.js                 # Notifications, UGC grading scale, percentage & certificate ID helpers
 │   │   ├── requestContext.js          # AsyncLocalStorage request user context for deep audit/AI logging
@@ -127,19 +153,21 @@ d:\Antigravity\Learning management system\
 │   │   └── transcriptParser.js        # Parses WebVTT, SRT, timestamped & plain transcripts into synced cues
 │   ├── ai/                            # Self-contained modular AI subsystem
 │   │   ├── capabilityManager.js       # Enable/disable AI skills & agents and resolve model overrides
-│   │   ├── providers/                 # Multi-vendor LLM adapters (Gemini, OpenAI, Anthropic, OpenAI-compat)
-│   │   ├── skills/                    # Atomic AI skills (RAG tutor, quiz gen, summarizer, study plan, grader)
-│   │   ├── agents/                    # Orchestrated multi-skill workflows (tutor, curriculum, evaluator)
+│   │   ├── providers/                 # Multi-vendor LLM adapters (Gemini, OpenAI, Anthropic, OpenAI-compatible) + failover router
+│   │   ├── skills/                    # 6 grounded skills + `runSkill.js` (prompt composition & JSON repair retry)
+│   │   ├── agents/                    # 3 multi-skill agents (tutor, curriculum, evaluator) & registry
+│   │   ├── utils/courseContext.js     # Access-checked, keyword-ranked notes + info + transcript RAG builder
 │   │   ├── models/                    # `AIProvider` and `AICapability` MySQL models
 │   │   ├── controllers/               # User/Faculty `/api/ai` and Admin `/api/admin/ai` controllers
-│   │   └── routes/                    # Express routers for AI execution and Admin key management
-│   ├── scripts/                       # `createAdmin.js` — creates or promotes verified Admin accounts
+│   │   └── routes/                    # 2 Express routers for AI execution and Admin key management
+│   ├── scripts/
+│   │   └── createAdmin.js             # Non-destructive CLI utility to create or promote verified real Admins
 │   ├── media/                         # Protected raw lecture video storage (served behind `mediaGuard`)
 │   └── uploads/                       # Uploaded PDF/Docs/HTML/thumbnails (served behind `uploadsGuard`)
 │
 └── frontend/
-    ├── package.json                   # React 18, Vite, Tailwind, Axios, Recharts, Socket.io client
-    ├── vite.config.js                 # Vite dev server & build config
+    ├── package.json                   # React 18, Vite, Tailwind, Axios, React Markdown, Recharts, Socket.io client
+    ├── vite.config.js                 # Vite dev server & build config (outputs production bundle to `dist/`)
     ├── tailwind.config.js             # Design token palette & typography scales
     └── src/
         ├── main.jsx                   # React root bootstrap with AuthProvider & NavigationProvider
@@ -157,7 +185,7 @@ d:\Antigravity\Learning management system\
         │   ├── assessment/            # `QuizQuestion`, `QuestionBankModal`
         │   ├── instructor/            # `PayoutPanel`
         │   └── admin/                 # `AdminAIManager`, `AdminControlTabs`, `EmailCenter`
-        └── pages/                     # Route views organized by user domain
+        └── pages/                     # Route views organized by domain
             ├── public/                # `Home`, `Enterprise`, `Leaderboard`, `CertificateView`
             ├── auth/                  # `Login`, `Register`, `ForgotPassword`, `Profile`
             ├── courses/               # `CourseList`, `CourseDetail`, `Programs`, `ProgramDetail`
