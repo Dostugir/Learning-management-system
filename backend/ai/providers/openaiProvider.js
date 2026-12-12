@@ -7,9 +7,11 @@
  * xAI, Mistral, Fireworks, and local Ollama servers (`/v1/chat/completions`).
  */
 
-const { isPlaceholderKey } = require('./baseProvider');
+const { isPlaceholderKey, sanitizeHistory, safeNumber } = require('./baseProvider');
 
 const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1';
+
+const isReasoningModel = (modelName = '') => /^(o1|o3|o4)([-.\b]|$)/i.test(String(modelName).trim());
 
 const generateContent = async ({
   apiKey,
@@ -21,6 +23,8 @@ const generateContent = async ({
   extraHeaders = {},
   prompt,
   systemInstruction = '',
+  history = [],
+  responseFormat = 'text',
   signal,
 }) => {
   const rootUrl = (baseUrl || DEFAULT_OPENAI_BASE_URL).replace(/\/+$/, '');
@@ -33,11 +37,15 @@ const generateContent = async ({
     throw new Error(`${providerType.toUpperCase()}_API_KEY_NOT_CONFIGURED`);
   }
 
+  const resolvedModel = String(modelName || 'gpt-4o-mini').trim();
   const messages = [];
   if (systemInstruction && systemInstruction.trim()) {
     messages.push({ role: 'system', content: systemInstruction.trim() });
   }
-  messages.push({ role: 'user', content: prompt });
+  for (const turn of sanitizeHistory(history)) {
+    messages.push({ role: turn.role, content: turn.content });
+  }
+  messages.push({ role: 'user', content: String(prompt || '') });
 
   const headers = {
     'Content-Type': 'application/json',
@@ -52,17 +60,45 @@ const generateContent = async ({
     ? rootUrl
     : `${rootUrl}/chat/completions`;
 
-  const response = await fetch(endpoint, {
+  const buildBody = (allowJsonMode) => {
+    const body = {
+      model: resolvedModel,
+      messages,
+    };
+    const tokenBudget = safeNumber(maxTokens, 2048, 64, 32768);
+    if (isReasoningModel(resolvedModel)) {
+      body.max_completion_tokens = tokenBudget;
+    } else {
+      body.temperature = safeNumber(temperature, 0.7, 0, 2);
+      body.max_tokens = tokenBudget;
+    }
+    if (allowJsonMode && responseFormat === 'json_object') {
+      body.response_format = { type: 'json_object' };
+    }
+    return body;
+  };
+
+  let response = await fetch(endpoint, {
     method: 'POST',
     headers,
-    body: JSON.stringify({
-      model: modelName || 'gpt-4o-mini',
-      messages,
-      temperature: Number(temperature ?? 0.7),
-      max_tokens: Number(maxTokens || 2048),
-    }),
+    body: JSON.stringify(buildBody(true)),
     signal,
   });
+
+  // Some third-party OpenAI-compatible gateways reject response_format; retry once cleanly without it
+  if (!response.ok && responseFormat === 'json_object') {
+    const firstErrorText = await response.text();
+    if (response.status === 400 && /response_format/i.test(firstErrorText)) {
+      response = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(buildBody(false)),
+        signal,
+      });
+    } else {
+      throw new Error(`OpenAI-Compatible API Error (${response.status}): ${firstErrorText}`);
+    }
+  }
 
   if (!response.ok) {
     const errorText = await response.text();
@@ -76,7 +112,7 @@ const generateContent = async ({
     throw new Error('Empty response returned from OpenAI-Compatible API');
   }
 
-  return { text, modelName: modelName || 'gpt-4o-mini', providerType };
+  return { text, modelName: resolvedModel, providerType };
 };
 
 module.exports = { generateContent };

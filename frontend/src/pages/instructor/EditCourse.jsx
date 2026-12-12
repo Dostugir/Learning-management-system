@@ -90,6 +90,7 @@ const EditCourse = () => {
   const [quizModalOpen, setQuizModalOpen] = useState(false);
   const [quizForm, setQuizForm] = useState({
     title: 'AI Generated Practice Quiz',
+    lessonId: '',
     count: 3,
     difficulty: 'medium',
   });
@@ -312,28 +313,38 @@ const EditCourse = () => {
 
   const handleGenerateAIQuiz = async (e) => {
     e.preventDefault();
+    let createdAssessmentId = null;
     try {
       setGeneratingQuiz(true);
       const assessRes = await API.post('/assessments', {
         course: id,
         title: quizForm.title,
         type: 'quiz',
-        totalMarks: quizForm.count * 5,
-        passingMarks: Math.round(quizForm.count * 5 * 0.5),
+        totalMarks: quizForm.count * 2,
+        passingMarks: Math.max(1, Math.ceil(quizForm.count * 2 * 0.5)),
         duration: quizForm.count * 5,
       });
+      createdAssessmentId = assessRes.data.assessment?._id;
 
-      await API.post('/ai/generate-quiz', {
+      const { data } = await API.post('/ai/generate-quiz', {
         courseId: id,
-        assessmentId: assessRes.data.assessment._id,
+        lessonId: quizForm.lessonId || undefined,
+        assessmentId: createdAssessmentId,
         count: quizForm.count,
         difficulty: quizForm.difficulty,
       });
 
-      toast.success('AI generated and saved quiz questions successfully!');
+      toast.success(
+        data.meta?.usedFallback
+          ? 'Generated quiz questions using offline extractive mode (check AI provider settings for live LLM).'
+          : `Generated & saved ${data.questions?.length || quizForm.count} questions using ${data.meta?.modelUsed || 'AI'}!`
+      );
       setQuizModalOpen(false);
       fetchCourse();
     } catch (err) {
+      if (createdAssessmentId) {
+        await API.delete(`/assessments/${createdAssessmentId}`).catch(() => {});
+      }
       toast.error(err.response?.data?.message || 'Failed to generate AI quiz.');
     } finally {
       setGeneratingQuiz(false);
@@ -1124,6 +1135,23 @@ const EditCourse = () => {
               onChange={(e) => setQuizForm({ ...quizForm, title: e.target.value })}
               className="w-full px-3 py-2 border rounded-xl text-sm outline-none"
             />
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Source Scope</label>
+            <select
+              value={quizForm.lessonId}
+              onChange={(e) => setQuizForm({ ...quizForm, lessonId: e.target.value })}
+              className="w-full px-3 py-2 border rounded-xl text-sm outline-none bg-white"
+            >
+              <option value="">Entire Course (notes &amp; transcripts)</option>
+              {(course?.modules || []).flatMap((m) =>
+                (m.lessons || []).map((l) => (
+                  <option key={l._id} value={l._id}>
+                    {m.title} → {l.title}
+                  </option>
+                ))
+              )}
+            </select>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>

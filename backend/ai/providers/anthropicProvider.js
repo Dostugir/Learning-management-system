@@ -4,9 +4,29 @@
  * ============================================================
  */
 
-const { isPlaceholderKey } = require('./baseProvider');
+const { isPlaceholderKey, sanitizeHistory, safeNumber } = require('./baseProvider');
 
 const DEFAULT_ANTHROPIC_BASE_URL = 'https://api.anthropic.com/v1';
+
+/** Build strict alternating user/assistant messages starting with `user` for Anthropic API. */
+const buildAnthropicMessages = (history, prompt) => {
+  const combined = [...sanitizeHistory(history), { role: 'user', content: String(prompt || '') }];
+  const normalized = [];
+
+  for (const item of combined) {
+    if (!item.content) continue;
+    // Anthropic requires the first message to have role "user"
+    if (normalized.length === 0 && item.role !== 'user') continue;
+    const prev = normalized[normalized.length - 1];
+    if (prev && prev.role === item.role) {
+      prev.content = `${prev.content}\n\n${item.content}`;
+    } else {
+      normalized.push({ role: item.role, content: item.content });
+    }
+  }
+
+  return normalized.length ? normalized : [{ role: 'user', content: String(prompt || '') }];
+};
 
 const generateContent = async ({
   apiKey,
@@ -17,6 +37,7 @@ const generateContent = async ({
   extraHeaders = {},
   prompt,
   systemInstruction = '',
+  history = [],
   signal,
 }) => {
   if (isPlaceholderKey(apiKey)) {
@@ -27,10 +48,10 @@ const generateContent = async ({
   const endpoint = rootUrl.endsWith('/messages') ? rootUrl : `${rootUrl}/messages`;
 
   const payload = {
-    model: modelName || 'claude-3-5-haiku-latest',
-    max_tokens: Number(maxTokens || 2048),
-    temperature: Number(temperature ?? 0.7),
-    messages: [{ role: 'user', content: prompt }],
+    model: String(modelName || 'claude-3-5-haiku-latest').trim(),
+    max_tokens: safeNumber(maxTokens, 2048, 64, 32768),
+    temperature: safeNumber(temperature, 0.7, 0, 1),
+    messages: buildAnthropicMessages(history, prompt),
   };
 
   if (systemInstruction && systemInstruction.trim()) {

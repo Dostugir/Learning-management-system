@@ -9,12 +9,20 @@ const Module = require('../../models/Module');
 const Lesson = require('../../models/Lesson');
 const Enrollment = require('../../models/Enrollment');
 const Grade = require('../../models/Grade');
+const Assessment = require('../../models/Assessment');
+const Submission = require('../../models/Submission');
 const Question = require('../../models/Question');
 const skills = require('../skills');
 const agents = require('../agents');
 const { getAllCapabilities } = require('../capabilityManager');
 const { resolveEffectiveProvider } = require('../providers/providerRouter');
-const { isPlaceholderKey } = require('../providers/baseProvider');
+const { isPlaceholderKey, safeNumber } = require('../providers/baseProvider');
+const {
+  isCourseManager,
+  checkLessonAccessForAI,
+  extractLessonText,
+  buildCourseContextForAI,
+} = require('../utils/courseContext');
 
 const handleAIError = (res, error, defaultMessage) => {
   console.error('AI Controller Error:', error);
@@ -104,39 +112,44 @@ const runAIAgent = async (req, res) => {
  */
 const chatWithAI = async (req, res) => {
   try {
-    const { courseId, message } = req.body;
+    const { courseId, lessonId, message, history = [] } = req.body;
     if (!message || !String(message).trim()) {
       return res.status(400).json({ success: false, message: 'Message prompt cannot be empty.' });
     }
 
     let courseTitle = 'General Learning Assistant';
+    let lessonTitle = '';
     let context = '';
 
-    if (courseId) {
-      const course = await Course.findById(courseId);
-      if (course) {
-        courseTitle = course.title;
-        const modules = await Module.find({ course: courseId });
-        const moduleIds = modules.map((m) => m._id);
-        const lessons = moduleIds.length
-          ? await Lesson.find({ module: { $in: moduleIds } }).limit(5)
-          : [];
-        context = lessons
-          .map((l) => `Lesson: ${l.title}\nContent: ${l.content || ''}`)
-          .join('\n---\n');
+    if (courseId || lessonId) {
+      const ctx = await buildCourseContextForAI({
+        user: req.user,
+        courseId,
+        lessonId,
+        query: message,
+        maxChars: 14000,
+      });
+      if (!ctx.ok) {
+        return res.status(ctx.status || 403).json({ success: false, message: ctx.message });
       }
+      if (ctx.course) courseTitle = ctx.course.title;
+      if (ctx.activeLesson) lessonTitle = ctx.activeLesson.title;
+      context = ctx.contextText;
     }
 
     const result = await skills.runRagTutorSkill({
       question: message,
       courseContext: context,
       courseTitle,
+      lessonTitle,
+      history,
     });
 
     res.status(200).json({
       success: true,
       reply: result.data,
       courseTitle,
+      lessonTitle: lessonTitle || null,
       meta: result.meta,
     });
   } catch (error) {
@@ -151,54 +164,104 @@ const chatWithAI = async (req, res) => {
  */
 const generateQuiz = async (req, res) => {
   try {
-    const { courseId, lessonId, assessmentId, count = 5, difficulty = 'medium' } = req.body;
+    const {
+      courseId,
+      lessonId,
+      assessmentId,
+      sourceText = '',
+      count = 5,
+      difficulty = 'medium',
+    } = req.body;
 
-    let contentToAnalyze = '';
+    let resolvedCourseId = courseId || null;
+    let targetAssessment = null;
 
-    if (lessonId) {
-      const lesson = await Lesson.findById(lessonId);
-      if (lesson) {
-        contentToAnalyze = [lesson.title, lesson.lessonInfo, lesson.content, lesson.transcriptText]
-          .filter(Boolean)
-          .join('\n\n');
+    if (assessmentId) {
+      targetAssessment = await Assessment.findById(assessmentId);
+      if (!targetAssessment) {
+        return res.status(404).json({ success: false, message: 'Target assessment not found.' });
       }
-    } else if (courseId) {
-      const modules = await Module.find({ course: courseId });
-      const moduleIds = modules.map((m) => m._id);
-      const lessons = moduleIds.length
-        ? await Lesson.find({ module: { $in: moduleIds } }).limit(4)
-        : [];
-      contentToAnalyze = lessons
-        .map((l) => [l.title, l.lessonInfo, l.content, l.transcriptText].filter(Boolean).join('\n'))
-        .join('\n\n');
+      if (resolvedCourseId && String(targetAssessment.course) !== String(resolvedCourseId)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Target assessment does not belong to the selected course.',
+        });
+      }
+      resolvedCourseId = resolvedCourseId || targetAssessment.course;
     }
+
+    let courseContext = '';
+    if (resolvedCourseId || lessonId) {
+      const ctx = await buildCourseContextForAI({
+        user: req.user,
+        courseId: resolvedCourseId,
+        lessonId,
+        maxChars: 12000,
+        requireManage: true,
+      });
+      if (!ctx.ok) {
+        return res.status(ctx.status || 403).json({ success: false, message: ctx.message });
+      }
+      courseContext = ctx.contextText;
+    } else if (targetAssessment) {
+      const ownerCourse = await Course.findById(targetAssessment.course);
+      if (!ownerCourse || !isCourseManager(req.user, ownerCourse)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Only the course instructor or an admin can generate questions for this assessment.',
+        });
+      }
+    }
+
+    const contentToAnalyze = [String(sourceText || '').trim(), courseContext]
+      .filter(Boolean)
+      .join('\n\n')
+      .trim();
 
     if (!contentToAnalyze) {
-      contentToAnalyze = 'Learning Management Systems and Modern Full-Stack Web Development Architecture.';
+      return res.status(400).json({
+        success: false,
+        message: 'Provide a course/lesson with written content or transcripts before generating a quiz.',
+      });
     }
+
+    const safeCount = Math.round(safeNumber(count, 5, 1, 20));
+    const safeDifficulty = ['easy', 'medium', 'hard'].includes(String(difficulty || '').toLowerCase())
+      ? String(difficulty).toLowerCase()
+      : 'medium';
 
     const result = await skills.runQuizGeneratorSkill({
       content: contentToAnalyze,
-      count: Number(count),
-      difficulty,
+      count: safeCount,
+      difficulty: safeDifficulty,
     });
     const generatedQuestions = result.data;
 
-    if (assessmentId) {
+    if (targetAssessment) {
+      const existingQuestions = await Question.find({ assessment: targetAssessment._id });
+      const baseOrder = existingQuestions.length;
       const savedQuestions = [];
-      for (let i = 0; i < generatedQuestions.length; i++) {
+
+      for (let i = 0; i < generatedQuestions.length; i += 1) {
         const q = generatedQuestions[i];
         const newQ = await Question.create({
-          assessment: assessmentId,
+          assessment: targetAssessment._id,
           questionText: q.questionText,
           type: q.type || 'mcq',
           options: q.options || [],
           correctAnswer: q.correctAnswer || '',
-          marks: q.marks || 5,
+          marks: q.marks || 2,
           explanation: q.explanation || '',
-          order: i + 1,
+          order: baseOrder + i + 1,
         });
         savedQuestions.push(newQ);
+      }
+
+      if (baseOrder === 0 && savedQuestions.length > 0) {
+        const totalMarks = savedQuestions.reduce((sum, q) => sum + Number(q.marks || 0), 0);
+        targetAssessment.totalMarks = totalMarks;
+        targetAssessment.passingMarks = Math.max(1, Math.ceil(totalMarks * 0.5));
+        await targetAssessment.save();
       }
 
       return res.status(201).json({
@@ -228,25 +291,39 @@ const generateQuiz = async (req, res) => {
 const summarizeContent = async (req, res) => {
   try {
     const { lessonId, text } = req.body;
-    let content = text;
+    let content = String(text || '').trim();
+    let lessonTitle = '';
+    let courseTitle = '';
 
-    if (!content && lessonId) {
+    if (lessonId) {
       const lesson = await Lesson.findById(lessonId);
-      if (lesson) {
-        content = [lesson.title, lesson.lessonInfo, lesson.content, lesson.transcriptText]
-          .filter(Boolean)
-          .join('\n\n');
+      if (!lesson) {
+        return res.status(404).json({ success: false, message: 'Lesson not found.' });
       }
+      const access = await checkLessonAccessForAI(req.user, lesson);
+      if (!access.ok) {
+        return res.status(access.status || 403).json({ success: false, message: access.message });
+      }
+
+      lessonTitle = lesson.title || '';
+      courseTitle = access.course?.title || '';
+      // Always prefer full access-checked lesson notes + unit info + transcript over partial client text
+      const fullLessonText = extractLessonText(lesson);
+      content = fullLessonText || content;
     }
 
     if (!content) {
       return res.status(400).json({
         success: false,
-        message: 'No text or valid lessonId provided for summarization.',
+        message: 'No notes, transcript, or text content found for summarization.',
       });
     }
 
-    const result = await skills.runSummarizeSkill({ text: content });
+    const result = await skills.runSummarizeSkill({
+      text: content,
+      lessonTitle,
+      courseTitle,
+    });
 
     res.status(200).json({
       success: true,
@@ -267,24 +344,120 @@ const getRecommendations = async (req, res) => {
   try {
     const { courseId } = req.body;
     const userId = req.user._id;
+    let performanceData;
 
-    const [enrollment, grades, course] = await Promise.all([
-      Enrollment.findOne({ user: userId, course: courseId }),
-      Grade.find({ user: userId, course: courseId }),
-      courseId ? Course.findById(courseId) : null,
-    ]);
+    if (courseId) {
+      const course = await Course.findById(courseId);
+      if (!course) {
+        return res.status(404).json({ success: false, message: 'Course not found.' });
+      }
 
-    const averageScore =
-      grades.length > 0
-        ? Math.round(grades.reduce((sum, g) => sum + g.percentage, 0) / grades.length)
-        : 80;
+      const [enrollment, grades, modules, assessments, submissions] = await Promise.all([
+        Enrollment.findOne({ user: userId, course: courseId }),
+        Grade.find({ user: userId, course: courseId }),
+        Module.find({ course: courseId }),
+        Assessment.find({ course: courseId }),
+        Submission.find({ user: userId }),
+      ]);
 
-    const performanceData = {
-      progress: enrollment ? enrollment.progress : 0,
-      averageScore,
-      completedLessonsCount: enrollment ? (enrollment.completedLessons || []).length : 0,
-      courseTitle: course ? course.title : 'Current Course',
-    };
+      const moduleIds = modules.map((m) => m._id);
+      const moduleOrderMap = new Map(
+        modules
+          .slice()
+          .sort((a, b) => Number(a.order || 0) - Number(b.order || 0))
+          .map((m, idx) => [String(m._id), idx])
+      );
+      const allLessons = moduleIds.length ? await Lesson.find({ module: { $in: moduleIds } }) : [];
+      const orderedLessons = allLessons.sort((a, b) => {
+        const modDiff =
+          (moduleOrderMap.get(String(a.module)) ?? 0) - (moduleOrderMap.get(String(b.module)) ?? 0);
+        return modDiff !== 0 ? modDiff : Number(a.order || 0) - Number(b.order || 0);
+      });
+
+      const completedSet = new Set((enrollment?.completedLessons || []).map(String));
+      const remainingLessons = orderedLessons
+        .filter((l) => !completedSet.has(String(l._id)))
+        .map((l) => l.title)
+        .slice(0, 8);
+
+      const assessmentMap = new Map(assessments.map((a) => [String(a._id), a]));
+      const subMap = new Map(submissions.map((s) => [String(s._id), s]));
+      const weakAssessments = grades
+        .map((g) => {
+          const sub = subMap.get(String(g.submission));
+          const assessment = sub ? assessmentMap.get(String(sub.assessment)) : null;
+          return {
+            title: assessment?.title || 'Course Assessment',
+            percentage: Number(g.percentage || 0),
+          };
+        })
+        .filter((item) => item.percentage < 70)
+        .slice(0, 5);
+
+      const hasGrades = grades.length > 0;
+      const averageScore = hasGrades
+        ? Math.round(grades.reduce((sum, g) => sum + Number(g.percentage || 0), 0) / grades.length)
+        : null;
+
+      performanceData = {
+        progress: enrollment ? Number(enrollment.progress || 0) : 0,
+        hasGrades,
+        averageScore,
+        completedLessonsCount: completedSet.size,
+        totalLessons: orderedLessons.length,
+        remainingLessons,
+        weakAssessments,
+        courseTitle: course.title,
+      };
+    } else {
+      const [enrollments, grades] = await Promise.all([
+        Enrollment.find({ user: userId }).populate('course', 'title'),
+        Grade.find({ user: userId }).populate('course', 'title'),
+      ]);
+
+      const activeEnrollments = enrollments.filter((e) => e.status !== 'dropped');
+      const avgProgress = activeEnrollments.length
+        ? Math.round(
+            activeEnrollments.reduce((sum, e) => sum + Number(e.progress || 0), 0) /
+              activeEnrollments.length
+          )
+        : 0;
+      const totalCompleted = activeEnrollments.reduce(
+        (sum, e) => sum + (Array.isArray(e.completedLessons) ? e.completedLessons.length : 0),
+        0
+      );
+      const hasGrades = grades.length > 0;
+      const averageScore = hasGrades
+        ? Math.round(grades.reduce((sum, g) => sum + Number(g.percentage || 0), 0) / grades.length)
+        : null;
+
+      const remainingCourseTitles = activeEnrollments
+        .filter((e) => Number(e.progress || 0) < 100 && e.course?.title)
+        .map((e) => e.course.title)
+        .slice(0, 6);
+
+      const weakAssessments = grades
+        .filter((g) => Number(g.percentage || 0) < 70)
+        .map((g) => ({
+          title: g.course?.title ? `${g.course.title} Assessment` : 'Course Assessment',
+          percentage: Number(g.percentage || 0),
+        }))
+        .slice(0, 5);
+
+      performanceData = {
+        progress: avgProgress,
+        hasGrades,
+        averageScore,
+        completedLessonsCount: totalCompleted,
+        totalLessons: 0,
+        remainingLessons: remainingCourseTitles,
+        weakAssessments,
+        courseTitle:
+          activeEnrollments.length > 0
+            ? `${activeEnrollments.length} Active Enrolled Course${activeEnrollments.length > 1 ? 's' : ''}`
+            : 'Learning Dashboard',
+      };
+    }
 
     const result = await skills.runStudyPlanSkill({ performanceData });
 
@@ -306,8 +479,8 @@ const getRecommendations = async (req, res) => {
  */
 const gradeEssayWithAI = async (req, res) => {
   try {
-    const { questionPrompt, studentAnswer, maxMarks = 20 } = req.body;
-    if (!questionPrompt || !studentAnswer) {
+    const { questionPrompt, rubric = '', studentAnswer, maxMarks = 20 } = req.body;
+    if (!questionPrompt || !String(questionPrompt).trim() || !studentAnswer || !String(studentAnswer).trim()) {
       return res.status(400).json({
         success: false,
         message: 'Both questionPrompt and studentAnswer are required.',
@@ -316,8 +489,9 @@ const gradeEssayWithAI = async (req, res) => {
 
     const result = await skills.runEssayGraderSkill({
       questionPrompt,
+      rubric,
       studentAnswer,
-      maxMarks: Number(maxMarks),
+      maxMarks: safeNumber(maxMarks, 20, 1, 1000),
     });
 
     res.status(200).json({
@@ -337,15 +511,27 @@ const gradeEssayWithAI = async (req, res) => {
  */
 const checkPlagiarismWithAI = async (req, res) => {
   try {
-    const { text } = req.body;
-    if (!text || text.trim().length < 20) {
+    const { text, courseId = null } = req.body;
+    if (!text || String(text).trim().length < 20) {
       return res.status(400).json({
         success: false,
         message: 'Please provide at least 20 characters of text to scan for plagiarism.',
       });
     }
 
-    const result = await skills.runPlagiarismCheckSkill({ text });
+    let referenceTexts = [];
+    if (courseId) {
+      const ctx = await buildCourseContextForAI({
+        user: req.user,
+        courseId,
+        maxChars: 10000,
+      });
+      if (ctx.ok && ctx.contextText) {
+        referenceTexts = [ctx.contextText];
+      }
+    }
+
+    const result = await skills.runPlagiarismCheckSkill({ text, referenceTexts });
 
     res.status(200).json({
       success: true,

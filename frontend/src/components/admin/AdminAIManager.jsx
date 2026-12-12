@@ -487,13 +487,13 @@ const AdminAIManager = () => {
                 {editingPromptKey === cap.capabilityKey && (
                   <div className="bg-surface-canvas rounded-xl p-3.5 border border-surface-border space-y-2">
                     <label className="block text-[11px] font-bold uppercase text-dark-600">
-                      Custom System Instruction Override for {cap.name}
+                      Additional Admin Instructions for {cap.name}
                     </label>
                     <textarea
-                      rows={2}
+                      rows={3}
                       value={promptDraft}
                       onChange={(e) => setPromptDraft(e.target.value)}
-                      placeholder="Leave empty to use built-in academic prompt..."
+                      placeholder="Optional: appended to the built-in grounded prompt & JSON rules (leave empty for default behavior)..."
                       className="w-full px-3 py-2 border border-surface-border rounded-lg text-xs bg-white outline-none focus:border-primary-600"
                     />
                     <div className="flex justify-end gap-2">

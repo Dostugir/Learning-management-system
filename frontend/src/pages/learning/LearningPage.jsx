@@ -91,8 +91,10 @@ const LearningPage = () => {
 
   // AI Lesson Summary (cached per lesson ID)
   const [aiSummaryMap, setAiSummaryMap] = useState(() => cachedClassroom?.aiSummaryMap || {});
+  const [aiSummaryMetaMap, setAiSummaryMetaMap] = useState({});
   const [summarizing, setSummarizing] = useState(false);
   const aiSummary = currentLesson?._id ? aiSummaryMap[currentLesson._id] || '' : '';
+  const aiSummaryMeta = currentLesson?._id ? aiSummaryMetaMap[currentLesson._id] || null : null;
 
   // Inline Lesson AI Tutor
   const [tutorInput, setTutorInput] = useState('');
@@ -280,17 +282,19 @@ const LearningPage = () => {
   };
 
   const handleGenerateSummary = async () => {
-    if (!currentLesson) return;
+    if (!currentLesson || currentLesson.locked) return;
     try {
       setSummarizing(true);
       setActiveDockTab('summary');
       const { data } = await API.post('/ai/summarize', {
         lessonId: currentLesson._id,
-        text: currentLesson.content,
       });
       setAiSummaryMap((prev) => ({ ...prev, [currentLesson._id]: data.summary }));
-    } catch {
-      toast.error('Failed to synthesize AI summary.');
+      if (data.meta) {
+        setAiSummaryMetaMap((prev) => ({ ...prev, [currentLesson._id]: data.meta }));
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to synthesize AI summary.');
     } finally {
       setSummarizing(false);
     }
@@ -300,20 +304,26 @@ const LearningPage = () => {
     e.preventDefault();
     if (!tutorInput.trim() || tutorLoading) return;
     const prompt = tutorInput.trim();
+    const history = tutorMessages
+      .filter((m) => m.sender && m.text)
+      .slice(-8)
+      .map((m) => ({
+        role: m.sender === 'user' ? 'user' : 'assistant',
+        content: m.text,
+      }));
     setTutorMessages((prev) => [...prev, { sender: 'user', text: prompt }]);
     setTutorInput('');
     setTutorLoading(true);
     try {
-      const contextualPrompt = currentLesson
-        ? `[Current Lesson: ${currentLesson.title}] ${prompt}`
-        : prompt;
       const { data } = await API.post('/ai/chat', {
         courseId,
-        message: contextualPrompt,
+        lessonId: currentLesson?._id,
+        message: prompt,
+        history,
       });
-      setTutorMessages((prev) => [...prev, { sender: 'ai', text: data.reply }]);
-    } catch {
-      toast.error('AI Tutor unavailable right now.');
+      setTutorMessages((prev) => [...prev, { sender: 'ai', text: data.reply, meta: data.meta }]);
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'AI Tutor unavailable right now.');
     } finally {
       setTutorLoading(false);
     }
@@ -543,8 +553,9 @@ const LearningPage = () => {
 
                     <button
                       type="button"
+                      disabled={currentLesson.locked || summarizing}
                       onClick={handleGenerateSummary}
-                      className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-ai-600 hover:bg-ai-700 text-white font-bold text-xs shadow-sm transition"
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-ai-600 hover:bg-ai-700 disabled:opacity-50 text-white font-bold text-xs shadow-sm transition"
                     >
                       <HiOutlineSparkles className="w-4 h-4" />
                       <span>{summarizing ? 'Summarizing...' : 'AI Summarize Unit'}</span>
@@ -702,8 +713,32 @@ const LearningPage = () => {
                       {summarizing ? (
                         <LoadingSpinner text="Synthesizing concise revision summary..." />
                       ) : aiSummary ? (
-                        <div className="prose prose-sm max-w-none whitespace-pre-wrap leading-relaxed">
-                          {aiSummary}
+                        <div className="space-y-3">
+                          {aiSummaryMeta && (
+                            <div className="flex items-center justify-between gap-2 text-[11px]">
+                              <span
+                                className={`px-2 py-0.5 rounded font-mono font-bold ${
+                                  aiSummaryMeta.usedFallback
+                                    ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                    : 'bg-ai-50 text-ai-700 border border-ai-200'
+                                }`}
+                              >
+                                {aiSummaryMeta.usedFallback
+                                  ? 'Offline extractive summary'
+                                  : `Synthesized by ${aiSummaryMeta.modelUsed}`}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={handleGenerateSummary}
+                                className="text-ai-600 hover:underline font-semibold"
+                              >
+                                Regenerate
+                              </button>
+                            </div>
+                          )}
+                          <div className="text-sm leading-relaxed space-y-2 [&_h3]:text-sm [&_h3]:font-bold [&_h3]:pt-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_code]:bg-black/10 [&_code]:px-1 [&_code]:rounded">
+                            <ReactMarkdown>{aiSummary}</ReactMarkdown>
+                          </div>
                         </div>
                       ) : (
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -713,8 +748,9 @@ const LearningPage = () => {
                           </p>
                           <button
                             type="button"
+                            disabled={currentLesson.locked}
                             onClick={handleGenerateSummary}
-                            className="px-4 py-2 rounded-lg bg-ai-600 text-white text-xs font-bold hover:bg-ai-700 flex-shrink-0"
+                            className="px-4 py-2 rounded-lg bg-ai-600 disabled:opacity-50 text-white text-xs font-bold hover:bg-ai-700 flex-shrink-0"
                           >
                             Generate Summary
                           </button>
@@ -726,23 +762,45 @@ const LearningPage = () => {
                   {/* Tab 2: Inline AI Tutor */}
                   {activeDockTab === 'tutor' && (
                     <div className="space-y-4">
+                      {tutorMessages.length > 0 && (
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => setTutorMessages([])}
+                            className="text-[11px] font-semibold opacity-70 hover:opacity-100 underline"
+                          >
+                            Clear chat
+                          </button>
+                        </div>
+                      )}
                       <div className="max-h-64 overflow-y-auto space-y-3 pr-1">
                         {tutorMessages.map((m, i) => (
                           <div
                             key={i}
-                            className={`flex ${m.sender === 'user' ? 'justify-end' : 'justify-start'}`}
+                            className={`flex flex-col ${m.sender === 'user' ? 'items-end' : 'items-start'}`}
                           >
                             <div
-                              className={`max-w-xl rounded-xl px-4 py-2.5 text-xs leading-relaxed whitespace-pre-wrap ${
+                              className={`max-w-xl rounded-xl px-4 py-2.5 text-xs leading-relaxed ${
                                 m.sender === 'user'
-                                  ? 'bg-primary-600 text-white'
+                                  ? 'bg-primary-600 text-white whitespace-pre-wrap'
                                   : isDark
                                   ? 'bg-slate-800 text-slate-100'
                                   : 'bg-surface-canvas text-dark-800 border border-surface-border'
                               }`}
                             >
-                              {m.text}
+                              {m.sender === 'user' ? (
+                                m.text
+                              ) : (
+                                <div className="space-y-1.5 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-decimal [&_ol]:pl-4 [&_code]:bg-black/10 [&_code]:px-1 [&_code]:rounded">
+                                  <ReactMarkdown>{m.text}</ReactMarkdown>
+                                </div>
+                              )}
                             </div>
+                            {m.meta && (
+                              <span className="text-[10px] opacity-60 mt-0.5 px-1 font-mono">
+                                {m.meta.usedFallback ? 'Offline match' : m.meta.modelUsed}
+                              </span>
+                            )}
                           </div>
                         ))}
                         {tutorLoading && (

@@ -78,31 +78,157 @@ const maskApiKey = (key) => {
   return `${trimmed.slice(0, 5)}••••${trimmed.slice(-4)}`;
 };
 
-/**
- * Extract valid JSON from raw LLM output (strips markdown fences or leading prose).
- */
-const stripJsonMarkdown = (raw) => {
-  const noFences = String(raw || '')
-    .replace(/```json/gi, '')
-    .replace(/```/g, '')
-    .trim();
-
-  if (noFences.startsWith('{') || noFences.startsWith('[')) {
-    return noFences;
-  }
-
-  const firstObj = noFences.indexOf('{');
-  const firstArr = noFences.indexOf('[');
-  const startIdx =
-    firstArr !== -1 && (firstObj === -1 || firstArr < firstObj) ? firstArr : firstObj;
-  const endChar = startIdx === firstArr && firstArr !== -1 ? ']' : '}';
-  const endIdx = noFences.lastIndexOf(endChar);
-
-  if (startIdx !== -1 && endIdx > startIdx) {
-    return noFences.slice(startIdx, endIdx + 1);
-  }
-  return noFences;
+/** Parse finite numbers safely and clamp within optional bounds. */
+const safeNumber = (value, fallback, min = -Infinity, max = Infinity) => {
+  if (value === undefined || value === null || value === '') return fallback;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
 };
+
+/** Normalize multi-turn chat history into clean `{ role, content }` items. */
+const sanitizeHistory = (history, maxTurns = 10) => {
+  if (!Array.isArray(history)) return [];
+  return history
+    .map((item) => {
+      if (!item || typeof item !== 'object') return null;
+      const rawRole = String(item.role || '').toLowerCase();
+      const role = rawRole === 'assistant' || rawRole === 'model' || rawRole === 'ai'
+        ? 'assistant'
+        : rawRole === 'user'
+          ? 'user'
+          : null;
+      const content = String(item.content || item.text || '').trim();
+      if (!role || !content) return null;
+      return { role, content: content.slice(0, 2000) };
+    })
+    .filter(Boolean)
+    .slice(-Math.max(1, maxTurns));
+};
+
+/** Scan raw text for the first balanced JSON block starting at `startChar`. */
+const scanBalancedJsonSlice = (text, openChar, closeChar, fromIndex = 0) => {
+  const start = text.indexOf(openChar, fromIndex);
+  if (start === -1) return null;
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === openChar) {
+      depth += 1;
+    } else if (ch === closeChar) {
+      depth -= 1;
+      if (depth === 0) {
+        return text.slice(start, i + 1);
+      }
+    }
+  }
+  return null;
+};
+
+/**
+ * Extract valid JSON payload string from raw LLM output (handles plain JSON,
+ * markdown code fences, and prose containing stray brackets like `Note [1]:`).
+ */
+const extractJsonPayload = (raw, expectedType = 'any') => {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+
+  // 1. Direct valid JSON
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (
+      expectedType === 'any' ||
+      (expectedType === 'array' && Array.isArray(parsed)) ||
+      (expectedType === 'object' && parsed && !Array.isArray(parsed) && typeof parsed === 'object')
+    ) {
+      return trimmed;
+    }
+  } catch {
+    // Continue to fenced / balanced extraction
+  }
+
+  // 2. Code fence extraction (```json ... ``` or ``` ... ```)
+  const fenceRegex = /```(?:json)?\s*([\s\S]*?)```/gi;
+  let match;
+  while ((match = fenceRegex.exec(trimmed)) !== null) {
+    const inner = match[1].trim();
+    try {
+      const parsed = JSON.parse(inner);
+      if (
+        expectedType === 'any' ||
+        (expectedType === 'array' && Array.isArray(parsed)) ||
+        (expectedType === 'object' && parsed && !Array.isArray(parsed) && typeof parsed === 'object')
+      ) {
+        return inner;
+      }
+    } catch {
+      // Keep scanning inside fence or whole text
+    }
+  }
+
+  // 3. String-aware balanced scan across candidate `{...}` / `[...]` starts
+  const tryOpenChar = (openChar, closeChar, skipFootnotes = false) => {
+    let cursor = 0;
+    let firstFootnoteMatch = null;
+    while (cursor < trimmed.length) {
+      const idx = trimmed.indexOf(openChar, cursor);
+      if (idx === -1) break;
+      const slice = scanBalancedJsonSlice(trimmed, openChar, closeChar, idx);
+      if (slice) {
+        try {
+          const parsed = JSON.parse(slice);
+          const isFootnote =
+            openChar === '[' &&
+            Array.isArray(parsed) &&
+            parsed.length <= 2 &&
+            parsed.every((item) => typeof item === 'number');
+          if (!skipFootnotes || !isFootnote) {
+            return { slice, index: idx };
+          }
+          if (!firstFootnoteMatch) firstFootnoteMatch = { slice, index: idx };
+        } catch {
+          // Move past this opening bracket and try the next one (e.g. skip prose `[Note]`)
+        }
+      }
+      cursor = idx + 1;
+    }
+    return firstFootnoteMatch;
+  };
+
+  if (expectedType === 'array') {
+    return tryOpenChar('[', ']', true)?.slice || tryOpenChar('{', '}')?.slice || trimmed;
+  }
+  if (expectedType === 'object') {
+    return tryOpenChar('{', '}')?.slice || tryOpenChar('[', ']', true)?.slice || trimmed;
+  }
+
+  const objMatch = tryOpenChar('{', '}');
+  const arrMatch = tryOpenChar('[', ']', true);
+  if (arrMatch && (!objMatch || arrMatch.index < objMatch.index)) {
+    return arrMatch.slice;
+  }
+  return objMatch?.slice || arrMatch?.slice || trimmed;
+};
+
+/** Backward-compatible alias using robust balanced JSON extraction. */
+const stripJsonMarkdown = (raw) => extractJsonPayload(raw, 'any');
 
 /**
  * Sanitize a DB AIProvider document so raw secret keys are never exposed in responses.
@@ -117,8 +243,8 @@ const sanitizeProviderForClient = (doc) => {
     maskedApiKey: maskApiKey(doc.apiKey),
     hasApiKey: !isPlaceholderKey(doc.apiKey),
     baseUrl: doc.baseUrl || '',
-    temperature: Number(doc.temperature ?? 0.7),
-    maxTokens: Number(doc.maxTokens || 2048),
+    temperature: safeNumber(doc.temperature, 0.7, 0, 2),
+    maxTokens: safeNumber(doc.maxTokens, 2048, 64, 32768),
     extraHeaders: doc.extraHeaders || {},
     isActive: Boolean(doc.isActive),
     isEnabled: Boolean(doc.isEnabled),
@@ -134,6 +260,9 @@ module.exports = {
   PROVIDER_CATALOG,
   isPlaceholderKey,
   isMaskedApiKey,
+  safeNumber,
+  sanitizeHistory,
+  extractJsonPayload,
   stripJsonMarkdown,
   sanitizeProviderForClient,
 };

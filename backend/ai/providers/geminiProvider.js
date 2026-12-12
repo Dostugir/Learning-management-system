@@ -4,7 +4,7 @@
  * ============================================================
  */
 
-const { isPlaceholderKey } = require('./baseProvider');
+const { isPlaceholderKey, sanitizeHistory, safeNumber } = require('./baseProvider');
 
 const DEFAULT_GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 
@@ -16,6 +16,8 @@ const generateContent = async ({
   maxTokens = 2048,
   prompt,
   systemInstruction = '',
+  history = [],
+  responseFormat = 'text',
   signal,
 }) => {
   if (isPlaceholderKey(apiKey)) {
@@ -26,18 +28,29 @@ const generateContent = async ({
   const cleanModel = String(modelName || 'gemini-3.5-flash-lite').replace(/^models\//, '');
   const url = `${rootUrl}/models/${encodeURIComponent(cleanModel)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
 
+  const sanitizedTurns = sanitizeHistory(history);
+  const contents = sanitizedTurns.map((turn) => ({
+    role: turn.role === 'assistant' ? 'model' : 'user',
+    parts: [{ text: turn.content }],
+  }));
+  contents.push({
+    role: 'user',
+    parts: [{ text: String(prompt || '') }],
+  });
+
+  const generationConfig = {
+    temperature: safeNumber(temperature, 0.7, 0, 2),
+    topP: 0.95,
+    maxOutputTokens: safeNumber(maxTokens, 2048, 64, 32768),
+  };
+
+  if (responseFormat === 'json_object' || responseFormat === 'json_array') {
+    generationConfig.responseMimeType = 'application/json';
+  }
+
   const payload = {
-    contents: [
-      {
-        role: 'user',
-        parts: [{ text: prompt }],
-      },
-    ],
-    generationConfig: {
-      temperature: Number(temperature ?? 0.7),
-      topP: 0.95,
-      maxOutputTokens: Number(maxTokens || 2048),
-    },
+    contents,
+    generationConfig,
   };
 
   if (systemInstruction && systemInstruction.trim()) {
@@ -59,6 +72,10 @@ const generateContent = async ({
   }
 
   const data = await response.json();
+  if (data?.promptFeedback?.blockReason) {
+    throw new Error(`Gemini blocked prompt (${data.promptFeedback.blockReason}).`);
+  }
+
   const candidate = data?.candidates?.[0];
   const text = candidate?.content?.parts
     ?.map((p) => p.text || '')
@@ -66,6 +83,9 @@ const generateContent = async ({
     .trim();
 
   if (!text) {
+    if (candidate?.finishReason === 'SAFETY') {
+      throw new Error('Gemini blocked this response due to safety filters.');
+    }
     if (candidate?.finishReason === 'MAX_TOKENS') {
       throw new Error('Gemini hit Max Output Tokens before emitting text. Increase Max Output Tokens (e.g. 512+).');
     }

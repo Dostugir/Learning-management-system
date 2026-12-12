@@ -4,8 +4,8 @@
  * ============================================================
  *
  * Resolves the active Admin-configured AI model/API key (or capability-specific
- * model override) from MySQL `ai_providers`, falling back cleanly to `.env`
- * if no DB providers exist yet.
+ * model override) from MySQL `ai_providers`, falling back cleanly to the global
+ * active provider or `.env` if needed.
  */
 
 const AIProvider = require('../models/AIProvider');
@@ -91,24 +91,16 @@ const resolveEffectiveProvider = async ({ preferredProviderId = null, overridePr
   return null;
 };
 
-/**
- * Execute an LLM completion against the resolved provider adapter.
- */
-const invokeAIModel = async ({
+const callAdapterWithTimeout = async ({
+  provider,
   prompt,
-  systemInstruction = '',
-  preferredProviderId = null,
-  overrideProvider = null,
+  systemInstruction,
+  history,
+  responseFormat,
   temperature,
   maxTokens,
-  timeoutMs = 25000,
+  timeoutMs,
 }) => {
-  const provider = await resolveEffectiveProvider({ preferredProviderId, overrideProvider });
-
-  if (!provider) {
-    throw new Error('NO_ACTIVE_AI_PROVIDER_CONFIGURED');
-  }
-
   const adapter = ADAPTER_MAP[provider.providerType];
   if (!adapter) {
     throw new Error(`Unsupported AI provider type: ${provider.providerType}`);
@@ -128,6 +120,8 @@ const invokeAIModel = async ({
       extraHeaders: provider.extraHeaders || {},
       prompt,
       systemInstruction,
+      history,
+      responseFormat,
       signal: controller.signal,
     });
 
@@ -144,6 +138,66 @@ const invokeAIModel = async ({
 };
 
 /**
+ * Execute an LLM completion against the resolved provider adapter, with automatic
+ * secondary failover from a broken capability override to the active global provider.
+ */
+const invokeAIModel = async ({
+  prompt,
+  systemInstruction = '',
+  history = [],
+  responseFormat = 'text',
+  preferredProviderId = null,
+  overrideProvider = null,
+  temperature,
+  maxTokens,
+  timeoutMs = 35000,
+}) => {
+  const provider = await resolveEffectiveProvider({ preferredProviderId, overrideProvider });
+
+  if (!provider) {
+    throw new Error('NO_ACTIVE_AI_PROVIDER_CONFIGURED');
+  }
+
+  try {
+    return await callAdapterWithTimeout({
+      provider,
+      prompt,
+      systemInstruction,
+      history,
+      responseFormat,
+      temperature,
+      maxTokens,
+      timeoutMs,
+    });
+  } catch (primaryErr) {
+    // If a skill-specific preferred provider failed, fall back to the active default provider once
+    if (
+      !overrideProvider &&
+      preferredProviderId &&
+      String(provider._id) === String(preferredProviderId)
+    ) {
+      const globalDefault = await resolveEffectiveProvider({ preferredProviderId: null });
+      if (globalDefault && String(globalDefault._id) !== String(provider._id)) {
+        console.warn(
+          `[AI Router] Preferred provider "${provider.name}" failed (${primaryErr.message}); failing over to "${globalDefault.name}".`
+        );
+        return callAdapterWithTimeout({
+          provider: globalDefault,
+          prompt,
+          systemInstruction,
+          history,
+          responseFormat,
+          temperature,
+          maxTokens,
+          timeoutMs,
+        });
+      }
+    }
+    throw primaryErr;
+  }
+};
+
+/**
  * Test live connectivity for any Admin-saved AI provider and save diagnostics.
  */
 const testProviderConnection = async (providerDoc) => {
@@ -155,7 +209,7 @@ const testProviderConnection = async (providerDoc) => {
       overrideProvider: providerDoc,
       temperature: 0,
       maxTokens: 512,
-      timeoutMs: 25000,
+      timeoutMs: 15000,
     });
 
     const latencyMs = Date.now() - startedAt;
@@ -174,7 +228,7 @@ const testProviderConnection = async (providerDoc) => {
     };
   } catch (error) {
     const latencyMs = Date.now() - startedAt;
-    const message = error.name === 'AbortError' ? 'Request timed out (25s)' : error.message;
+    const message = error.name === 'AbortError' ? 'Request timed out (15s)' : error.message;
 
     if (providerDoc && typeof providerDoc.save === 'function') {
       providerDoc.lastTestStatus = 'failed';

@@ -77,13 +77,20 @@ const InstructorGrading = () => {
     try {
       setAiBusy(q._id);
       const { data } = await API.post('/ai/grade-essay', {
-        questionPrompt: `${q.questionText}${q.explanation ? `
-
-Model answer / rubric: ${q.explanation}` : ''}`,
+        questionPrompt: q.questionText,
+        rubric: q.explanation || '',
         studentAnswer: answer,
         maxMarks: q.marks || 5,
       });
-      setAiResults((r) => ({ ...r, [q._id]: { ...(data.evaluation || {}), maxMarks: q.marks || 5, usedFallback: data.meta?.usedFallback } }));
+      setAiResults((r) => ({
+        ...r,
+        [q._id]: {
+          ...(data.evaluation || {}),
+          maxMarks: q.marks || 5,
+          usedFallback: data.meta?.usedFallback,
+          modelUsed: data.meta?.modelUsed,
+        },
+      }));
     } catch (err) {
       toast.error(err.response?.data?.message || 'AI grader unavailable.');
     } finally {
@@ -249,7 +256,12 @@ Model answer / rubric: ${q.explanation}` : ''}`,
                               </p>
                             )}
                             <p className="text-[10px] text-dark-500">
-                              {ai.usedFallback ? 'Heuristic estimate (no AI provider available). ' : ''}AI suggestions are advisory — the final grade is yours.
+                              {ai.usedFallback
+                                ? 'Heuristic estimate (no live AI provider responded). '
+                                : ai.modelUsed
+                                  ? `Model: ${ai.modelUsed}. `
+                                  : ''}
+                              AI suggestions are advisory — the final grade is yours.
                             </p>
                           </div>
                         )}

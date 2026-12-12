@@ -2,11 +2,11 @@
  * ============================================================
  * SmartLearn LMS - AI Assignment Grader & Plagiarism Scanner
  * ============================================================
- * 
- * Teacher evaluation cockpit powered by Google Gemini:
- * - AI Essay / Short-Answer Auto-Grading with rubric breakdown
- * - AI Plagiarism & Originality Detection scan
- * 
+ *
+ * Teacher evaluation cockpit supporting any active Admin-configured AI model:
+ * - AI Essay / Short-Answer Auto-Grading with rubric & model-answer support
+ * - AI Plagiarism & Originality Detection scan + flagged phrase inspection
+ *
  * @page
  */
 
@@ -24,13 +24,16 @@ const AIAssignmentGrader = () => {
   const [questionPrompt, setQuestionPrompt] = useState(
     'Discuss the architectural differences between Monolithic and Microservices design patterns, focusing on scalability and deployment complexity.'
   );
+  const [rubric, setRubric] = useState('');
   const [studentAnswer, setStudentAnswer] = useState(
     'Monolithic architecture bundles all components and services into a single unified deployment unit. While easy to develop initially and straightforward to test, scaling requires scaling the entire application even if only one service requires more resources. Microservices architecture breaks the application down into loosely coupled, independently deployable services that communicate over HTTP/gRPC. Each microservice can be written in different programming languages and scaled independently based on load, though it introduces operational complexity with distributed databases and network latency.'
   );
   const [maxMarks, setMaxMarks] = useState(20);
 
   const [gradingResult, setGradingResult] = useState(null);
+  const [gradingMeta, setGradingMeta] = useState(null);
   const [plagiarismResult, setPlagiarismResult] = useState(null);
+  const [plagMeta, setPlagMeta] = useState(null);
   const [agentVerdict, setAgentVerdict] = useState(null);
   const [activeModelLabel, setActiveModelLabel] = useState('');
   const [loadingGrade, setLoadingGrade] = useState(false);
@@ -58,11 +61,13 @@ const AIAssignmentGrader = () => {
       setLoadingGrade(true);
       const { data } = await API.post('/ai/grade-essay', {
         questionPrompt,
+        rubric,
         studentAnswer,
         maxMarks: Number(maxMarks),
       });
 
       setGradingResult(data.evaluation);
+      setGradingMeta(data.meta || null);
       setAgentVerdict(null);
       toast.success('AI Rubric Evaluation completed!');
     } catch (err) {
@@ -85,9 +90,10 @@ const AIAssignmentGrader = () => {
       });
 
       setPlagiarismResult(data.report);
-      toast.success('Plagiarism & originality scan completed!');
+      setPlagMeta(data.meta || null);
+      toast.success('Originality & repetition scan completed!');
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to complete plagiarism scan.');
+      toast.error(err.response?.data?.message || 'Failed to complete originality scan.');
     } finally {
       setLoadingPlagiarism(false);
     }
@@ -105,12 +111,15 @@ const AIAssignmentGrader = () => {
         agentKey: 'evaluator',
         input: {
           questionPrompt,
+          rubric,
           studentAnswer,
           maxMarks: Number(maxMarks),
         },
       });
       setGradingResult(data.evaluation);
+      setGradingMeta(data.meta || null);
       setPlagiarismResult(data.report);
+      setPlagMeta(data.meta || null);
       setAgentVerdict(data.verdict || null);
       toast.success('Submission Evaluator Agent finished rubric grading & originality check!');
     } catch (err) {
@@ -134,9 +143,9 @@ const AIAssignmentGrader = () => {
             </span>
           )}
         </div>
-        <h1 className="text-3xl font-black text-gray-900">AI Assignment Evaluator &amp; Plagiarism Scanner</h1>
+        <h1 className="text-3xl font-black text-gray-900">AI Assignment Evaluator &amp; Originality Scanner</h1>
         <p className="text-sm text-gray-500 mt-1">
-          Auto-evaluate essay submissions against rubric benchmarks and verify originality using the configured AI model &amp; Evaluator Agent.
+          Auto-evaluate written submissions against your rubric benchmarks and scan lexical originality using the active AI provider.
         </p>
       </div>
 
@@ -157,11 +166,26 @@ const AIAssignmentGrader = () => {
             />
           </div>
 
+          <div>
+            <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+              Model Answer / Grading Rubric (Optional)
+            </label>
+            <textarea
+              rows={2}
+              value={rubric}
+              onChange={(e) => setRubric(e.target.value)}
+              placeholder="List key points, required terminology, or mark breakdown for stricter grading..."
+              className="w-full px-3 py-2 border rounded-xl text-sm outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Max Score</label>
               <input
                 type="number"
+                min={1}
+                max={1000}
                 value={maxMarks}
                 onChange={(e) => setMaxMarks(e.target.value)}
                 className="w-full px-3 py-2 border rounded-xl text-sm outline-none focus:ring-2 focus:ring-blue-500"
@@ -185,7 +209,7 @@ const AIAssignmentGrader = () => {
               Student Written Submission
             </label>
             <textarea
-              rows={8}
+              rows={7}
               value={studentAnswer}
               onChange={(e) => setStudentAnswer(e.target.value)}
               placeholder="Paste student essay or text response here..."
@@ -204,7 +228,7 @@ const AIAssignmentGrader = () => {
               <span>
                 {loadingFullAgent
                   ? 'Evaluator Agent Running Grading + Integrity Check...'
-                  : 'Run Full Evaluator Agent (Grade + Plagiarism) →'}
+                  : 'Run Full Evaluator Agent (Grade + Originality) →'}
               </span>
             </button>
 
@@ -238,15 +262,29 @@ const AIAssignmentGrader = () => {
               </span>
             </div>
           )}
+
           {/* Plagiarism Scan Card */}
           {plagiarismResult && (
-            <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-700 mb-3 flex items-center gap-1.5">
-                <HiOutlineShieldCheck className="w-5 h-5 text-emerald-600" />
-                <span>Originality & Academic Integrity Report</span>
-              </h4>
+            <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-700 flex items-center gap-1.5">
+                  <HiOutlineShieldCheck className="w-5 h-5 text-emerald-600" />
+                  <span>Originality &amp; Academic Integrity Report</span>
+                </h4>
+                {plagMeta && (
+                  <span
+                    className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold ${
+                      plagMeta.usedFallback
+                        ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    }`}
+                  >
+                    {plagMeta.usedFallback ? 'Heuristic scan' : plagMeta.modelUsed}
+                  </span>
+                )}
+              </div>
 
-              <div className="grid grid-cols-3 gap-3 text-center mb-4">
+              <div className="grid grid-cols-3 gap-3 text-center">
                 <div className="p-3 bg-emerald-50 rounded-xl">
                   <span className="text-[10px] text-gray-500 uppercase font-semibold">Originality</span>
                   <p className="text-xl font-black text-emerald-700">{plagiarismResult.originalityScore}%</p>
@@ -256,13 +294,25 @@ const AIAssignmentGrader = () => {
                   <p className="text-xl font-black text-blue-700">{plagiarismResult.similarityScore}%</p>
                 </div>
                 <div className="p-3 bg-purple-50 rounded-xl">
-                  <span className="text-[10px] text-gray-500 uppercase font-semibold">AI Generated</span>
+                  <span className="text-[10px] text-gray-500 uppercase font-semibold">AI Style Signal</span>
                   <p className="text-xl font-black text-purple-700">{plagiarismResult.aiLikelihood}</p>
                 </div>
               </div>
+
               <p className="text-xs text-gray-600 leading-relaxed bg-gray-50 p-3 rounded-xl">
                 {plagiarismResult.summary}
               </p>
+
+              {Array.isArray(plagiarismResult.flaggedPhrases) && plagiarismResult.flaggedPhrases.length > 0 && (
+                <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-3 text-xs">
+                  <strong className="text-amber-900 block mb-1">Flagged / Repetitive Phrases:</strong>
+                  <ul className="list-disc list-inside text-amber-800 space-y-0.5">
+                    {plagiarismResult.flaggedPhrases.map((phrase, idx) => (
+                      <li key={idx}>{phrase}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           )}
 
@@ -270,10 +320,23 @@ const AIAssignmentGrader = () => {
           {gradingResult ? (
             <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6 space-y-4">
               <div className="flex justify-between items-center pb-3 border-b border-gray-100">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-purple-700 flex items-center gap-1.5">
-                  <HiOutlineClipboardCheck className="w-5 h-5 text-purple-600" />
-                  <span>AI Rubric Evaluation</span>
-                </h4>
+                <div>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-purple-700 flex items-center gap-1.5">
+                    <HiOutlineClipboardCheck className="w-5 h-5 text-purple-600" />
+                    <span>AI Rubric Evaluation</span>
+                  </h4>
+                  {gradingMeta && (
+                    <span
+                      className={`inline-block mt-1 px-2 py-0.5 rounded font-mono text-[10px] font-bold ${
+                        gradingMeta.usedFallback
+                          ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                          : 'bg-purple-50 text-purple-700 border border-purple-200'
+                      }`}
+                    >
+                      {gradingMeta.usedFallback ? 'Heuristic estimate' : gradingMeta.modelUsed}
+                    </span>
+                  )}
+                </div>
                 <div className="text-right">
                   <span className="text-2xl font-black text-purple-700">
                     {gradingResult.suggestedScore} / {maxMarks}
@@ -289,18 +352,34 @@ const AIAssignmentGrader = () => {
                 </p>
               </div>
 
-              {/* Rubric Breakdown Grid */}
+              {/* Rubric Breakdown (supports both array of criterion objects and legacy key-value map) */}
               {gradingResult.rubricBreakdown && (
                 <div>
                   <span className="text-xs font-bold text-gray-700 block mb-1">Rubric Criteria:</span>
-                  <div className="grid grid-cols-3 gap-2 text-xs text-center">
-                    {Object.entries(gradingResult.rubricBreakdown).map(([k, v]) => (
-                      <div key={k} className="p-2 border rounded-lg bg-gray-50">
-                        <span className="text-[10px] text-gray-400 capitalize block">{k}</span>
-                        <strong className="text-gray-800 text-xs">{v}</strong>
-                      </div>
-                    ))}
-                  </div>
+                  {Array.isArray(gradingResult.rubricBreakdown) ? (
+                    <div className="space-y-2 text-xs">
+                      {gradingResult.rubricBreakdown.map((item, idx) => (
+                        <div key={idx} className="p-2.5 border rounded-lg bg-gray-50 flex justify-between gap-3">
+                          <div>
+                            <strong className="text-gray-800 block">{item.criterion}</strong>
+                            {item.comment && <span className="text-gray-600">{item.comment}</span>}
+                          </div>
+                          <span className="font-mono font-bold text-purple-700 shrink-0">
+                            {item.score}/{item.maxScore}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-3 gap-2 text-xs text-center">
+                      {Object.entries(gradingResult.rubricBreakdown).map(([k, v]) => (
+                        <div key={k} className="p-2 border rounded-lg bg-gray-50">
+                          <span className="text-[10px] text-gray-400 capitalize block">{k}</span>
+                          <strong className="text-gray-800 text-xs">{String(v)}</strong>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -327,7 +406,7 @@ const AIAssignmentGrader = () => {
           ) : (
             <div className="bg-white rounded-2xl border border-gray-100 p-12 text-center text-gray-400 text-sm">
               <HiOutlineSparkles className="w-12 h-12 text-purple-300 mx-auto mb-3" />
-              <p>Click "Auto-Grade with AI Rubrics" or "Scan Originality" to see instant comprehensive evaluations.</p>
+              <p>Click &quot;Auto-Grade with AI Rubrics&quot; or &quot;Scan Originality&quot; to see instant evaluations.</p>
             </div>
           )}
         </div>

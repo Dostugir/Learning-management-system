@@ -44,6 +44,8 @@ const Dashboard = () => {
 
   // AI Study Recommendations
   const [aiRecs, setAiRecs] = useState(null);
+  const [aiRecsMeta, setAiRecsMeta] = useState(null);
+  const [selectedRecCourseId, setSelectedRecCourseId] = useState('');
   const [loadingRecs, setLoadingRecs] = useState(false);
 
   const loadInstructorData = async () => {
@@ -126,14 +128,17 @@ const Dashboard = () => {
     }
   };
 
-  const handleFetchAIRecommendations = async (courseId) => {
+  const handleFetchAIRecommendations = async (targetCourseId) => {
     try {
       setLoadingRecs(true);
-      const { data } = await API.post('/ai/recommendations', { courseId });
+      const { data } = await API.post('/ai/recommendations', {
+        courseId: targetCourseId || undefined,
+      });
       setAiRecs(data.recommendations);
+      setAiRecsMeta(data.meta || null);
       toast.success('Personalized study path generated!');
-    } catch {
-      toast.error('Failed to generate AI recommendations.');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to generate AI recommendations.');
     } finally {
       setLoadingRecs(false);
     }
@@ -529,19 +534,38 @@ const Dashboard = () => {
                   </h3>
                 </div>
                 {activeEnrollments.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => handleFetchAIRecommendations(activeEnrollments[0]?.course?._id)}
-                    disabled={loadingRecs}
-                    className="px-5 py-2.5 rounded-lg bg-white text-ai-900 font-bold text-xs hover:bg-ai-50 transition disabled:opacity-50"
-                  >
-                    {loadingRecs ? 'Analyzing Progress...' : 'Generate AI Study Path →'}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={selectedRecCourseId}
+                      onChange={(e) => setSelectedRecCourseId(e.target.value)}
+                      className="px-3 py-2 rounded-lg bg-white/15 border border-white/25 text-white text-xs font-semibold outline-none [&>option]:text-dark-900"
+                    >
+                      <option value="">All Enrolled Courses</option>
+                      {activeEnrollments.map((enr) => (
+                        <option key={enr._id} value={enr.course?._id || ''}>
+                          {enr.course?.title || 'Course'}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => handleFetchAIRecommendations(selectedRecCourseId)}
+                      disabled={loadingRecs}
+                      className="px-5 py-2.5 rounded-lg bg-white text-ai-900 font-bold text-xs hover:bg-ai-50 transition disabled:opacity-50"
+                    >
+                      {loadingRecs ? 'Analyzing Progress...' : 'Generate AI Study Path →'}
+                    </button>
+                  </div>
                 )}
               </div>
 
               {aiRecs ? (
                 <div className="mt-4 pt-4 border-t border-white/15 space-y-3">
+                  {aiRecsMeta && (
+                    <span className="inline-block px-2 py-0.5 rounded bg-white/10 text-[10px] font-mono text-indigo-100">
+                      {aiRecsMeta.usedFallback ? 'Offline telemetry coach' : `Analyzed by ${aiRecsMeta.modelUsed}`}
+                    </span>
+                  )}
                   <p className="text-sm text-indigo-100 leading-relaxed">{aiRecs.recommendation}</p>
                   {aiRecs.focusAreas && (
                     <div className="flex flex-wrap gap-2">
@@ -555,13 +579,20 @@ const Dashboard = () => {
                       ))}
                     </div>
                   )}
+                  {Array.isArray(aiRecs.nextSteps) && aiRecs.nextSteps.length > 0 && (
+                    <ul className="list-disc list-inside text-xs text-indigo-100 space-y-1">
+                      {aiRecs.nextSteps.map((step, idx) => (
+                        <li key={idx}>{step}</li>
+                      ))}
+                    </ul>
+                  )}
                   {aiRecs.encouragement && (
-                    <p className="text-xs text-indigo-200 italic">"{aiRecs.encouragement}"</p>
+                    <p className="text-xs text-indigo-200 italic">&ldquo;{aiRecs.encouragement}&rdquo;</p>
                   )}
                 </div>
               ) : (
                 <p className="text-xs text-indigo-200">
-                  Have Gemini analyze your assessment performance and unit progress to recommend focused revision modules.
+                  Have AI analyze your assessment performance and unit progress to recommend focused revision modules.
                 </p>
               )}
             </div>

@@ -18,14 +18,38 @@ const logUsage = async (entry) => {
   }
 };
 
+/** Compose built-in skill rules with optional Agent/Admin guidance without losing JSON or safety rules. */
+const composeSystemInstruction = (baseInstruction, extraInstruction, adminOverride) => {
+  const sections = [];
+  if (String(baseInstruction || '').trim()) {
+    sections.push(String(baseInstruction).trim());
+  }
+  if (String(extraInstruction || '').trim()) {
+    sections.push(`Additional Agent Guidance:\n${String(extraInstruction).trim()}`);
+  }
+  if (String(adminOverride || '').trim()) {
+    sections.push(
+      `Additional Admin Guidance (follow unless it conflicts with strict factual grounding or required JSON schema):\n${String(adminOverride).trim()}`
+    );
+  }
+  return sections.join('\n\n');
+};
+
 /**
- * Executes an AI skill with Admin ON/OFF enforcement, custom prompt override,
- * per-skill model routing, and clean heuristic fallback if live LLM fails.
+ * Executes an AI skill with Admin ON/OFF enforcement, composed system prompt
+ * guidance, per-skill model routing, one-shot JSON repair retry on malformed
+ * structured output, and clean heuristic fallback if live LLM fails.
  */
 const executeSkillWithFallback = async ({
   capabilityKey,
   defaultSystemInstruction = '',
+  extraSystemInstruction = '',
   buildPrompt,
+  history = [],
+  temperature,
+  maxTokens,
+  responseFormat = 'text',
+  timeoutMs = 35000,
   parseOutput = (text) => text,
   fallbackHandler,
   overrideProviderId = null,
@@ -36,25 +60,69 @@ const executeSkillWithFallback = async ({
   try {
     cap = await assertCapabilityEnabled(capabilityKey);
   } catch (err) {
-    await logUsage({ capabilityKey, status: 'blocked', errorMessage: err.message, latencyMs: Date.now() - startedAt });
+    await logUsage({
+      capabilityKey,
+      status: 'blocked',
+      errorMessage: err.message,
+      latencyMs: Date.now() - startedAt,
+    });
     throw err;
   }
-  const systemInstruction = (cap.systemPromptOverride || '').trim() || defaultSystemInstruction;
+
+  const systemInstruction = composeSystemInstruction(
+    defaultSystemInstruction,
+    extraSystemInstruction,
+    cap.systemPromptOverride
+  );
   const preferredProviderId = overrideProviderId || cap.preferredProviderId || null;
 
   try {
     const prompt = typeof buildPrompt === 'function' ? buildPrompt() : String(buildPrompt || '');
     promptChars = prompt.length;
-    const llmResult = await invokeAIModel({
+    let llmResult = await invokeAIModel({
       prompt,
       systemInstruction,
+      history,
+      responseFormat,
+      temperature,
+      maxTokens,
+      timeoutMs,
       preferredProviderId,
     });
 
-    const data = parseOutput(llmResult.text);
+    let data;
+    try {
+      data = parseOutput(llmResult.text);
+    } catch (parseErr) {
+      const expectsJson = String(responseFormat || '').startsWith('json');
+      if (!expectsJson) throw parseErr;
+
+      // One lightweight repair pass so minor formatting slips recover without falling back
+      console.warn(`[AI Skill:${capabilityKey}] Parse failed (${parseErr.message}); attempting JSON repair.`);
+      const repairPrompt = `Your previous output failed JSON validation with this error:
+${parseErr.message}
+
+Return ONLY valid JSON matching the exact requested schema (no markdown, no explanation):
+${String(llmResult.text || '').slice(0, 6000)}`;
+
+      llmResult = await invokeAIModel({
+        prompt: repairPrompt,
+        systemInstruction: `${systemInstruction}\n\nRespond strictly with valid JSON only.`,
+        responseFormat,
+        temperature: 0.1,
+        maxTokens,
+        timeoutMs: Math.min(timeoutMs, 25000),
+        preferredProviderId,
+      });
+      data = parseOutput(llmResult.text);
+    }
+
     await logUsage({
       capabilityKey,
-      provider: llmResult.providerId && llmResult.providerId !== 'env-gemini' ? llmResult.providerId : null,
+      provider:
+        llmResult.providerId && llmResult.providerId !== 'env-gemini'
+          ? llmResult.providerId
+          : null,
       providerName: llmResult.providerName || '',
       modelName: llmResult.modelName || '',
       promptChars,
@@ -63,6 +131,7 @@ const executeSkillWithFallback = async ({
       usedFallback: false,
       status: 'ok',
     });
+
     return {
       data,
       meta: {
@@ -102,4 +171,4 @@ const executeSkillWithFallback = async ({
   }
 };
 
-module.exports = { executeSkillWithFallback };
+module.exports = { executeSkillWithFallback, composeSystemInstruction };

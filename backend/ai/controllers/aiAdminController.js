@@ -13,6 +13,7 @@ const AICapability = require('../models/AICapability');
 const {
   PROVIDER_CATALOG,
   isMaskedApiKey,
+  safeNumber,
   sanitizeProviderForClient,
 } = require('../providers/baseProvider');
 const {
@@ -95,8 +96,8 @@ const createAIProvider = async (req, res) => {
       modelName: String(modelName).trim(),
       apiKey: isMaskedApiKey(apiKey) ? '' : String(apiKey).trim(),
       baseUrl: String(baseUrl || '').trim(),
-      temperature: Math.min(2, Math.max(0, Number(temperature ?? 0.7))),
-      maxTokens: Math.max(64, Number(maxTokens || 2048)),
+      temperature: safeNumber(temperature, 0.7, 0, 2),
+      maxTokens: Math.round(safeNumber(maxTokens, 2048, 64, 32768)),
       extraHeaders: extraHeaders && typeof extraHeaders === 'object' ? extraHeaders : {},
       isActive: shouldActivate,
       isEnabled: Boolean(isEnabled),
@@ -167,10 +168,10 @@ const updateAIProvider = async (req, res) => {
       provider.lastTestMessage = '';
     }
     if (temperature !== undefined) {
-      provider.temperature = Math.min(2, Math.max(0, Number(temperature)));
+      provider.temperature = safeNumber(temperature, provider.temperature ?? 0.7, 0, 2);
     }
     if (maxTokens !== undefined) {
-      provider.maxTokens = Math.max(64, Number(maxTokens));
+      provider.maxTokens = Math.round(safeNumber(maxTokens, provider.maxTokens || 2048, 64, 32768));
     }
     if (extraHeaders !== undefined && typeof extraHeaders === 'object') {
       provider.extraHeaders = extraHeaders;
@@ -281,6 +282,12 @@ const testUnsavedAIProvider = async (req, res) => {
     if (!modelName || !String(modelName).trim()) {
       return res.status(400).json({ success: false, message: 'modelName is required to test.' });
     }
+    if (!VALID_PROVIDER_TYPES.has(providerType)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Unsupported providerType. Choose gemini, openai, anthropic, or openai_compatible.',
+      });
+    }
 
     let resolvedApiKey = isMaskedApiKey(apiKey) ? '' : String(apiKey).trim();
     if (!resolvedApiKey && providerId) {
@@ -297,8 +304,8 @@ const testUnsavedAIProvider = async (req, res) => {
       modelName: String(modelName).trim(),
       apiKey: resolvedApiKey,
       baseUrl: String(baseUrl || '').trim(),
-      temperature: Number(temperature ?? 0.7),
-      maxTokens: Number(maxTokens || 2048),
+      temperature: safeNumber(temperature, 0.7, 0, 2),
+      maxTokens: Math.round(safeNumber(maxTokens, 2048, 64, 32768)),
       extraHeaders: extraHeaders && typeof extraHeaders === 'object' ? extraHeaders : {},
     });
 
