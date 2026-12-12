@@ -1,6 +1,12 @@
 /**
- * SmartLearn LMS - Legal & Policies hub (/legal)
+ * ============================================================
+ * SmartLearn Academy - Legal & Policies Hub (/legal)
+ * ============================================================
+ *
+ * Public index linking learners and instructors to Terms of Use, Privacy Policy,
+ * Refund & Withdrawal Policy, Instructor Agreement, and Academic Integrity rules.
  */
+
 import React, { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { HiOutlineArrowRight, HiOutlineScale } from 'react-icons/hi';

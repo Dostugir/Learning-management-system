@@ -17,7 +17,7 @@ const Grade = require('../models/Grade');
 const Course = require('../models/Course');
 const Enrollment = require('../models/Enrollment');
 const { createNotification, calculatePercentage, computeLetterGrade } = require('../utils/helpers');
-const { queueUserEmail } = require('../utils/mailer');
+const { queueUserEmail } = require('../services/mailer');
 const User = require('../models/User');
 const { recordAudit } = require('../utils/audit');
 

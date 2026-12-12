@@ -17,4 +17,4 @@ const getCurrentUserId = () => {
   return ctx.user ? String(ctx.user._id) : null;
 };
 
-module.exports = { runWithContext, getContext, getCurrentUserId };
+module.exports = { runWithContext, getCurrentUserId };

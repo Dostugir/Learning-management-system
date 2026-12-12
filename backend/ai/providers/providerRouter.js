@@ -193,7 +193,6 @@ const testProviderConnection = async (providerDoc) => {
 };
 
 module.exports = {
-  ADAPTER_MAP,
   ensureInitialProviders,
   resolveEffectiveProvider,
   invokeAIModel,

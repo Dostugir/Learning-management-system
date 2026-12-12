@@ -142,7 +142,6 @@ const notifyAdmins = async (title, message, type = 'info', link = '/admin') => {
 };
 
 module.exports = {
-  DEFAULT_SETTINGS,
   SETTING_KEYS,
   NUMERIC_SETTING_KEYS,
   TEXT_SETTING_KEYS,

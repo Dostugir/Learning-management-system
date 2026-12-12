@@ -1,51 +1,66 @@
 /**
  * ============================================================
- * SmartLearn Academy - Root Application Component
+ * SmartLearn Academy - Root Application Router & Shell
  * ============================================================
+ *
+ * Organizes public discovery, legal policies, authentication,
+ * course catalog, classroom learning, AI tools, instructor studio,
+ * and admin oversight routes wrapped by layout chrome and RBAC guards.
  */
 
 import React from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 
-import Navbar from './components/Navbar';
-import Footer from './components/Footer';
-import ProtectedRoute from './components/ProtectedRoute';
+/* ── Shared Layout & Route Guards ────────────────────────────── */
+import Navbar from './components/layout/Navbar';
+import Footer from './components/layout/Footer';
+import ProtectedRoute from './components/layout/ProtectedRoute';
 
-import Home from './pages/Home';
-import Login from './pages/Login';
-import Register from './pages/Register';
-import CourseList from './pages/CourseList';
-import CourseDetail from './pages/CourseDetail';
-import Programs from './pages/Programs';
-import ProgramDetail from './pages/ProgramDetail';
-import Enterprise from './pages/Enterprise';
-import Leaderboard from './pages/Leaderboard';
-import CertificateView from './pages/CertificateView';
-
-import Dashboard from './pages/Dashboard';
-import Profile from './pages/Profile';
-import MyEnrollments from './pages/MyEnrollments';
-import LearningPage from './pages/LearningPage';
-import TakeQuiz from './pages/TakeQuiz';
-import ShurjoPayCallback from './pages/ShurjoPayCallback';
-import Grades from './pages/Grades';
-import Discussions from './pages/Discussions';
-import AIChatbot from './pages/AIChatbot';
-
-import CreateCourse from './pages/CreateCourse';
-import EditCourse from './pages/EditCourse';
-import ManageCourses from './pages/ManageCourses';
-import InstructorEarnings from './pages/InstructorEarnings';
-import AIAssignmentGrader from './pages/AIAssignmentGrader';
-
-import AdminPanel from './pages/AdminPanel';
-import AdminUsers from './pages/AdminUsers';
-import ForgotPassword from './pages/ForgotPassword';
-import Schedule from './pages/Schedule';
-import InstructorGrading from './pages/InstructorGrading';
+/* ── Public & Legal Pages ────────────────────────────────────── */
+import Home from './pages/public/Home';
+import Enterprise from './pages/public/Enterprise';
+import Leaderboard from './pages/public/Leaderboard';
+import CertificateView from './pages/public/CertificateView';
 import LegalPage from './pages/legal/LegalPage';
 import LegalHub from './pages/legal/LegalHub';
+
+/* ── Authentication & Profile Pages ──────────────────────────── */
+import Login from './pages/auth/Login';
+import Register from './pages/auth/Register';
+import ForgotPassword from './pages/auth/ForgotPassword';
+import Profile from './pages/auth/Profile';
+
+/* ── Course Catalog & Credential Programs ────────────────────── */
+import CourseList from './pages/courses/CourseList';
+import CourseDetail from './pages/courses/CourseDetail';
+import Programs from './pages/courses/Programs';
+import ProgramDetail from './pages/courses/ProgramDetail';
+
+/* ── Student Classroom, Assessments & Payments ───────────────── */
+import Dashboard from './pages/learning/Dashboard';
+import MyEnrollments from './pages/learning/MyEnrollments';
+import LearningPage from './pages/learning/LearningPage';
+import TakeQuiz from './pages/learning/TakeQuiz';
+import ShurjoPayCallback from './pages/learning/ShurjoPayCallback';
+import Grades from './pages/learning/Grades';
+import Discussions from './pages/learning/Discussions';
+import Schedule from './pages/learning/Schedule';
+
+/* ── AI Tutor & Evaluation Workspace ─────────────────────────── */
+import AIChatbot from './pages/ai/AIChatbot';
+import AIAssignmentGrader from './pages/ai/AIAssignmentGrader';
+
+/* ── Instructor Course Studio, Grading & Payouts ─────────────── */
+import CreateCourse from './pages/instructor/CreateCourse';
+import EditCourse from './pages/instructor/EditCourse';
+import ManageCourses from './pages/instructor/ManageCourses';
+import InstructorEarnings from './pages/instructor/InstructorEarnings';
+import InstructorGrading from './pages/instructor/InstructorGrading';
+
+/* ── Admin Oversight & User Management ───────────────────────── */
+import AdminPanel from './pages/admin/AdminPanel';
+import AdminUsers from './pages/admin/AdminUsers';
 
 const App = () => {
   return (

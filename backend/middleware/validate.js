@@ -1,8 +1,17 @@
 /**
- * SmartLearn LMS - Request validation rules (express-validator)
+ * ============================================================
+ * SmartLearn LMS - Request Validation Rules (express-validator)
+ * ============================================================
+ *
+ * Defines normalized field validation chains and shared error formatting
+ * for authentication, Mail Center accounts, lecture scheduling, payouts,
+ * and platform announcements.
+ *
+ * @module middleware/validate
  */
 const { body, param, validationResult } = require('express-validator');
 
+/** Collect validation failures and return the first readable error message. */
 const handleValidation = (req, res, next) => {
   const result = validationResult(req);
   if (result.isEmpty()) return next();
@@ -10,6 +19,7 @@ const handleValidation = (req, res, next) => {
   return res.status(400).json({ success: false, message: errors[0].message, errors });
 };
 
+/** Shared password strength policy: 8–128 chars with at least one letter and digit. */
 const strongPassword = (field = 'password') =>
   body(field)
     .isString()
@@ -21,6 +31,7 @@ const strongPassword = (field = 'password') =>
     .withMessage('Password must contain at least one number.');
 
 const rules = {
+  /* ── Authentication & OTP Verification ─────────────────────── */
   register: [
     body('firstName').trim().isLength({ min: 1, max: 100 }).withMessage('First name is required.'),
     body('lastName').trim().isLength({ min: 1, max: 100 }).withMessage('Last name is required.'),
@@ -51,6 +62,7 @@ const rules = {
     body('otp').trim().matches(/^\d{6}$/).withMessage('Enter the 6-digit code from your email.'),
     handleValidation,
   ],
+  /* ── Admin Email Center Mailboxes ────────────────────────── */
   mailAccount: [
     body('name').trim().isLength({ min: 2, max: 120 }).withMessage('Give the account a name.'),
     body('host').trim().isLength({ min: 3, max: 190 }).withMessage('SMTP host is required.'),
@@ -72,6 +84,7 @@ const rules = {
     strongPassword('newPassword'),
     handleValidation,
   ],
+  /* ── Lecture Scheduling & Instructor Payouts ─────────────── */
   lectureSession: [
     body('courseId').optional().isString().isLength({ min: 10, max: 36 }),
     body('title').trim().isLength({ min: 3, max: 255 }).withMessage('Session title must be 3–255 characters.'),
@@ -91,6 +104,7 @@ const rules = {
     body('accountRef').trim().isLength({ min: 5, max: 120 }).withMessage('Account number / reference is required.'),
     handleValidation,
   ],
+  /* ── Platform & Course Announcements ─────────────────────── */
   announcement: [
     body('title').trim().isLength({ min: 3, max: 255 }).withMessage('Title must be 3–255 characters.'),
     body('message').trim().isLength({ min: 3, max: 4000 }).withMessage('Message must be 3–4000 characters.'),
@@ -100,4 +114,4 @@ const rules = {
   ],
 };
 
-module.exports = { rules, handleValidation };
+module.exports = { rules };

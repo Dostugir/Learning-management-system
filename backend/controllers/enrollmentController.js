@@ -14,7 +14,7 @@ const User = require('../models/User');
 const LessonNote = require('../models/LessonNote');
 const Order = require('../models/Order');
 const { createNotification, generateCertificateNumber } = require('../utils/helpers');
-const { queueUserEmail } = require('../utils/mailer');
+const { queueUserEmail } = require('../services/mailer');
 const { getPlatformSettings } = require('../utils/settingsHelper');
 
 /**

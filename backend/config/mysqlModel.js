@@ -846,5 +846,4 @@ class BaseModel {
 module.exports = {
   BaseModel,
   Document,
-  modelRegistry,
 };

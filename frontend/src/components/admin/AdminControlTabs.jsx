@@ -11,6 +11,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import API from '../../api/axios';
+import { downloadFile } from '../../utils/helpers';
 
 /* ------------------------------------------------------------ helpers */
 const money = (n) => `$${Number(n || 0).toFixed(2)}`;
@@ -19,22 +20,6 @@ const when = (d) =>
     ? new Date(d).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
     : '—';
 const errMsg = (err, fallback) => err?.response?.data?.message || fallback;
-
-export const downloadFile = async (path, filename) => {
-  try {
-    const res = await API.get(path, { responseType: 'blob' });
-    const url = URL.createObjectURL(res.data);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  } catch (err) {
-    toast.error('Download failed.');
-  }
-};
 
 const Card = ({ title, subtitle, actions, children }) => (
   <div className="bg-white rounded-2xl border border-surface-border shadow-card overflow-hidden">

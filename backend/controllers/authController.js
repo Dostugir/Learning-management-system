@@ -16,7 +16,7 @@ const PasswordResetToken = require('../models/PasswordResetToken');
 const { getPlatformSettings } = require('../utils/settingsHelper');
 const OtpCode = require('../models/OtpCode');
 const PendingSignup = require('../models/PendingSignup');
-const { sendTemplate, queueUserEmail } = require('../utils/mailer');
+const { sendTemplate, queueUserEmail } = require('../services/mailer');
 const { recordAudit, clientIp } = require('../utils/audit');
 
 const LOCK_MINUTES = 15;

@@ -134,7 +134,6 @@ module.exports = {
   PROVIDER_CATALOG,
   isPlaceholderKey,
   isMaskedApiKey,
-  maskApiKey,
   stripJsonMarkdown,
   sanitizeProviderForClient,
 };

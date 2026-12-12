@@ -5,13 +5,13 @@
  * 
  * This module provides reusable utility functions used across
  * the application, including notification creation, percentage
- * calculation, certificate number generation, and pagination.
+ * calculation, certificate number generation, and UGC letter grading.
  * 
  * @module utils/helpers
  */
 
 const Notification = require('../models/Notification');
-const { emitToUser } = require('./realtime');
+const { emitToUser } = require('../services/realtime');
 
 /**
  * Creates a new notification record in the database.
@@ -112,65 +112,6 @@ const generateCertificateNumber = () => {
 };
 
 /**
- * Applies pagination to a model query and returns both
- * the paginated results and pagination metadata.
- * 
- * @async
- * @function paginateResults
- * @param {Object} query - A model query builder instance (not yet executed)
- * @param {number|string} [page=1] - The page number to retrieve (1-indexed)
- * @param {number|string} [limit=10] - Number of documents per page
- * @returns {Promise<Object>} Object containing:
- *   - {Array} results - The documents for the requested page
- *   - {Object} pagination - Metadata about the pagination state
- *     - {number} currentPage - The current page number
- *     - {number} totalPages - Total number of pages
- *     - {number} totalResults - Total number of matching documents
- *     - {number} limit - Documents per page
- *     - {boolean} hasNextPage - Whether a next page exists
- *     - {boolean} hasPrevPage - Whether a previous page exists
- * 
- * @example
- *   const query = Course.find({ status: 'published' });
- *   const { results, pagination } = await paginateResults(query, 2, 10);
- */
-const paginateResults = async (query, page = 1, limit = 10) => {
-  // Parse and clamp page/limit to valid integers
-  const pageNum = Math.max(1, parseInt(page, 10) || 1);
-  const limitNum = Math.max(1, Math.min(100, parseInt(limit, 10) || 10)); // Max 100 per page
-
-  // Calculate how many documents to skip
-  const skip = (pageNum - 1) * limitNum;
-
-  /* -------------------------------------------------------
-   * Count total matching documents.
-   * We clone the query so the count doesn't consume the
-   * original query's cursor.
-   * ------------------------------------------------------- */
-  const totalResults = await query.model.countDocuments(query.getFilter());
-
-  // Calculate total pages
-  const totalPages = Math.ceil(totalResults / limitNum);
-
-  /* -------------------------------------------------------
-   * Execute the paginated query with skip & limit.
-   * ------------------------------------------------------- */
-  const results = await query.skip(skip).limit(limitNum);
-
-  return {
-    results,
-    pagination: {
-      currentPage: pageNum,
-      totalPages,
-      totalResults,
-      limit: limitNum,
-      hasNextPage: pageNum < totalPages,
-      hasPrevPage: pageNum > 1,
-    },
-  };
-};
-
-/**
  * Letter grade on the Bangladesh UGC uniform grading scale.
  * @param {number} percentage 0–100
  * @returns {string}
@@ -194,5 +135,4 @@ module.exports = {
   createNotification,
   calculatePercentage,
   generateCertificateNumber,
-  paginateResults,
 };

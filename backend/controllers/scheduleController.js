@@ -12,7 +12,7 @@
  * Rules: only the course instructor or an admin schedules; sessions must start
  * in the future; an instructor cannot hold two overlapping sessions; enrolled
  * students are notified on create, reschedule and cancel; reminders and
- * live/completed status changes are handled by utils/scheduler.js.
+ * live/completed status changes are handled by services/scheduler.js.
  *
  * @module controllers/scheduleController
  */
@@ -25,7 +25,7 @@ const Lesson = require('../models/Lesson');
 const Enrollment = require('../models/Enrollment');
 const { createNotification } = require('../utils/helpers');
 const User = require('../models/User');
-const { queueUserEmail } = require('../utils/mailer');
+const { queueUserEmail } = require('../services/mailer');
 const { getPlatformSettings } = require('../utils/settingsHelper');
 const { recordAudit } = require('../utils/audit');
 

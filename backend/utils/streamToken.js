@@ -60,4 +60,4 @@ const createFileToken = (fileName, userId = 'guest', minutes = 30) =>
   createStreamToken(`doc:${fileName}`, userId, minutes, '');
 const verifyFileToken = (token, fileName) => verifyStreamToken(token, `doc:${fileName}`, '');
 
-module.exports = { createStreamToken, verifyStreamToken, createFileToken, verifyFileToken, normalizeIp };
+module.exports = { createStreamToken, verifyStreamToken, createFileToken, verifyFileToken };

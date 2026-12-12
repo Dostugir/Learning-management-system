@@ -150,6 +150,5 @@ const parseTranscript = (rawText = '', options = {}) => {
 };
 
 module.exports = {
-  parseTimestampToSeconds,
   parseTranscript,
 };

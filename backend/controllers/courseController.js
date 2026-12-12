@@ -18,7 +18,7 @@ const Review = require('../models/Review');
 const { getPlatformSettings, notifyAdmins } = require('../utils/settingsHelper');
 const { createNotification } = require('../utils/helpers');
 const { parseTranscript } = require('../utils/transcriptParser');
-const { inferDocumentCategory, buildDocumentPreview } = require('../utils/documentPreview');
+const { inferDocumentCategory, buildDocumentPreview } = require('../services/documentPreview');
 const { checkLessonAccess } = require('./mediaController');
 const Enrollment = require('../models/Enrollment');
 

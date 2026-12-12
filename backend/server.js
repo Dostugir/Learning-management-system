@@ -59,7 +59,7 @@ const io = new Server(server, {
 // Socket.io: every socket must present a valid JWT; it is then placed in its
 // own private room (user:<id>) and a role room (role:<role>) automatically.
 const User = require('./models/User');
-const { setIO } = require('./utils/realtime');
+const { setIO } = require('./services/realtime');
 setIO(io);
 
 io.use(async (socket, next) => {
@@ -112,15 +112,18 @@ if (process.env.NODE_ENV === 'development') {
   app.use(morgan('dev'));
 }
 
-// Serve uploaded static files. Lecture videos in /media are guarded: when video
-// protection is on, every byte-range request needs a short-lived signed token.
+/* ------------------------------------------------------------
+ * Protected Static Assets (/uploads & /media) & API Rate Limit
+ * ------------------------------------------------------------ */
+// Lecture documents in /uploads require signed `?t=` tokens (enforced by uploadsGuard);
+// raw lecture videos in /media require signed byte-range tokens (enforced by mediaGuard).
 const { mediaGuard } = require('./controllers/mediaController');
 const { apiLimiter, aiLimiter } = require('./middleware/rateLimiters');
 const { uploadsGuard } = require('./middleware/uploadsGuard');
 app.use('/uploads', uploadsGuard, express.static(path.join(__dirname, 'uploads')));
 app.use('/media', mediaGuard, express.static(path.join(__dirname, 'media'), { acceptRanges: true }));
 
-// Global API rate limit
+// Apply baseline rate limit across all REST endpoints
 app.use('/api', apiLimiter);
 
 /* ------------------------------------------------------------
@@ -144,6 +147,10 @@ app.get('/api/health', (req, res) => {
   });
 });
 
+/* ------------------------------------------------------------
+ * REST API Route Namespaces
+ * ------------------------------------------------------------ */
+// Core learning, authentication, and coursework routes
 app.use('/api/auth', require('./routes/authRoutes'));
 app.use('/api/courses', require('./routes/courseRoutes'));
 app.use('/api/enrollments', require('./routes/enrollmentRoutes'));
@@ -151,12 +158,16 @@ app.use('/api/assessments', require('./routes/assessmentRoutes'));
 app.use('/api/submissions', require('./routes/submissionRoutes'));
 app.use('/api/discussions', require('./routes/discussionRoutes'));
 app.use('/api/notifications', require('./routes/notificationRoutes'));
+
+// Admin oversight, Mail Center, AI subsystem, and platform switches
 app.use('/api/admin/ai', require('./ai/routes/aiAdminRoutes'));
 app.use('/api/admin/email', require('./routes/emailRoutes'));
 app.use('/api/admin', require('./routes/adminRoutes'));
 app.use('/api/settings', require('./routes/settingsRoutes'));
 app.use('/api/withdrawals', require('./routes/withdrawalRoutes'));
 app.use('/api/ai', aiLimiter, require('./ai/routes/aiRoutes'));
+
+// Commercial orders, programs, engagement, scheduling, media, and broadcasts
 app.use('/api/orders', require('./routes/orderRoutes'));
 app.use('/api/programs', require('./routes/programRoutes'));
 app.use('/api/reviews', require('./routes/reviewRoutes'));
@@ -188,7 +199,7 @@ app.use(errorHandler);
  * ------------------------------------------------------------ */
 const PORT = process.env.PORT || 5000;
 server.listen(PORT, () => {
-  require('./utils/scheduler').startScheduler();
+  require('./services/scheduler').startScheduler();
   console.log(`
   ==============================================================
   🚀 SmartLearn LMS Server running in ${process.env.NODE_ENV || 'development'} mode

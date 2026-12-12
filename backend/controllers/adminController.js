@@ -26,14 +26,14 @@ const {
 } = require('../utils/settingsHelper');
 const { recordAudit } = require('../utils/audit');
 const { createNotification } = require('../utils/helpers');
-const { queueUserEmail } = require('../utils/mailer');
-const { round2, getPrimaryAdminAccount } = require('../utils/moneyTransfer');
+const { queueUserEmail } = require('../services/mailer');
+const { round2, getPrimaryAdminAccount } = require('../services/moneyTransfer');
 const {
   encryptGatewaySecret,
   isMaskedSecret,
   maskSecret,
   testShurjoPayConnection,
-} = require('../utils/shurjopay');
+} = require('../services/shurjopay');
 
 const sanitizeAdminSettings = (settings) => ({
   ...settings,

@@ -14,7 +14,7 @@ const Course = require('../models/Course');
 const Enrollment = require('../models/Enrollment');
 const Certificate = require('../models/Certificate');
 const User = require('../models/User');
-const { queueUserEmail } = require('../utils/mailer');
+const { queueUserEmail } = require('../services/mailer');
 
 const money = (n) => `$${Number(n || 0).toFixed(2)}`;
 const methodLabel = (m) => ({ card: 'Card', bkash: 'bKash', nagad: 'Nagad', stripe: 'Stripe', wallet: 'SmartLearn Wallet', free: 'Free', shurjopay: 'shurjoPay' }[m] || m || '—');
@@ -23,7 +23,7 @@ const { getPlatformSettings, notifyAdmins } = require('../utils/settingsHelper')
 const {
   initiateShurjoPayCheckout,
   verifyShurjoPayOrder,
-} = require('../utils/shurjopay');
+} = require('../services/shurjopay');
 const {
   round2,
   calculateRevenueSplit,
@@ -31,7 +31,7 @@ const {
   collectPaymentToAdminAccount,
   transferInstructorShareFromAdmin,
   reverseAdminEscrowOnReject,
-} = require('../utils/moneyTransfer');
+} = require('../services/moneyTransfer');
 
 const resolveTrustedClientOrigin = (req) => {
   const allowed = (process.env.CLIENT_URL || 'http://localhost:5173')

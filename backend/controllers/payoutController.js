@@ -14,7 +14,7 @@ const InstructorPayout = require('../models/InstructorPayout');
 const Order = require('../models/Order');
 const User = require('../models/User');
 const { createNotification } = require('../utils/helpers');
-const { queueUserEmail } = require('../utils/mailer');
+const { queueUserEmail } = require('../services/mailer');
 const { getPlatformSettings, notifyAdmins } = require('../utils/settingsHelper');
 const { recordAudit } = require('../utils/audit');
 

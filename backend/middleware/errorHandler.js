@@ -3,56 +3,12 @@
  * SmartLearn LMS - Global Error Handling Middleware
  * ============================================================
  * 
- * This module provides:
- * 1. `AppError` — A custom error class that carries an HTTP
- *    status code alongside the error message.
- * 2. `errorHandler` — Express error-handling middleware that
- *    catches all errors thrown in the app and returns a
- *    consistent JSON response. It handles MySQL-specific
- *    errors (duplicate key, foreign key, syntax) gracefully.
+ * This module provides `errorHandler` — Express error-handling
+ * middleware that catches errors thrown in routes/controllers and
+ * returns a consistent JSON response, normalizing MySQL and JWT errors.
  * 
  * @module middleware/errorHandler
  */
-
-/**
- * Custom application error class that extends the native Error.
- * Allows controllers to throw errors with a specific HTTP
- * status code that the global error handler will use.
- * 
- * @class AppError
- * @extends Error
- * 
- * @param {string} message - Human-readable error message
- * @param {number} statusCode - HTTP status code (e.g., 400, 404, 500)
- * 
- * @example
- *   throw new AppError('Course not found', 404);
- */
-class AppError extends Error {
-  constructor(message, statusCode) {
-    super(message);
-
-    /** @type {number} HTTP status code */
-    this.statusCode = statusCode;
-
-    /**
-     * @type {string} Status string derived from the code:
-     * - 4xx → 'fail' (client error)
-     * - 5xx → 'error' (server error)
-     */
-    this.status = `${statusCode}`.startsWith('4') ? 'fail' : 'error';
-
-    /**
-     * @type {boolean} Marks this as an operational (expected) error
-     * as opposed to a programming bug. The error handler uses
-     * this flag to decide how much detail to expose.
-     */
-    this.isOperational = true;
-
-    // Capture the stack trace, excluding this constructor from it
-    Error.captureStackTrace(this, this.constructor);
-  }
-}
 
 /**
  * Global Express error-handling middleware.
@@ -175,4 +131,4 @@ const errorHandler = (err, req, res, next) => {
   });
 };
 
-module.exports = { AppError, errorHandler };
+module.exports = { errorHandler };

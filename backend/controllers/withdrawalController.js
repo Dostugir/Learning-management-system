@@ -18,15 +18,14 @@ const Course = require('../models/Course');
 const Order = require('../models/Order');
 const User = require('../models/User');
 const { createNotification } = require('../utils/helpers');
-const { queueUserEmail } = require('../utils/mailer');
+const { queueUserEmail, sendMail, isMailConfigured } = require('../services/mailer');
 const { getPlatformSettings, notifyAdmins } = require('../utils/settingsHelper');
-const { sendMail, isMailConfigured } = require('../utils/mailer');
 const {
   round2,
   transferWithdrawalRefundFromInstructorToAdmin,
   reverseInstructorReturnWhenAdminDeclines,
   transferWithdrawalRefundFromAdminToStudent,
-} = require('../utils/moneyTransfer');
+} = require('../services/moneyTransfer');
 
 /**
  * Student submits a course withdrawal & refund request

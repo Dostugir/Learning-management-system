@@ -172,9 +172,6 @@ const assertCapabilityEnabled = async (capabilityKey) => {
 };
 
 module.exports = {
-  DEFAULT_CAPABILITIES,
-  CAPABILITY_MAP,
-  ensureDefaultCapabilities,
   getAllCapabilities,
   getCapabilityConfig,
   assertCapabilityEnabled,

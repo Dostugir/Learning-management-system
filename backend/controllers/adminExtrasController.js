@@ -24,7 +24,7 @@ const LectureSession = require('../models/LectureSession');
 const MediaAccessLog = require('../models/MediaAccessLog');
 const WithdrawalRequest = require('../models/WithdrawalRequest');
 const { createNotification } = require('../utils/helpers');
-const { queueUserEmail } = require('../utils/mailer');
+const { queueUserEmail } = require('../services/mailer');
 const { recordAudit } = require('../utils/audit');
 
 const DAY = 24 * 3600 * 1000;

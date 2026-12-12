@@ -8,7 +8,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import API from '../../api/axios';
-import Modal from '../Modal';
+import Modal from '../common/Modal';
 
 const PURPOSE_INFO = {
   security: { label: 'Security', hint: 'OTP codes, password changes', cls: 'bg-rose-50 text-rose-800 border-rose-200' },

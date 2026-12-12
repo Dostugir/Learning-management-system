@@ -52,7 +52,5 @@ const executeAgent = async ({ agentKey, input = {}, user }) => {
 };
 
 module.exports = {
-  AGENT_MAP,
-  normalizeAgentKey,
   executeAgent,
 };

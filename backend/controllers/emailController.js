@@ -23,8 +23,8 @@ const {
   renderTemplate,
   clearTemplateCache,
   refreshMailReady,
-} = require('../utils/mailer');
-const { DEFAULT_TEMPLATES } = require('../utils/emailTemplates');
+} = require('../services/mailer');
+const { DEFAULT_TEMPLATES } = require('../services/emailTemplates');
 const { recordAudit } = require('../utils/audit');
 
 const DAY = 86400000;
