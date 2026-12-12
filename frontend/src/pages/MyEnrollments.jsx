@@ -438,6 +438,11 @@ const MyEnrollments = () => {
               </button>
             </div>
 
+            <p className="text-[11px] text-dark-500 mb-3">
+              The instructor reviews your request first, then an admin makes the final decision. Approved refunds go to
+              your SmartLearn wallet and course access ends.{' '}
+              <Link to="/refund-policy" target="_blank" rel="noopener" className="text-primary-700 font-semibold underline hover:text-primary-900">Read the Refund Policy</Link>
+            </p>
             <label className="block text-xs font-bold text-dark-700 uppercase mb-1.5">
               Reason Details
             </label>

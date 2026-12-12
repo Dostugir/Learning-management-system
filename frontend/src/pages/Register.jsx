@@ -383,8 +383,18 @@ const Register = () => {
               <label className="flex items-start gap-2 text-xs text-dark-700 cursor-pointer">
                 <input type="checkbox" name="acceptTerms" checked={formData.acceptTerms} onChange={handleChange} className="mt-0.5 rounded border-surface-border text-primary-600" />
                 <span>
-                  I agree to the SmartLearn <b>Terms of Use</b> and <b>Privacy Policy</b>, including receiving account and
-                  transaction emails.
+                  I agree to the SmartLearn{' '}
+                  <Link to="/terms" target="_blank" rel="noopener" className="text-primary-700 font-semibold underline hover:text-primary-900">Terms of Use</Link>,{' '}
+                  <Link to="/privacy" target="_blank" rel="noopener" className="text-primary-700 font-semibold underline hover:text-primary-900">Privacy Policy</Link>{' '}
+                  and{' '}
+                  <Link to="/academic-integrity" target="_blank" rel="noopener" className="text-primary-700 font-semibold underline hover:text-primary-900">Academic Integrity rules</Link>
+                  {formData.role === 'instructor' && (
+                    <>
+                      , and the{' '}
+                      <Link to="/instructor-agreement" target="_blank" rel="noopener" className="text-primary-700 font-semibold underline hover:text-primary-900">Instructor Agreement</Link>
+                    </>
+                  )}
+                  , including receiving account and transaction emails.
                 </span>
               </label>
               <details className="mt-1.5 ml-6 text-[11px] text-dark-500">

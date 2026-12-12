@@ -44,6 +44,8 @@ import AdminUsers from './pages/AdminUsers';
 import ForgotPassword from './pages/ForgotPassword';
 import Schedule from './pages/Schedule';
 import InstructorGrading from './pages/InstructorGrading';
+import LegalPage from './pages/legal/LegalPage';
+import LegalHub from './pages/legal/LegalHub';
 
 const App = () => {
   return (
@@ -78,6 +80,15 @@ const App = () => {
           <Route path="/enterprise" element={<Enterprise />} />
           <Route path="/leaderboard" element={<Leaderboard />} />
           <Route path="/certificate/:certNumber" element={<CertificateView />} />
+
+          {/* Legal & policy pages (public) */}
+          <Route path="/legal" element={<LegalHub />} />
+          <Route path="/terms" element={<LegalPage slug="terms" />} />
+          <Route path="/privacy" element={<LegalPage slug="privacy" />} />
+          <Route path="/refund-policy" element={<LegalPage slug="refund-policy" />} />
+          <Route path="/instructor-agreement" element={<LegalPage slug="instructor-agreement" />} />
+          <Route path="/academic-integrity" element={<LegalPage slug="academic-integrity" />} />
+          <Route path="/cookies" element={<Navigate to="/privacy#cookies" replace />} />
 
           {/* Authenticated Shared Routes */}
           <Route

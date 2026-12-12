@@ -1257,6 +1257,13 @@ const CourseDetail = () => {
             </div>
           )}
 
+          <p className="text-[11px] text-dark-500 leading-relaxed">
+            By paying you agree to the{' '}
+            <Link to="/terms#payments" target="_blank" rel="noopener" className="text-primary-700 font-semibold underline hover:text-primary-900">Terms of Use</Link> and the{' '}
+            <Link to="/refund-policy" target="_blank" rel="noopener" className="text-primary-700 font-semibold underline hover:text-primary-900">Refund &amp; Withdrawal Policy</Link>.
+            Approved refunds are credited to your SmartLearn wallet.
+          </p>
+
           <button
             type="submit"
             disabled={

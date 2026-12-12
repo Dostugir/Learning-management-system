@@ -136,7 +136,14 @@ const Footer = () => {
 
         <div className="border-t border-white/10 mt-12 pt-6 flex flex-col sm:flex-row justify-between items-center gap-4 text-xs text-slate-400">
           <p>© {new Date().getFullYear()} SmartLearn Academy. Original open learning platform.</p>
-          <p>React 18 • Node.js • MySQL • Google Gemini AI</p>
+          <nav aria-label="Legal" className="flex flex-wrap justify-center gap-x-4 gap-y-1">
+            <Link to="/terms" className="hover:text-white transition">Terms</Link>
+            <Link to="/privacy" className="hover:text-white transition">Privacy</Link>
+            <Link to="/refund-policy" className="hover:text-white transition">Refunds</Link>
+            <Link to="/instructor-agreement" className="hover:text-white transition">Instructors</Link>
+            <Link to="/academic-integrity" className="hover:text-white transition">Academic Integrity</Link>
+            <Link to="/privacy#cookies" className="hover:text-white transition">Cookies</Link>
+          </nav>
         </div>
       </div>
     </footer>
