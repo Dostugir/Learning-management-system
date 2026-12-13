@@ -574,6 +574,11 @@ const LearningPage = () => {
                   <>
                     <VideoTranscriptPlayer
                       lesson={currentLesson}
+                      instructorName={
+                        course?.instructor
+                          ? `${course.instructor.firstName || ''} ${course.instructor.lastName || ''}`.trim()
+                          : ''
+                      }
                       isDark={isDark}
                       onTheaterChange={setTheaterMode}
                       transcriptSidebarTarget={transcriptSlot}

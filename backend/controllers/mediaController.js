@@ -24,11 +24,15 @@ const path = require('path');
 const Lesson = require('../models/Lesson');
 const Module = require('../models/Module');
 const Course = require('../models/Course');
+const User = require('../models/User');
 const Enrollment = require('../models/Enrollment');
 const MediaAccessLog = require('../models/MediaAccessLog');
 const { getPlatformSettings, notifyAdmins } = require('../utils/settingsHelper');
 const { createStreamToken, verifyStreamToken } = require('../utils/streamToken');
 const { clientIp } = require('../utils/audit');
+
+const SITE_NAME = (process.env.SITE_NAME || 'SmartLearn Academy').trim();
+const formatFullName = (u) => (u ? `${u.firstName || ''} ${u.lastName || ''}`.trim() : '');
 
 const MEDIA_DIR = path.join(__dirname, '..', 'media');
 const CLIENT_EVENTS = new Set([
@@ -147,13 +151,20 @@ const getLessonStreamToken = async (req, res) => {
       );
     }
 
+    const instructorDoc = access.course?.instructor
+      ? await User.findById(access.course.instructor)
+      : null;
+    const instructorName = formatFullName(instructorDoc);
+
     res.status(200).json({
       success: true,
       external: false,
       streamUrl: `/media/${file}?t=${encodeURIComponent(token)}`,
       expiresAt,
       protection,
-      watermark: `${req.user.firstName} ${req.user.lastName} · ${req.user.email} · ID ${String(req.user._id).slice(0, 8)}`,
+      watermark: instructorName,
+      watermarkInstructor: instructorName,
+      watermarkSite: SITE_NAME,
     });
   } catch (error) {
     console.error('Error in getLessonStreamToken:', error);
@@ -172,8 +183,22 @@ const getPreviewToken = async (req, res) => {
     if (!file || !fs.existsSync(path.join(MEDIA_DIR, file))) {
       return res.status(404).json({ success: false, message: 'Video file not found.' });
     }
+    const settings = await getPlatformSettings();
+    const instructorName = formatFullName(req.user);
     const { token, expiresAt } = createStreamToken(file, req.user._id, 30, clientIp(req));
-    res.status(200).json({ success: true, streamUrl: `/media/${file}?t=${encodeURIComponent(token)}`, expiresAt });
+    res.status(200).json({
+      success: true,
+      streamUrl: `/media/${file}?t=${encodeURIComponent(token)}`,
+      expiresAt,
+      protection: {
+        enabled: settings.enableVideoProtection,
+        watermark: settings.enableVideoWatermark,
+        pauseOnTabSwitch: settings.pauseVideoOnTabSwitch,
+      },
+      watermark: instructorName,
+      watermarkInstructor: instructorName,
+      watermarkSite: SITE_NAME,
+    });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Could not prepare the preview.' });
   }

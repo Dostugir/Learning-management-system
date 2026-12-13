@@ -41,6 +41,7 @@ import {
 } from '../../utils/mediaTranscript';
 import TranscriptPanel, { CueText } from './TranscriptPanel';
 import PlayerSettingsMenu from './PlayerSettingsMenu';
+import siteInfo from '../../content/legal/siteInfo';
 
 const PREFS_STORAGE_KEY = 'smartlearn_personal_player_v1';
 const VIDEO_MOMENT_PREFIX = 'smartlearn_video_moment_v1_';
@@ -120,8 +121,17 @@ const getEmbedVideoUrl = (url = '', startSec = 0) => {
   return url;
 };
 
+/* Strip any "· email · ID ..." metadata so only the clean display name renders. */
+const extractNameOnly = (raw = '') =>
+  String(raw || '')
+    .split(/[·|]/)[0]
+    .replace(/\b\S+@\S+\b/g, '')
+    .replace(/\bID\s+[a-z0-9_-]+/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
 /* ---------------------------------------------------------------- signed source */
-const useLectureSource = (lesson, rawPath) => {
+const useLectureSource = (lesson, rawPath, instructorName = '') => {
   const isYT = isYouTubeUrl(rawPath);
   const needsSigning = !isYT && (lesson?.protectedVideo || isLocalMediaPath(rawPath));
   const [state, setState] = useState(() => ({
@@ -130,6 +140,8 @@ const useLectureSource = (lesson, rawPath) => {
     error: '',
     protection: null,
     watermark: '',
+    watermarkInstructor: '',
+    watermarkSite: siteInfo.productName || 'SmartLearn Academy',
     expiresAt: null,
     qualities: lesson?.qualitySources || null,
   }));
@@ -142,6 +154,8 @@ const useLectureSource = (lesson, rawPath) => {
         error: '',
         protection: null,
         watermark: '',
+        watermarkInstructor: '',
+        watermarkSite: siteInfo.productName || 'SmartLearn Academy',
         expiresAt: null,
         qualities: lesson?.qualitySources || null,
       });
@@ -156,12 +170,20 @@ const useLectureSource = (lesson, rawPath) => {
       const { data } = lesson?._id
         ? await API.get(`/media/lessons/${lesson._id}/token`)
         : await API.get(`/media/preview-token?file=${encodeURIComponent(rawPath.split('/').pop())}`);
+      const instructorWatermark = extractNameOnly(
+        data.watermarkInstructor || instructorName || data.watermark || ''
+      );
+      const siteWatermark = String(
+        data.watermarkSite || siteInfo.productName || 'SmartLearn Academy'
+      ).trim();
       const next = {
         url: resolveMediaUrl(data.streamUrl),
         loading: false,
         error: '',
         protection: data.protection || null,
-        watermark: data.watermark || '',
+        watermark: instructorWatermark,
+        watermarkInstructor: instructorWatermark,
+        watermarkSite: siteWatermark,
         expiresAt: data.expiresAt ? new Date(data.expiresAt).getTime() : null,
         qualities: data.qualities || lesson?.qualitySources || null,
       };
@@ -176,7 +198,7 @@ const useLectureSource = (lesson, rawPath) => {
       }));
       return null;
     }
-  }, [lesson?._id, lesson?.protectedVideo, lesson?.qualitySources, rawPath, needsSigning]);
+  }, [lesson?._id, lesson?.protectedVideo, lesson?.qualitySources, rawPath, needsSigning, instructorName]);
 
   useEffect(() => {
     fetchSource();
@@ -188,6 +210,7 @@ const useLectureSource = (lesson, rawPath) => {
 /* ================================================================= component */
 const VideoTranscriptPlayer = ({
   lesson,
+  instructorName = '',
   isDark = false,
   onTheaterChange,
   transcriptSidebarTarget = null,
@@ -220,9 +243,6 @@ const VideoTranscriptPlayer = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [shield, setShield] = useState('');
   const [statusFlash, setStatusFlash] = useState('');
-  const [stampClock, setStampClock] = useState(() =>
-    new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-  );
 
   const rawCandidate = lesson?.contentUrl || lesson?.videoUrl || '';
   const isNonVideoMaterial =
@@ -232,7 +252,7 @@ const VideoTranscriptPlayer = ({
       rawCandidate
     );
   const rawPath = isNonVideoMaterial && !lesson?.protectedVideo ? '' : rawCandidate;
-  const source = useLectureSource(lesson, rawPath);
+  const source = useLectureSource(lesson, rawPath, instructorName);
   const isYT = isYouTubeUrl(rawPath);
   const protection = source.protection;
 
@@ -597,16 +617,11 @@ const VideoTranscriptPlayer = ({
 
   /* ---------- screen-recorder & capture restrictions */
   const protectedMode = source.needsSigning && !isYT && protection?.enabled !== false;
-  const showWatermark = Boolean(protectedMode && protection?.watermark !== false && source.watermark);
-
-  // Refresh dynamic watermark clock every 30s while watching
-  useEffect(() => {
-    if (!showWatermark) return undefined;
-    const updateClock = () =>
-      setStampClock(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
-    const timer = setInterval(updateClock, 30000);
-    return () => clearInterval(timer);
-  }, [showWatermark]);
+  const showWatermark = Boolean(
+    protectedMode &&
+      protection?.watermark !== false &&
+      (source.watermarkInstructor || source.watermarkSite)
+  );
 
   // Tab switch, blur, capture/recorder hotkeys, DevTools keys, print & stream capture blocking
   useEffect(() => {
@@ -1076,29 +1091,33 @@ const VideoTranscriptPlayer = ({
                 </div>
               )}
 
-              {/* Dual-contrast forensic watermark */}
+              {/* Dual-contrast forensic watermark: instructor name + website name */}
               {showWatermark && (
                 <div
                   ref={watermarkLayerRef}
                   className="pointer-events-none absolute inset-0 overflow-hidden z-20 select-none"
                   aria-hidden="true"
                 >
-                  <div
-                    style={{
-                      textShadow: '0 1px 2px rgba(0, 0, 0, 0.9), 0 0 6px rgba(0, 0, 0, 0.75)',
-                    }}
-                    className="watermark-drift absolute top-0 left-0 text-[11px] sm:text-xs font-semibold text-white/45 whitespace-nowrap"
-                  >
-                    {source.watermark} · {stampClock}
-                  </div>
-                  <div
-                    style={{
-                      textShadow: '0 1px 2px rgba(0, 0, 0, 0.9)',
-                    }}
-                    className="absolute bottom-16 left-3 text-[10px] text-white/35 font-mono"
-                  >
-                    {source.watermark}
-                  </div>
+                  {source.watermarkInstructor && (
+                    <div
+                      style={{
+                        textShadow: '0 1px 2px rgba(0, 0, 0, 0.9), 0 0 6px rgba(0, 0, 0, 0.75)',
+                      }}
+                      className="watermark-drift absolute top-0 left-0 text-[11px] sm:text-xs font-semibold text-white/45 whitespace-nowrap"
+                    >
+                      {source.watermarkInstructor}
+                    </div>
+                  )}
+                  {source.watermarkSite && (
+                    <div
+                      style={{
+                        textShadow: '0 1px 2px rgba(0, 0, 0, 0.9)',
+                      }}
+                      className="absolute bottom-16 left-3 text-[10px] text-white/35 font-mono"
+                    >
+                      {source.watermarkSite}
+                    </div>
+                  )}
                 </div>
               )}
 

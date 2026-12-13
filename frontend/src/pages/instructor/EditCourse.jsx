@@ -1014,7 +1014,15 @@ const EditCourse = () => {
       >
         {previewLesson && (
           <div className="space-y-4">
-            <VideoTranscriptPlayer lesson={previewLesson} onTheaterChange={setPreviewTheater} />
+            <VideoTranscriptPlayer
+              lesson={previewLesson}
+              instructorName={
+                course?.instructor
+                  ? `${course.instructor.firstName || ''} ${course.instructor.lastName || ''}`.trim()
+                  : ''
+              }
+              onTheaterChange={setPreviewTheater}
+            />
             <LessonDocumentViewer lesson={previewLesson} />
             {previewLesson.lessonInfo && (
               <div className="p-3.5 rounded-xl bg-primary-50 border border-primary-200 text-xs text-dark-800">
