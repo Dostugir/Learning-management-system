@@ -11,6 +11,7 @@ import StatCard from '../../components/common/StatCard';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import Modal from '../../components/common/Modal';
 import AdminAIManager from '../../components/admin/AdminAIManager';
+import AdminCouponManager from '../../components/admin/AdminCouponManager';
 import {
   OperationsTab,
   PayoutsTab,
@@ -49,6 +50,7 @@ import {
   HiOutlineMail,
   HiOutlineChatAlt2,
   HiOutlinePaperAirplane,
+  HiOutlineTag,
 } from 'react-icons/hi';
 
 const SWITCH_DEFINITIONS = [
@@ -71,6 +73,11 @@ const SWITCH_DEFINITIONS = [
     key: 'allowPaymentReceive',
     title: 'Allow Receiving Payments',
     desc: 'Master ON/OFF switch enabling paid Verified Track checkouts.',
+  },
+  {
+    key: 'allowInstructorCoupons',
+    title: 'Allow Instructor Course Coupons',
+    desc: 'Master ON/OFF switch letting instructors create promotional coupons for their own courses.',
   },
   {
     key: 'shurjopayEnabled',
@@ -115,7 +122,7 @@ const SWITCH_DEFINITIONS = [
   {
     key: 'enableVideoWatermark',
     title: 'Viewer Watermark & Anti-Tamper Guard',
-    desc: 'Overlays a moving dual-contrast watermark (name, email, ID, time) with tamper detection to deter screen recording.',
+    desc: 'Overlays a moving dual-contrast watermark (instructor name and website name) with tamper detection to deter screen recording.',
   },
   {
     key: 'pauseVideoOnTabSwitch',
@@ -487,6 +494,7 @@ const AdminPanel = () => {
             badge: pendingAdminWithdrawals.length,
           },
           { id: 'payouts', label: 'Payouts', icon: HiOutlineCash },
+          { id: 'coupons', label: 'Coupons & Discounts', icon: HiOutlineTag },
           { id: 'ai', label: 'AI Models, Keys & Agents', icon: HiOutlineSparkles },
           { id: 'ai-usage', label: 'AI Usage', icon: HiOutlineChartBar },
           { id: 'security', label: 'Security & Video', icon: HiOutlineLockClosed },
@@ -598,6 +606,7 @@ const AdminPanel = () => {
 
       {activeTab === 'operations' && <OperationsTab onJump={setActiveTab} />}
       {activeTab === 'payouts' && <PayoutsTab />}
+      {activeTab === 'coupons' && <AdminCouponManager courses={courses} />}
       {activeTab === 'ai-usage' && <AIUsageTab />}
       {activeTab === 'security' && <SecurityTab />}
       {activeTab === 'audit' && <AuditTab />}

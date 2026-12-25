@@ -167,8 +167,9 @@ app.use('/api/settings', require('./routes/settingsRoutes'));
 app.use('/api/withdrawals', require('./routes/withdrawalRoutes'));
 app.use('/api/ai', aiLimiter, require('./ai/routes/aiRoutes'));
 
-// Commercial orders, programs, engagement, scheduling, media, and broadcasts
+// Commercial orders, coupons, programs, engagement, scheduling, media, and broadcasts
 app.use('/api/orders', require('./routes/orderRoutes'));
+app.use('/api/coupons', require('./routes/couponRoutes'));
 app.use('/api/programs', require('./routes/programRoutes'));
 app.use('/api/reviews', require('./routes/reviewRoutes'));
 app.use('/api/bookmarks', require('./routes/bookmarkRoutes'));

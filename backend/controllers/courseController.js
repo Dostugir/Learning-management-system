@@ -21,6 +21,8 @@ const { parseTranscript } = require('../utils/transcriptParser');
 const { inferDocumentCategory, buildDocumentPreview } = require('../services/documentPreview');
 const { checkLessonAccess } = require('./mediaController');
 const Enrollment = require('../models/Enrollment');
+const Order = require('../models/Order');
+const { VALID_SALE_TYPES, computeCoursePricing } = require('../services/pricingEngine');
 
 const normalizeAttachments = (raw) => {
   if (!Array.isArray(raw)) return [];
@@ -61,6 +63,115 @@ const parseOptionalDate = (value) => {
   if (value === null || value === '') return null;
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? undefined : d;
+};
+
+/** Attaches computed live pricing & active sale metadata to a course object. */
+const attachPricing = (courseDocOrObj, paidSalesCount = null) => {
+  const courseObj =
+    typeof courseDocOrObj?.toObject === 'function'
+      ? courseDocOrObj.toObject()
+      : { ...courseDocOrObj };
+  return {
+    ...courseObj,
+    pricing: computeCoursePricing(courseObj, { paidSalesCount }),
+  };
+};
+
+/** Validates and normalizes course-level scheduled/early-bird discount fields. */
+const parseCourseDiscountFields = (body = {}, existingCourse = null) => {
+  const {
+    discountType,
+    discountValue,
+    discountLabel,
+    discountStartsAt,
+    discountEndsAt,
+    earlyBirdLimit,
+    minPriceFloor,
+    allowCoupons,
+    allowPlatformCoupons,
+  } = body;
+
+  const updates = {};
+
+  const resolvedType =
+    discountType !== undefined
+      ? String(discountType || 'none').trim().toLowerCase()
+      : existingCourse?.discountType || 'none';
+
+  if (discountType !== undefined) {
+    if (!VALID_SALE_TYPES.has(resolvedType)) {
+      return { ok: false, message: 'Invalid discountType. Must be none, percentage, or fixed.' };
+    }
+    updates.discountType = resolvedType;
+  }
+
+  if (discountValue !== undefined) {
+    let val = Math.max(0, Number(discountValue || 0));
+    if (!Number.isFinite(val)) {
+      return { ok: false, message: 'discountValue must be a valid non-negative number.' };
+    }
+    if (resolvedType === 'percentage') {
+      val = Math.min(100, val);
+    }
+    updates.discountValue = Math.round(val * 100) / 100;
+  } else if (discountType !== undefined && resolvedType === 'percentage' && existingCourse) {
+    updates.discountValue = Math.min(100, Math.max(0, Number(existingCourse.discountValue || 0)));
+  }
+
+  if (discountLabel !== undefined) {
+    updates.discountLabel = String(discountLabel || '').trim().slice(0, 120);
+  }
+
+  const parsedStart = discountStartsAt !== undefined ? parseOptionalDate(discountStartsAt) : undefined;
+  if (discountStartsAt !== undefined && discountStartsAt !== null && discountStartsAt !== '' && parsedStart === undefined) {
+    return { ok: false, message: 'Invalid discountStartsAt date format.' };
+  }
+  if (parsedStart !== undefined) {
+    updates.discountStartsAt = parsedStart;
+  }
+
+  const parsedEnd = discountEndsAt !== undefined ? parseOptionalDate(discountEndsAt) : undefined;
+  if (discountEndsAt !== undefined && discountEndsAt !== null && discountEndsAt !== '' && parsedEnd === undefined) {
+    return { ok: false, message: 'Invalid discountEndsAt date format.' };
+  }
+  if (parsedEnd !== undefined) {
+    updates.discountEndsAt = parsedEnd;
+  }
+
+  const finalStart =
+    updates.discountStartsAt !== undefined
+      ? updates.discountStartsAt
+      : existingCourse?.discountStartsAt || null;
+  const finalEnd =
+    updates.discountEndsAt !== undefined
+      ? updates.discountEndsAt
+      : existingCourse?.discountEndsAt || null;
+
+  if (finalStart && finalEnd && new Date(finalEnd) < new Date(finalStart)) {
+    return {
+      ok: false,
+      message: 'discountEndsAt cannot be earlier than discountStartsAt.',
+    };
+  }
+
+  if (earlyBirdLimit !== undefined) {
+    const limit = Math.max(0, Math.round(Number(earlyBirdLimit || 0)));
+    updates.earlyBirdLimit = Number.isFinite(limit) ? limit : 0;
+  }
+
+  if (minPriceFloor !== undefined) {
+    const floor = Math.max(0, Number(minPriceFloor || 0));
+    updates.minPriceFloor = Number.isFinite(floor) ? Math.round(floor * 100) / 100 : 0;
+  }
+
+  if (allowCoupons !== undefined) {
+    updates.allowCoupons = Boolean(allowCoupons);
+  }
+  if (allowPlatformCoupons !== undefined) {
+    updates.allowPlatformCoupons = Boolean(allowPlatformCoupons);
+  }
+
+  return { ok: true, updates };
 };
 
 const LESSON_PRIVATE_FIELDS = ['content', 'lessonInfo', 'transcriptText', 'transcriptCues', 'videoUrl', 'contentUrl', 'attachments'];
@@ -191,6 +302,14 @@ const createCourse = async (req, res) => {
     const approvalStatus = requiresApproval ? 'pending' : 'approved';
     const initialStatus = requiresApproval ? 'draft' : (status || 'draft');
 
+    const discountCheck = parseCourseDiscountFields(req.body);
+    if (!discountCheck.ok) {
+      return res.status(400).json({
+        success: false,
+        message: discountCheck.message,
+      });
+    }
+
     const course = await Course.create({
       title,
       description,
@@ -208,6 +327,21 @@ const createCourse = async (req, res) => {
       learningOutcomes: normalizeListField(learningOutcomes),
       skills: normalizeListField(skills),
       auditAvailable: auditAvailable !== undefined ? Boolean(auditAvailable) : true,
+      discountType: discountCheck.updates.discountType || 'none',
+      discountValue: discountCheck.updates.discountValue ?? 0,
+      discountLabel: discountCheck.updates.discountLabel || '',
+      discountStartsAt: discountCheck.updates.discountStartsAt ?? null,
+      discountEndsAt: discountCheck.updates.discountEndsAt ?? null,
+      earlyBirdLimit: discountCheck.updates.earlyBirdLimit ?? 0,
+      minPriceFloor: discountCheck.updates.minPriceFloor ?? 0,
+      allowCoupons:
+        discountCheck.updates.allowCoupons !== undefined
+          ? discountCheck.updates.allowCoupons
+          : true,
+      allowPlatformCoupons:
+        discountCheck.updates.allowPlatformCoupons !== undefined
+          ? discountCheck.updates.allowPlatformCoupons
+          : true,
       approvalStatus,
       approvalNote: '',
       approvedBy: requiresApproval ? null : req.user._id,
@@ -236,7 +370,7 @@ const createCourse = async (req, res) => {
       message: requiresApproval
         ? 'Course submitted for Admin acceptance. Once Admin accepts, you can upload modules.'
         : 'Course created successfully.',
-      course,
+      course: attachPricing(course),
     });
   } catch (error) {
     console.error('Error in createCourse:', error);
@@ -313,7 +447,7 @@ const getAllCourses = async (req, res) => {
       courseQuery = courseQuery.sort({ createdAt: -1 });
     }
 
-    const courses = await courseQuery.exec();
+    const courses = (await courseQuery.exec()).map((c) => attachPricing(c));
 
     res.status(200).json({
       success: true,
@@ -385,12 +519,15 @@ const getCourseById = async (req, res) => {
       return modObj;
     });
 
-    const reviewCount = await Review.countDocuments({ course: course._id });
+    const [reviewCount, paidSalesCount] = await Promise.all([
+      Review.countDocuments({ course: course._id }),
+      Order.countDocuments({ course: course._id, status: 'completed', amount: { $gt: 0 } }),
+    ]);
 
     res.status(200).json({
       success: true,
       course: {
-        ...course.toObject(),
+        ...attachPricing(course, paidSalesCount),
         reviewCount,
         modules: modulesWithLessons,
       },
@@ -466,6 +603,14 @@ const updateCourse = async (req, res) => {
       }
     }
 
+    const discountCheck = parseCourseDiscountFields(req.body, course);
+    if (!discountCheck.ok) {
+      return res.status(400).json({
+        success: false,
+        message: discountCheck.message,
+      });
+    }
+
     if (title) course.title = title;
     if (description) course.description = description;
     if (category) course.category = category;
@@ -484,6 +629,8 @@ const updateCourse = async (req, res) => {
     if (skills !== undefined) course.skills = normalizeListField(skills);
     if (auditAvailable !== undefined) course.auditAvailable = Boolean(auditAvailable);
 
+    Object.assign(course, discountCheck.updates);
+
     await course.save();
 
     if (req.user.role !== 'admin' && resubmitForApproval && course.approvalStatus === 'pending') {
@@ -498,7 +645,7 @@ const updateCourse = async (req, res) => {
     res.status(200).json({
       success: true,
       message: 'Course updated successfully.',
-      course,
+      course: attachPricing(course),
     });
   } catch (error) {
     console.error('Error in updateCourse:', error);
@@ -558,7 +705,9 @@ const deleteCourse = async (req, res) => {
  */
 const getCoursesByInstructor = async (req, res) => {
   try {
-    const courses = await Course.find({ instructor: req.user._id }).sort({ createdAt: -1 });
+    const courses = (await Course.find({ instructor: req.user._id }).sort({ createdAt: -1 })).map((c) =>
+      attachPricing(c)
+    );
 
     res.status(200).json({
       success: true,

@@ -8,7 +8,9 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import API from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
+import { computeCoursePricing, formatMoney } from '../../utils/pricing';
 import toast from 'react-hot-toast';
+import { HiOutlineTag, HiOutlineChevronDown, HiOutlineChevronUp } from 'react-icons/hi';
 
 const categories = [
   'Web Development',
@@ -39,7 +41,17 @@ const CreateCourse = () => {
     learningOutcomes: '',
     skills: '',
     auditAvailable: true,
+    discountType: 'none',
+    discountValue: 0,
+    discountLabel: '',
+    discountStartsAt: '',
+    discountEndsAt: '',
+    earlyBirdLimit: 0,
+    minPriceFloor: 0,
+    allowCoupons: true,
+    allowPlatformCoupons: true,
   });
+  const [showPromoSettings, setShowPromoSettings] = useState(false);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -74,7 +86,26 @@ const CreateCourse = () => {
 
     try {
       setLoading(true);
-      const { data } = await API.post('/courses', formData);
+      const payload = {
+        ...formData,
+        price: Math.max(0, Number(formData.price || 0)),
+        discountValue:
+          formData.discountType === 'none'
+            ? 0
+            : Math.max(0, Number(formData.discountValue || 0)),
+        discountLabel: String(formData.discountLabel || '').trim(),
+        discountStartsAt: formData.discountStartsAt
+          ? new Date(formData.discountStartsAt).toISOString()
+          : null,
+        discountEndsAt: formData.discountEndsAt
+          ? new Date(formData.discountEndsAt).toISOString()
+          : null,
+        earlyBirdLimit: Math.max(0, Math.round(Number(formData.earlyBirdLimit || 0))),
+        minPriceFloor: Math.max(0, Number(formData.minPriceFloor || 0)),
+        allowCoupons: Boolean(formData.allowCoupons),
+        allowPlatformCoupons: Boolean(formData.allowPlatformCoupons),
+      };
+      const { data } = await API.post('/courses', payload);
       toast.success(data.message || 'Course created! Now add modules, lessons, and AI quizzes.');
       navigate(`/edit-course/${data.course._id}`);
     } catch (err) {
@@ -316,6 +347,214 @@ const CreateCourse = () => {
               <span>Allow Free Audit Track on Paid Course</span>
             </label>
           </div>
+
+          {/* Collapsible Promotional Discount & Coupon Settings */}
+          {(() => {
+            const livePricing = computeCoursePricing({
+              price: Number(formData.price || 0),
+              discountType: formData.discountType,
+              discountValue: Number(formData.discountValue || 0),
+              discountLabel: formData.discountLabel,
+              discountStartsAt: formData.discountStartsAt
+                ? new Date(formData.discountStartsAt).toISOString()
+                : null,
+              discountEndsAt: formData.discountEndsAt
+                ? new Date(formData.discountEndsAt).toISOString()
+                : null,
+              earlyBirdLimit: Number(formData.earlyBirdLimit || 0),
+              minPriceFloor: Number(formData.minPriceFloor || 0),
+              allowCoupons: formData.allowCoupons,
+              allowPlatformCoupons: formData.allowPlatformCoupons,
+              enrollmentCount: 0,
+            });
+            return (
+              <div className="rounded-xl border border-surface-border bg-surface-canvas/60 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowPromoSettings((prev) => !prev)}
+                  className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-surface-sand/60 transition"
+                >
+                  <div className="flex items-center gap-2">
+                    <HiOutlineTag className="w-4 h-4 text-primary-600" />
+                    <span className="text-xs font-bold uppercase tracking-wider text-dark-800">
+                      Promotional Discount &amp; Coupon Settings (Optional)
+                    </span>
+                    {livePricing.hasActiveSale && (
+                      <span className="px-2 py-0.5 rounded-full bg-secondary-100 text-secondary-800 text-[10px] font-bold">
+                        Sale: {formatMoney(livePricing.effectivePrice)} ({livePricing.savingsPercent}% OFF)
+                      </span>
+                    )}
+                  </div>
+                  {showPromoSettings ? (
+                    <HiOutlineChevronUp className="w-4 h-4 text-dark-500" />
+                  ) : (
+                    <HiOutlineChevronDown className="w-4 h-4 text-dark-500" />
+                  )}
+                </button>
+
+                {showPromoSettings && (
+                  <div className="p-4 border-t border-surface-border bg-white space-y-4 text-xs">
+                    {/* Live Preview Banner */}
+                    <div className="p-3 rounded-lg bg-surface-canvas border border-surface-border flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-4">
+                        <div>
+                          <span className="text-[10px] font-bold uppercase text-dark-500 block">
+                            List Price
+                          </span>
+                          <span className="font-mono font-bold text-sm text-dark-900">
+                            {formatMoney(livePricing.basePrice)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] font-bold uppercase text-dark-500 block">
+                            Preview Sale Price
+                          </span>
+                          <span className="font-mono font-extrabold text-sm text-secondary-700">
+                            {formatMoney(livePricing.effectivePrice)}
+                          </span>
+                        </div>
+                        {livePricing.hasActiveSale && (
+                          <span className="px-2 py-0.5 rounded-full bg-accent-50 text-accent-700 border border-accent-200 font-bold">
+                            {livePricing.saleLabel || `${livePricing.savingsPercent}% OFF`}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[11px] font-mono text-dark-500">
+                        Est. 90% Net: {formatMoney(livePricing.effectivePrice * 0.9)}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block font-bold text-dark-700 uppercase mb-1">
+                          Discount Type
+                        </label>
+                        <select
+                          name="discountType"
+                          value={formData.discountType}
+                          onChange={handleChange}
+                          className="input-field text-xs"
+                        >
+                          <option value="none">None</option>
+                          <option value="percentage">Percentage (%)</option>
+                          <option value="fixed">Fixed Amount ($)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-bold text-dark-700 uppercase mb-1">
+                          {formData.discountType === 'percentage'
+                            ? 'Discount (%)'
+                            : 'Discount ($)'}
+                        </label>
+                        <input
+                          type="number"
+                          name="discountValue"
+                          min={0}
+                          max={formData.discountType === 'percentage' ? 100 : undefined}
+                          step="0.01"
+                          disabled={formData.discountType === 'none'}
+                          value={formData.discountValue}
+                          onChange={handleChange}
+                          className="input-field font-mono text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold text-dark-700 uppercase mb-1">
+                          Promo Label
+                        </label>
+                        <input
+                          type="text"
+                          name="discountLabel"
+                          disabled={formData.discountType === 'none'}
+                          value={formData.discountLabel}
+                          onChange={handleChange}
+                          placeholder="e.g. Launch Offer"
+                          className="input-field text-xs"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      <div>
+                        <label className="block font-bold text-dark-700 uppercase mb-1">
+                          Sale Starts At
+                        </label>
+                        <input
+                          type="datetime-local"
+                          name="discountStartsAt"
+                          value={formData.discountStartsAt}
+                          onChange={handleChange}
+                          className="input-field text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold text-dark-700 uppercase mb-1">
+                          Sale Ends At
+                        </label>
+                        <input
+                          type="datetime-local"
+                          name="discountEndsAt"
+                          value={formData.discountEndsAt}
+                          onChange={handleChange}
+                          className="input-field text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold text-dark-700 uppercase mb-1">
+                          Early-Bird Limit (0 = ∞)
+                        </label>
+                        <input
+                          type="number"
+                          name="earlyBirdLimit"
+                          min={0}
+                          value={formData.earlyBirdLimit}
+                          onChange={handleChange}
+                          className="input-field font-mono text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold text-dark-700 uppercase mb-1">
+                          Min Price Floor ($)
+                        </label>
+                        <input
+                          type="number"
+                          name="minPriceFloor"
+                          min={0}
+                          step="0.01"
+                          value={formData.minPriceFloor}
+                          onChange={handleChange}
+                          className="input-field font-mono text-xs"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-6 pt-1">
+                      <label className="flex items-center gap-2 font-semibold text-dark-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          name="allowCoupons"
+                          checked={formData.allowCoupons}
+                          onChange={handleChange}
+                          className="rounded border-surface-border text-primary-600"
+                        />
+                        <span>Allow Course Coupons</span>
+                      </label>
+                      <label className="flex items-center gap-2 font-semibold text-dark-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          name="allowPlatformCoupons"
+                          checked={formData.allowPlatformCoupons}
+                          onChange={handleChange}
+                          className="rounded border-surface-border text-primary-600"
+                        />
+                        <span>Allow Platform / Category Coupons</span>
+                      </label>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           <div className="pt-4 flex justify-end gap-3 border-t border-surface-border">
             <button

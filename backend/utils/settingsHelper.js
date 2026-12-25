@@ -24,6 +24,7 @@ const DEFAULT_SETTINGS = {
   pauseVideoOnTabSwitch: true,
   allowLectureScheduling: true,
   requireEmailVerification: true,
+  allowInstructorCoupons: true,
   shurjopayEnabled: true,
   shurjopayMode: 'sandbox',
   shurjopayEndpoint: '',
@@ -53,6 +54,7 @@ const SETTING_KEYS = [
   'pauseVideoOnTabSwitch',
   'allowLectureScheduling',
   'requireEmailVerification',
+  'allowInstructorCoupons',
   'shurjopayEnabled',
 ];
 

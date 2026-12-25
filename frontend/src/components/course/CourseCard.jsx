@@ -21,6 +21,7 @@ import {
   HiOutlineAcademicCap,
 } from 'react-icons/hi';
 import { truncateText, getCategoryColor, getLevelBadgeStyle } from '../../utils/helpers';
+import { computeCoursePricing, formatMoney } from '../../utils/pricing';
 
 const CourseCard = ({ course, initialBookmarked = false, onBookmarkChange }) => {
   const { isAuthenticated } = useAuth();
@@ -32,7 +33,6 @@ const CourseCard = ({ course, initialBookmarked = false, onBookmarkChange }) => 
     description = '',
     instructor = {},
     category = 'Other',
-    price = 0,
     thumbnail,
     rating = 0,
     averageRating,
@@ -44,6 +44,8 @@ const CourseCard = ({ course, initialBookmarked = false, onBookmarkChange }) => 
     credentialType = 'Course',
     auditAvailable = true,
   } = course || {};
+
+  const pricing = computeCoursePricing(course);
 
   const [bookmarked, setBookmarked] = useState(initialBookmarked);
   const [savingBookmark, setSavingBookmark] = useState(false);
@@ -99,10 +101,17 @@ const CourseCard = ({ course, initialBookmarked = false, onBookmarkChange }) => 
 
         <div className="absolute inset-0 bg-gradient-to-t from-primary-950/60 via-transparent to-transparent" />
 
-        {/* Credential Badge */}
-        <span className="absolute top-3 left-3 px-2.5 py-1 rounded-md bg-primary-900/90 backdrop-blur-sm text-white text-[10px] font-bold uppercase tracking-wider border border-white/15">
-          {credentialType}
-        </span>
+        {/* Credential & Sale Badges */}
+        <div className="absolute top-3 left-3 right-14 flex flex-wrap items-center gap-1.5">
+          <span className="px-2.5 py-1 rounded-md bg-primary-900/90 backdrop-blur-sm text-white text-[10px] font-bold uppercase tracking-wider border border-white/15">
+            {credentialType}
+          </span>
+          {pricing.hasActiveSale && (
+            <span className="px-2 py-1 rounded-md bg-accent-600 text-white text-[10px] font-extrabold uppercase tracking-wider shadow-sm">
+              {pricing.saleLabel || `${pricing.savingsPercent}% OFF`}
+            </span>
+          )}
+        </div>
 
         {/* Bookmark Button */}
         <button
@@ -173,14 +182,28 @@ const CourseCard = ({ course, initialBookmarked = false, onBookmarkChange }) => 
             </div>
 
             <div className="text-right">
-              {price > 0 ? (
+              {pricing.basePrice > 0 && pricing.hasActiveSale ? (
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-dark-900 font-mono flex-wrap justify-end">
+                  {auditAvailable && (
+                    <span className="text-[10px] font-sans font-semibold text-secondary-600 bg-secondary-50 px-1.5 py-0.5 rounded">
+                      Free Audit
+                    </span>
+                  )}
+                  <span className="line-through text-dark-400 text-[11px]">
+                    {formatMoney(pricing.basePrice)}
+                  </span>
+                  <span className="text-accent-700 font-extrabold">
+                    {formatMoney(pricing.effectivePrice)}
+                  </span>
+                </span>
+              ) : pricing.basePrice > 0 ? (
                 <span className="inline-flex items-center gap-1.5 text-xs font-bold text-dark-900 font-mono">
                   {auditAvailable && (
                     <span className="text-[10px] font-sans font-semibold text-secondary-600 bg-secondary-50 px-1.5 py-0.5 rounded">
                       Free Audit
                     </span>
                   )}
-                  <span>${price}</span>
+                  <span>{formatMoney(pricing.basePrice)}</span>
                 </span>
               ) : (
                 <span className="text-xs font-bold text-secondary-600 bg-secondary-50 px-2 py-0.5 rounded">

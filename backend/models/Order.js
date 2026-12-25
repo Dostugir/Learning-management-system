@@ -2,10 +2,10 @@
  * ============================================================
  * SmartLearn LMS - Order Model (MySQL XAMPP)
  * ============================================================
- * 
- * Represents course purchases, commercial transactions, and instructor revenue
- * stored in the `orders` table in MySQL / MariaDB.
- * 
+ *
+ * Represents course purchases, commercial transactions, applied discounts/coupons,
+ * and instructor revenue stored in the `orders` table in MySQL / MariaDB.
+ *
  * @module models/Order
  */
 
@@ -16,11 +16,20 @@ class OrderModel extends BaseModel {
     super('orders', {
       modelName: 'Order',
       booleanFields: ['collectedToAdmin', 'settledToInstructor'],
-      numericFields: ['amount', 'instructorEarnings', 'platformFee', 'gatewayAmount'],
+      numericFields: [
+        'amount',
+        'originalAmount',
+        'courseDiscountAmount',
+        'couponDiscountAmount',
+        'instructorEarnings',
+        'platformFee',
+        'gatewayAmount',
+      ],
       relations: {
         user: 'User',
         course: 'Course',
         instructor: 'User',
+        couponId: 'Coupon',
       },
     });
   }

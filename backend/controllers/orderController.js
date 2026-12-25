@@ -14,6 +14,8 @@ const Course = require('../models/Course');
 const Enrollment = require('../models/Enrollment');
 const Certificate = require('../models/Certificate');
 const User = require('../models/User');
+const Coupon = require('../models/Coupon');
+const CouponRedemption = require('../models/CouponRedemption');
 const { queueUserEmail } = require('../services/mailer');
 
 const money = (n) => `$${Number(n || 0).toFixed(2)}`;
@@ -32,6 +34,7 @@ const {
   transferInstructorShareFromAdmin,
   reverseAdminEscrowOnReject,
 } = require('../services/moneyTransfer');
+const { calculateOrderPricing } = require('../services/pricingEngine');
 
 const resolveTrustedClientOrigin = (req) => {
   const allowed = (process.env.CLIENT_URL || 'http://localhost:5173')
@@ -49,8 +52,48 @@ const resolveTrustedClientOrigin = (req) => {
   return allowed[0] || 'http://localhost:5173';
 };
 
+/**
+ * Idempotently record a CouponRedemption entry and update coupon counters
+ * once an order reaches the `completed` status.
+ */
+const recordCouponRedemptionForOrder = async (order, pricingBreakdown = null) => {
+  if (!order || !order.couponId) return null;
+
+  const existing = await CouponRedemption.findOne({ order: order._id });
+  if (existing) return existing;
+
+  const coupon = await Coupon.findById(order.couponId);
+  if (!coupon) return null;
+
+  const discountAmount = round2(
+    order.couponDiscountAmount ?? pricingBreakdown?.couponDiscount ?? 0
+  );
+  const originalAmount = round2(
+    order.originalAmount ?? pricingBreakdown?.basePrice ?? order.amount ?? 0
+  );
+  const finalAmount = round2(order.amount ?? pricingBreakdown?.finalAmount ?? 0);
+
+  const redemption = await CouponRedemption.create({
+    coupon: coupon._id,
+    user: order.user,
+    course: order.course,
+    order: order._id,
+    couponCode: order.couponCode || coupon.code,
+    originalAmount,
+    discountAmount,
+    finalAmount,
+    redeemedAt: new Date(),
+  });
+
+  coupon.usedCount = Number(coupon.usedCount || 0) + 1;
+  coupon.totalDiscountGiven = round2(Number(coupon.totalDiscountGiven || 0) + discountAmount);
+  await coupon.save();
+
+  return redemption;
+};
+
 /** Shared validation before creating or initiating a paid checkout order */
-const validateCheckoutEligibility = async (req, res, courseId) => {
+const validateCheckoutEligibility = async (req, res, courseId, couponCode = '') => {
   if (!courseId) {
     res.status(400).json({ success: false, message: 'courseId is required.' });
     return null;
@@ -104,8 +147,46 @@ const validateCheckoutEligibility = async (req, res, courseId) => {
     await stale.save();
   }
 
-  const amount = Number(course.price || 0);
   const settings = await getPlatformSettings();
+  const normalizedCode = String(couponCode || '').trim().toUpperCase();
+  let coupon = null;
+
+  if (normalizedCode) {
+    coupon = await Coupon.findOne({ code: normalizedCode });
+    if (!coupon) {
+      res.status(400).json({ success: false, message: 'Invalid coupon code.' });
+      return null;
+    }
+  }
+
+  const [paidSalesCount, userCompletedOrdersCount, userRedemptionsCount] = await Promise.all([
+    Order.countDocuments({ course: course._id, status: 'completed', amount: { $gt: 0 } }),
+    Order.countDocuments({ user: req.user._id, status: 'completed', amount: { $gt: 0 } }),
+    coupon
+      ? CouponRedemption.countDocuments({ coupon: coupon._id, user: req.user._id })
+      : Promise.resolve(0),
+  ]);
+
+  let pricingBreakdown;
+  try {
+    pricingBreakdown = calculateOrderPricing({
+      course,
+      coupon,
+      user: req.user,
+      paidSalesCount,
+      userRedemptionsCount,
+      userCompletedOrdersCount,
+      allowInstructorCoupons: settings.allowInstructorCoupons !== false,
+    });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({
+      success: false,
+      message: err.message || 'Coupon cannot be applied to this course.',
+    });
+    return null;
+  }
+
+  const amount = pricingBreakdown.finalAmount;
 
   if (amount > 0) {
     if (!settings.allowPaymentReceive) {
@@ -126,7 +207,7 @@ const validateCheckoutEligibility = async (req, res, courseId) => {
     }
   }
 
-  return { course, amount, settings };
+  return { course, amount, pricingBreakdown, coupon, settings };
 };
 
 /**
@@ -255,7 +336,7 @@ const activateVerifiedEnrollmentAndNotify = async (order, course, studentId, isA
  */
 const checkout = async (req, res) => {
   try {
-    const { courseId, paymentMethod = 'card' } = req.body;
+    const { courseId, paymentMethod = 'card', couponCode = '' } = req.body;
     if (paymentMethod === 'shurjopay') {
       return res.status(400).json({
         success: false,
@@ -263,9 +344,55 @@ const checkout = async (req, res) => {
       });
     }
 
-    const valid = await validateCheckoutEligibility(req, res, courseId);
+    const valid = await validateCheckoutEligibility(req, res, courseId, couponCode);
     if (!valid) return;
-    const { course, amount, settings } = valid;
+    const { course, amount, pricingBreakdown, coupon, settings } = valid;
+
+    if (amount <= 0) {
+      const transactionId = `TXN-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+      const order = await Order.create({
+        user: req.user._id,
+        course: course._id,
+        instructor: course.instructor,
+        transactionId,
+        amount: 0,
+        originalAmount: pricingBreakdown.basePrice,
+        courseDiscountAmount: pricingBreakdown.courseSaleDiscount,
+        couponDiscountAmount: pricingBreakdown.couponDiscount,
+        couponId: coupon ? coupon._id : null,
+        couponCode: coupon ? coupon.code : '',
+        instructorEarnings: 0,
+        platformFee: 0,
+        paymentMethod: 'free',
+        status: 'completed',
+        collectedToAdmin: false,
+        settledToInstructor: false,
+        approvalNote: coupon ? `Free checkout via coupon ${coupon.code}` : '',
+        approvedBy: req.user._id,
+        approvedAt: new Date(),
+      });
+
+      await recordCouponRedemptionForOrder(order, pricingBreakdown);
+
+      const { enrollment, certificate, wasUpgrade } = await activateVerifiedEnrollmentAndNotify(
+        order,
+        course,
+        req.user._id,
+        false
+      );
+
+      return res.status(201).json({
+        success: true,
+        requiresApproval: false,
+        message: wasUpgrade
+          ? 'Upgraded to Verified Track for free!'
+          : 'Checkout completed! Verified Track unlocked.',
+        order,
+        enrollment,
+        certificate,
+        pricing: pricingBreakdown,
+      });
+    }
 
     let buyer = null;
     if (paymentMethod === 'wallet' && amount > 0) {
@@ -281,7 +408,7 @@ const checkout = async (req, res) => {
       await buyer.save();
     }
 
-    const { instructorEarnings, platformFee } = calculateRevenueSplit(amount);
+    const { instructorEarnings, platformFee } = pricingBreakdown.revenueSplit;
     const transactionId = `TXN-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
 
     const requiresApproval = amount > 0 && settings.requireAdminPaymentApproval;
@@ -292,6 +419,11 @@ const checkout = async (req, res) => {
       instructor: course.instructor,
       transactionId,
       amount,
+      originalAmount: pricingBreakdown.basePrice,
+      courseDiscountAmount: pricingBreakdown.courseSaleDiscount,
+      couponDiscountAmount: pricingBreakdown.couponDiscount,
+      couponId: coupon ? coupon._id : null,
+      couponCode: coupon ? coupon.code : '',
       instructorEarnings,
       platformFee,
       paymentMethod,
@@ -328,12 +460,14 @@ const checkout = async (req, res) => {
         requiresApproval: true,
         message: 'Payment sent to Admin account! Verified Track unlocks once Admin accepts.',
         order,
+        pricing: pricingBreakdown,
         walletBalance: buyer ? Number(buyer.walletBalance) : undefined,
       });
     }
 
     // Step 2: Immediately settle 90% from Admin Account -> Instructor Account, keeping 10%
     const transfer = await transferInstructorShareFromAdmin(order);
+    await recordCouponRedemptionForOrder(order, pricingBreakdown);
 
     const { enrollment, certificate, wasUpgrade } = await activateVerifiedEnrollmentAndNotify(
       order,
@@ -352,6 +486,7 @@ const checkout = async (req, res) => {
       enrollment,
       certificate,
       transfer,
+      pricing: pricingBreakdown,
       walletBalance: buyer ? Number(buyer.walletBalance) : undefined,
     });
   } catch (error) {
@@ -591,6 +726,7 @@ const decideOrderPayment = async (req, res) => {
 
     // Transfer 90% from Admin Account -> Instructor Account, retaining 10% platform earning
     const transfer = await transferInstructorShareFromAdmin(order);
+    await recordCouponRedemptionForOrder(order);
 
     const { enrollment, certificate } = await activateVerifiedEnrollmentAndNotify(
       order,
@@ -626,19 +762,20 @@ const initiateShurjoPay = async (req, res) => {
   try {
     const {
       courseId,
+      couponCode = '',
       customerPhone = '01700000000',
       customerAddress = 'Dhaka, Bangladesh',
       customerCity = 'Dhaka',
     } = req.body;
 
-    const valid = await validateCheckoutEligibility(req, res, courseId);
+    const valid = await validateCheckoutEligibility(req, res, courseId, couponCode);
     if (!valid) return;
-    const { course, amount, settings } = valid;
+    const { course, amount, pricingBreakdown, coupon, settings } = valid;
 
     if (amount <= 0) {
       return res.status(400).json({
         success: false,
-        message: 'Free courses do not require shurjoPay checkout; enroll directly.',
+        message: 'This course is free after discount/coupon; complete free checkout via /api/orders/checkout.',
       });
     }
 
@@ -649,7 +786,7 @@ const initiateShurjoPay = async (req, res) => {
       });
     }
 
-    const { instructorEarnings, platformFee } = calculateRevenueSplit(amount);
+    const { instructorEarnings, platformFee } = pricingBreakdown.revenueSplit;
     const transactionId = `SP-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
     order = await Order.create({
@@ -658,6 +795,11 @@ const initiateShurjoPay = async (req, res) => {
       instructor: course.instructor,
       transactionId,
       amount,
+      originalAmount: pricingBreakdown.basePrice,
+      courseDiscountAmount: pricingBreakdown.courseSaleDiscount,
+      couponDiscountAmount: pricingBreakdown.couponDiscount,
+      couponId: coupon ? coupon._id : null,
+      couponCode: coupon ? coupon.code : '',
       instructorEarnings,
       platformFee,
       paymentMethod: 'shurjopay',
@@ -859,6 +1001,7 @@ const verifyShurjoPay = async (req, res) => {
 
     // Step 2: Settle 90% to Instructor Account, keep 10% Admin earning
     const transfer = await transferInstructorShareFromAdmin(order);
+    await recordCouponRedemptionForOrder(order);
 
     const { enrollment, certificate, wasUpgrade } = await activateVerifiedEnrollmentAndNotify(
       order,

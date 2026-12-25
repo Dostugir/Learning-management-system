@@ -11,8 +11,17 @@ class CourseModel extends BaseModel {
     super('courses', {
       modelName: 'Course',
       jsonFields: ['learningOutcomes', 'skills'],
-      booleanFields: ['auditAvailable'],
-      numericFields: ['price', 'enrollmentCount', 'rating', 'durationWeeks', 'effortHours'],
+      booleanFields: ['auditAvailable', 'allowCoupons', 'allowPlatformCoupons'],
+      numericFields: [
+        'price',
+        'discountValue',
+        'earlyBirdLimit',
+        'minPriceFloor',
+        'enrollmentCount',
+        'rating',
+        'durationWeeks',
+        'effortHours',
+      ],
       relations: {
         instructor: 'User',
         approvedBy: 'User',

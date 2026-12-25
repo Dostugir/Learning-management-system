@@ -20,6 +20,8 @@ import LessonEditorModal from '../../components/course/LessonEditorModal';
 import VideoTranscriptPlayer from '../../components/player/VideoTranscriptPlayer';
 import LessonDocumentViewer from '../../components/course/LessonDocumentViewer';
 import QuestionBankModal from '../../components/assessment/QuestionBankModal';
+import CoursePricingCouponPanel from '../../components/instructor/CoursePricingCouponPanel';
+import { formatMoney } from '../../utils/pricing';
 import toast from 'react-hot-toast';
 import {
   HiOutlinePlus,
@@ -30,6 +32,7 @@ import {
   HiOutlinePlay,
   HiOutlineEye,
   HiOutlineClipboardCheck,
+  HiOutlineTag,
 } from 'react-icons/hi';
 
 const CATEGORIES = [
@@ -51,6 +54,7 @@ const EditCourse = () => {
   const [assessments, setAssessments] = useState([]);
   const [settings, setSettings] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [pricingPanelOpen, setPricingPanelOpen] = useState(false);
 
   // Course metadata modal state
   const [courseInfoModalOpen, setCourseInfoModalOpen] = useState(false);
@@ -442,7 +446,19 @@ const EditCourse = () => {
           </div>
           <h1 className="text-3xl font-black text-gray-900 mt-2">{course.title}</h1>
           <p className="text-xs text-gray-500 mt-1">
-            {course.category} • {course.level} • ${course.price || 0} • {course.modules?.length || 0} modules
+            {course.category} • {course.level} •{' '}
+            {course.pricing?.hasActiveSale ? (
+              <>
+                <span className="line-through text-gray-400">${course.price || 0}</span>{' '}
+                <span className="font-bold text-emerald-700">
+                  {formatMoney(course.pricing.effectivePrice)} (
+                  {course.pricing.saleLabel || `${course.pricing.savingsPercent}% OFF`})
+                </span>
+              </>
+            ) : (
+              `$${course.price || 0}`
+            )}{' '}
+            • {course.modules?.length || 0} modules
           </p>
         </div>
 
@@ -462,6 +478,19 @@ const EditCourse = () => {
           >
             <HiOutlinePencilAlt className="w-4 h-4" />
             <span>Edit Course Info</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPricingPanelOpen((p) => !p)}
+            className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl font-bold text-xs shadow-sm border transition ${
+              pricingPanelOpen
+                ? 'bg-amber-600 border-amber-600 text-white'
+                : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
+            }`}
+          >
+            <HiOutlineTag className="w-4 h-4" />
+            <span>Pricing &amp; Coupons</span>
           </button>
 
           <button
@@ -537,6 +566,15 @@ const EditCourse = () => {
             </button>
           )}
         </div>
+      )}
+
+      {/* Pricing, Flash Sale & Promotional Coupons Studio */}
+      {pricingPanelOpen && (
+        <CoursePricingCouponPanel
+          course={course}
+          isAdmin={isAdmin}
+          onCourseUpdated={(updated) => setCourse((prev) => ({ ...prev, ...updated }))}
+        />
       )}
 
       {/* Modules & Lessons List */}

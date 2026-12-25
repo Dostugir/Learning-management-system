@@ -12,11 +12,12 @@
  * - Verified Learner Reviews & Rating Breakdown
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
-import { useParams, Link, useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom';
 import API from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
 import { useNavigation } from '../../context/NavigationContext';
+import { computeCoursePricing, formatMoney, formatCountdown } from '../../utils/pricing';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import Modal from '../../components/common/Modal';
 import VideoTranscriptPlayer from '../../components/player/VideoTranscriptPlayer';
@@ -40,14 +41,25 @@ import {
   HiOutlineUsers,
   HiOutlineLockOpen,
   HiOutlinePencilAlt,
+  HiOutlineTag,
 } from 'react-icons/hi';
+
+const formatCouponSummary = (coupon) => {
+  if (!coupon) return '';
+  if (coupon.discountType === 'free') return '100% OFF';
+  if (coupon.discountType === 'percentage') return `${coupon.discountValue}% OFF`;
+  if (coupon.discountType === 'fixed') return `${formatMoney(coupon.discountValue)} OFF`;
+  return 'PROMO';
+};
 
 const CourseDetail = () => {
   const { id } = useParams();
+  const [searchParams] = useSearchParams();
   const { user, isAuthenticated, isStudent, isAdmin, refreshUser } = useAuth();
   const navigate = useNavigate();
   const { getRouteState, saveRouteState, updateCurrentLabel, purgePaymentHistory } = useNavigation();
 
+  const urlCouponCode = (searchParams.get('coupon') || '').trim().toUpperCase();
   const detailKey = `course_detail_${id}`;
   const cachedDetail = useMemo(() => getRouteState(detailKey), [detailKey, getRouteState]);
 
@@ -93,6 +105,42 @@ const CourseDetail = () => {
   const [settings, setSettings] = useState(() => cachedDetail?.settings || null);
   const [pendingOrder, setPendingOrder] = useState(() => cachedDetail?.pendingOrder || null);
 
+  // Public Offers & Coupon State
+  const [publicCoupons, setPublicCoupons] = useState(() => cachedDetail?.publicCoupons || []);
+  const [couponInput, setCouponInput] = useState(() => urlCouponCode || '');
+  const [appliedCoupon, setAppliedCoupon] = useState(null);
+  const [couponError, setCouponError] = useState('');
+  const [validatingCoupon, setValidatingCoupon] = useState(false);
+  const autoApplyKeyRef = useRef('');
+  const manuallyRemovedCouponRef = useRef(false);
+
+  const pricing = useMemo(() => computeCoursePricing(course), [course]);
+  const appliedBreakdown = appliedCoupon?.pricing || null;
+  const appliedCouponCode = appliedCoupon?.coupon?.code || '';
+  const basePrice = appliedBreakdown
+    ? Number(appliedBreakdown.basePrice ?? pricing.basePrice)
+    : pricing.basePrice;
+  const courseSaleDiscount = appliedBreakdown
+    ? Number(appliedBreakdown.courseSaleDiscount ?? pricing.saleDiscountAmount)
+    : pricing.saleDiscountAmount;
+  const couponDiscount = appliedBreakdown ? Number(appliedBreakdown.couponDiscount || 0) : 0;
+  const finalAmount = appliedBreakdown
+    ? Number(appliedBreakdown.finalAmount ?? pricing.effectivePrice)
+    : pricing.effectivePrice;
+  const activePrice = finalAmount;
+  const saleCountdown = useMemo(
+    () => (pricing.hasActiveSale ? formatCountdown(pricing.saleEndsAt) : ''),
+    [pricing.hasActiveSale, pricing.saleEndsAt]
+  );
+
+  useEffect(() => {
+    setAppliedCoupon(null);
+    setCouponInput(urlCouponCode || '');
+    setCouponError('');
+    autoApplyKeyRef.current = '';
+    manuallyRemovedCouponRef.current = false;
+  }, [id]);
+
   const loadReviews = async (courseId) => {
     try {
       const { data } = await API.get(`/reviews/course/${courseId}`);
@@ -120,7 +168,13 @@ const CourseDetail = () => {
           setSelectedTrack(courseObj.price > 0 ? 'verified' : 'verified');
         }
 
-        await loadReviews(courseObj._id);
+        const [, pubRes] = await Promise.all([
+          loadReviews(courseObj._id),
+          API.get(`/coupons/course/${courseObj._id}/public`).catch(() => ({
+            data: { coupons: [] },
+          })),
+        ]);
+        setPublicCoupons(Array.isArray(pubRes?.data?.coupons) ? pubRes.data.coupons : []);
 
         if (isAuthenticated && isStudent) {
           const [enrRes, ordRes] = await Promise.all([
@@ -179,6 +233,7 @@ const CourseDetail = () => {
       expandedModules: Array.from(expandedModules),
       bookmarked,
       pendingOrder,
+      publicCoupons,
     });
   }, [
     detailKey,
@@ -194,6 +249,121 @@ const CourseDetail = () => {
     expandedModules,
     bookmarked,
     pendingOrder,
+    publicCoupons,
+  ]);
+
+  const applyCouponCode = useCallback(
+    async (rawCode, { silent = false } = {}) => {
+      if (!course?._id) return false;
+      const normalized = String(rawCode || '').trim().toUpperCase();
+      if (!normalized) {
+        if (!silent) setCouponError('Please enter a coupon code.');
+        return false;
+      }
+      if (pricing.allowCoupons === false) {
+        const msg = 'Coupons are not enabled for this course.';
+        if (!silent) {
+          setCouponError(msg);
+          toast.error(msg);
+        }
+        return false;
+      }
+      if (!isAuthenticated) {
+        setCouponInput(normalized);
+        if (!silent) {
+          toast(`Sign in to apply promo code ${normalized}.`);
+          navigate('/login');
+        }
+        return false;
+      }
+
+      try {
+        setValidatingCoupon(true);
+        setCouponError('');
+        const { data } = await API.post('/coupons/validate', {
+          courseId: course._id,
+          code: normalized,
+        });
+        if (!data?.valid || !data?.coupon || !data?.pricing) {
+          const msg = data?.message || 'Invalid or expired coupon code.';
+          if (!silent) {
+            setCouponError(msg);
+            toast.error(msg);
+          }
+          return false;
+        }
+        manuallyRemovedCouponRef.current = false;
+        setAppliedCoupon({ coupon: data.coupon, pricing: data.pricing });
+        setCouponInput(data.coupon.code || normalized);
+        if (!silent) {
+          toast.success(data.message || `Coupon ${data.coupon.code} applied!`);
+        }
+        return true;
+      } catch (err) {
+        const msg = err.response?.data?.message || 'Could not validate coupon code.';
+        if (!silent) {
+          setCouponError(msg);
+          toast.error(msg);
+        }
+        return false;
+      } finally {
+        setValidatingCoupon(false);
+      }
+    },
+    [course?._id, pricing.allowCoupons, isAuthenticated, navigate]
+  );
+
+  const handleRemoveCoupon = () => {
+    manuallyRemovedCouponRef.current = true;
+    setAppliedCoupon(null);
+    setCouponInput('');
+    setCouponError('');
+  };
+
+  const handleOfferBadgeClick = (coupon) => {
+    if (!coupon?.code) return;
+    if (appliedCouponCode === coupon.code) {
+      handleRemoveCoupon();
+      return;
+    }
+    if (!isAuthenticated) {
+      setCouponInput(coupon.code);
+      toast(`Promo ${coupon.code} pre-filled. Sign in to apply it at checkout.`);
+      return;
+    }
+    applyCouponCode(coupon.code);
+  };
+
+  useEffect(() => {
+    if (!course?._id || pricing.basePrice <= 0 || pricing.allowCoupons === false) return;
+    if (manuallyRemovedCouponRef.current) return;
+
+    const autoCandidate = publicCoupons.find((c) => c.autoApply);
+    const targetCode = urlCouponCode || autoCandidate?.code || '';
+    if (!targetCode) return;
+
+    if (!isAuthenticated) {
+      if (urlCouponCode && !couponInput) {
+        setCouponInput(urlCouponCode);
+      }
+      return;
+    }
+
+    const attemptKey = `${course._id}:${targetCode}:auth`;
+    if (autoApplyKeyRef.current === attemptKey || appliedCoupon) return;
+    autoApplyKeyRef.current = attemptKey;
+
+    applyCouponCode(targetCode, { silent: !urlCouponCode });
+  }, [
+    course?._id,
+    pricing.basePrice,
+    pricing.allowCoupons,
+    publicCoupons,
+    urlCouponCode,
+    isAuthenticated,
+    appliedCoupon,
+    couponInput,
+    applyCouponCode,
   ]);
 
   const handleToggleBookmark = async () => {
@@ -223,7 +393,7 @@ const CourseDetail = () => {
       return;
     }
 
-    if (course.price > 0 && chosenTrack === 'verified') {
+    if (pricing.basePrice > 0 && chosenTrack === 'verified') {
       setCheckoutModalOpen(true);
       return;
     }
@@ -247,9 +417,10 @@ const CourseDetail = () => {
     e.preventDefault();
     try {
       setProcessingPayment(true);
-      if (paymentMethod === 'shurjopay') {
+      if (finalAmount > 0 && paymentMethod === 'shurjopay') {
         const { data } = await API.post('/orders/shurjopay/initiate', {
           courseId: course._id,
+          couponCode: appliedCouponCode || undefined,
           customerPhone: mobileNumber,
           customerAddress,
           customerCity,
@@ -264,7 +435,8 @@ const CourseDetail = () => {
 
       const { data } = await API.post('/orders/checkout', {
         courseId: course._id,
-        paymentMethod,
+        paymentMethod: finalAmount === 0 ? 'free' : paymentMethod,
+        couponCode: appliedCouponCode || undefined,
       });
       setCheckoutModalOpen(false);
       purgePaymentHistory();
@@ -343,7 +515,7 @@ const CourseDetail = () => {
   }
 
   const isEnrolled = Boolean(enrollment && enrollment.status !== 'dropped');
-  const isAuditOnly = enrollment?.trackType === 'audit' && Number(course.price) > 0;
+  const isAuditOnly = enrollment?.trackType === 'audit' && pricing.basePrice > 0;
   const isCourseOwner = Boolean(
     user &&
       course &&
@@ -427,7 +599,7 @@ const CourseDetail = () => {
             )}
 
             {/* Track Choice (when not enrolled yet & paid course) */}
-            {!isEnrolled && Number(course.price) > 0 && course.auditAvailable !== false && (
+            {!isEnrolled && pricing.basePrice > 0 && course.auditAvailable !== false && (
               <div className="grid grid-cols-2 gap-2 p-1 bg-surface-canvas rounded-xl border border-surface-border mb-4">
                 <button
                   type="button"
@@ -438,7 +610,7 @@ const CourseDetail = () => {
                       : 'text-dark-600 hover:text-dark-900'
                   }`}
                 >
-                  Verified Track (${course.price})
+                  Verified Track ({activePrice === 0 ? 'Free' : formatMoney(activePrice)})
                 </button>
                 <button
                   type="button"
@@ -456,18 +628,78 @@ const CourseDetail = () => {
 
             {/* Price & Track Summary */}
             <div className="mb-4">
-              <div className="flex items-baseline justify-between">
-                <span className="font-mono text-3xl font-extrabold text-dark-900">
-                  {Number(course.price) === 0 || selectedTrack === 'audit' ? 'Free' : `$${course.price}`}
-                </span>
-                <span className="text-[11px] font-bold px-2.5 py-1 rounded bg-gold-50 text-gold-700 border border-gold-200">
-                  {Number(course.price) === 0
+              <div className="flex items-baseline justify-between gap-2">
+                <div className="flex items-baseline gap-2 flex-wrap">
+                  <span className="font-mono text-3xl font-extrabold text-dark-900">
+                    {pricing.basePrice === 0 || selectedTrack === 'audit'
+                      ? 'Free'
+                      : activePrice === 0
+                      ? 'Free'
+                      : formatMoney(activePrice)}
+                  </span>
+                  {selectedTrack === 'verified' &&
+                    pricing.basePrice > 0 &&
+                    (pricing.hasActiveSale || couponDiscount > 0) && (
+                      <span className="font-mono text-sm line-through text-dark-400">
+                        {formatMoney(pricing.basePrice)}
+                      </span>
+                    )}
+                </div>
+                <span className="text-[11px] font-bold px-2.5 py-1 rounded bg-gold-50 text-gold-700 border border-gold-200 flex-shrink-0">
+                  {pricing.basePrice === 0
                     ? 'Full Access + Certificate'
                     : selectedTrack === 'audit'
                     ? 'Open Audit Access'
                     : 'Verified Certificate Track'}
                 </span>
               </div>
+
+              {selectedTrack === 'verified' &&
+                pricing.basePrice > 0 &&
+                (pricing.hasActiveSale || appliedCoupon) && (
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    {pricing.hasActiveSale && (
+                      <>
+                        <span className="px-2 py-0.5 rounded bg-accent-50 text-accent-700 border border-accent-200 text-[11px] font-extrabold">
+                          {pricing.savingsPercent}% OFF
+                        </span>
+                        {pricing.saleLabel &&
+                          pricing.saleLabel !== `${pricing.savingsPercent}% OFF` && (
+                            <span className="px-2 py-0.5 rounded bg-primary-50 text-primary-700 border border-primary-200 text-[11px] font-bold">
+                              {pricing.saleLabel}
+                            </span>
+                          )}
+                        {saleCountdown && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-semibold">
+                            <HiOutlineClock className="w-3 h-3" />
+                            {saleCountdown}
+                          </span>
+                        )}
+                        {pricing.earlyBirdRemaining !== null &&
+                          pricing.earlyBirdRemaining > 0 && (
+                            <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-bold">
+                              Only {pricing.earlyBirdRemaining} early-bird spots left!
+                            </span>
+                          )}
+                      </>
+                    )}
+                    {appliedCoupon && (
+                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-bold">
+                        <HiOutlineTag className="w-3 h-3" />
+                        <span>
+                          {appliedCouponCode} (-{formatMoney(couponDiscount)})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleRemoveCoupon}
+                          className="underline hover:text-emerald-950 ml-0.5"
+                        >
+                          Clear
+                        </button>
+                      </span>
+                    )}
+                  </div>
+                )}
 
               <ul className="mt-3 space-y-1.5 text-xs text-dark-600">
                 <li className="flex items-center gap-2">
@@ -479,7 +711,7 @@ const CourseDetail = () => {
                   <span>Inline Gemini AI Tutor &amp; Study Notes</span>
                 </li>
                 <li className="flex items-center gap-2">
-                  {selectedTrack === 'audit' && Number(course.price) > 0 ? (
+                  {selectedTrack === 'audit' && pricing.basePrice > 0 ? (
                     <>
                       <HiOutlineLockOpen className="w-4 h-4 text-dark-400 flex-shrink-0" />
                       <span className="text-dark-400">
@@ -497,6 +729,56 @@ const CourseDetail = () => {
                 </li>
               </ul>
             </div>
+
+            {(!isEnrolled || isAuditOnly) &&
+              publicCoupons.length > 0 &&
+              pricing.basePrice > 0 &&
+              pricing.allowCoupons !== false && (
+                <div className="mb-4 p-3 rounded-xl bg-surface-canvas border border-surface-border space-y-2">
+                  <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-dark-600">
+                    <span className="inline-flex items-center gap-1.5">
+                      <HiOutlineTag className="w-3.5 h-3.5 text-primary-600" />
+                      Available Promos
+                    </span>
+                    {appliedCoupon && (
+                      <button
+                        type="button"
+                        onClick={handleRemoveCoupon}
+                        className="text-[11px] font-semibold text-rose-600 hover:underline normal-case"
+                      >
+                        Clear {appliedCouponCode}
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {publicCoupons.map((c) => {
+                      const isApplied = appliedCouponCode === c.code;
+                      return (
+                        <button
+                          key={c._id || c.code}
+                          type="button"
+                          onClick={() => handleOfferBadgeClick(c)}
+                          disabled={validatingCoupon}
+                          title={c.description || c.title || c.code}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition ${
+                            isApplied
+                              ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                              : 'bg-white border-primary-200 text-primary-800 hover:bg-primary-50'
+                          }`}
+                        >
+                          <span className="font-mono">{c.code}</span>
+                          <span className="text-dark-400">•</span>
+                          <span>
+                            {isApplied
+                              ? 'Applied ✓'
+                              : `${formatCouponSummary(c)} • Click to apply`}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
             {canManageOrPreview ? (
               <div className="space-y-2.5">
@@ -536,7 +818,8 @@ const CourseDetail = () => {
                     onClick={() => setCheckoutModalOpen(true)}
                     className="w-full py-2.5 rounded-xl bg-accent-600 hover:bg-accent-700 text-white font-bold text-xs text-center transition"
                   >
-                    Upgrade to Verified Certificate (${course.price})
+                    Upgrade to Verified Certificate (
+                    {activePrice === 0 ? 'Free' : formatMoney(activePrice)})
                   </button>
                 )}
 
@@ -564,11 +847,11 @@ const CourseDetail = () => {
               >
                 {enrolling
                   ? 'Enrolling...'
-                  : Number(course.price) === 0
+                  : pricing.basePrice === 0
                   ? 'Enroll Free Now'
                   : selectedTrack === 'audit'
                   ? 'Start Free Audit Track'
-                  : `Enroll Verified — $${course.price}`}
+                  : `Enroll Verified — ${activePrice === 0 ? 'Free' : formatMoney(activePrice)}`}
               </button>
             )}
 
@@ -1066,7 +1349,7 @@ const CourseDetail = () => {
                 onClick={() => {
                   setPreviewLesson(null);
                   handleEnrollAction(
-                    course.price > 0 && course.auditAvailable !== false ? 'audit' : 'verified'
+                    pricing.basePrice > 0 && course.auditAvailable !== false ? 'audit' : 'verified'
                   );
                 }}
                 className="btn-accent w-full text-xs"
@@ -1086,174 +1369,337 @@ const CourseDetail = () => {
       >
         <form onSubmit={handleCompletePayment} className="space-y-4">
           <div className="p-4 bg-surface-canvas rounded-xl border border-surface-border">
-            <div className="flex justify-between items-center text-sm font-bold text-dark-900">
+            <div className="flex justify-between items-center gap-3 text-sm font-bold text-dark-900">
               <span>{course.title}</span>
-              <span className="text-lg font-mono text-primary-700 font-extrabold">
-                ${course.price}
-              </span>
+              <div className="text-right flex-shrink-0">
+                {(courseSaleDiscount > 0 || couponDiscount > 0) && (
+                  <span className="text-xs font-mono line-through text-dark-400 mr-2">
+                    {formatMoney(basePrice)}
+                  </span>
+                )}
+                <span className="text-lg font-mono text-primary-700 font-extrabold">
+                  {finalAmount === 0 ? 'Free' : formatMoney(finalAmount)}
+                </span>
+              </div>
             </div>
             <p className="text-xs text-dark-500 mt-1">
               Unlocks graded assessments, AI rubric evaluation, and a cryptographically verifiable credential.
             </p>
           </div>
 
-          {settings && !settings.allowPaymentReceive && (
+          {/* Coupon Code Input & Public Promo Chips */}
+          <div className="p-3.5 rounded-xl bg-white border border-surface-border space-y-2.5">
+            <label className="flex items-center gap-1.5 text-xs font-bold text-dark-700 uppercase">
+              <HiOutlineTag className="w-3.5 h-3.5 text-primary-600" />
+              <span>Promo / Coupon Code</span>
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={couponInput}
+                onChange={(e) => {
+                  setCouponInput(e.target.value.toUpperCase());
+                  if (couponError) setCouponError('');
+                }}
+                disabled={pricing.allowCoupons === false || validatingCoupon}
+                placeholder={
+                  pricing.allowCoupons === false
+                    ? 'Coupons disabled for this course'
+                    : 'Enter promo code'
+                }
+                className="flex-1 px-3 py-2 border border-surface-border rounded-lg text-sm font-mono uppercase outline-none focus:border-primary-600 disabled:bg-surface-canvas disabled:text-dark-400"
+              />
+              {appliedCoupon && couponInput.trim().toUpperCase() === appliedCouponCode ? (
+                <button
+                  type="button"
+                  onClick={handleRemoveCoupon}
+                  className="px-4 py-2 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold transition"
+                >
+                  Remove
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => applyCouponCode(couponInput)}
+                  disabled={
+                    pricing.allowCoupons === false || validatingCoupon || !couponInput.trim()
+                  }
+                  className="px-4 py-2 rounded-lg bg-primary-900 hover:bg-primary-800 text-white text-xs font-bold transition disabled:opacity-50"
+                >
+                  {validatingCoupon ? 'Checking...' : 'Apply'}
+                </button>
+              )}
+            </div>
+
+            {appliedCoupon && (
+              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+                <span className="inline-flex items-center gap-1.5">
+                  <HiOutlineCheckCircle className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+                  <span>
+                    <strong className="font-mono">{appliedCouponCode}</strong> applied — saving{' '}
+                    {formatMoney(couponDiscount)}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={handleRemoveCoupon}
+                  className="text-emerald-900 underline font-bold hover:text-emerald-950"
+                >
+                  Remove
+                </button>
+              </div>
+            )}
+
+            {couponError && (
+              <p className="text-xs font-semibold text-rose-600">{couponError}</p>
+            )}
+
+            {pricing.allowCoupons === false && (
+              <p className="text-[11px] text-dark-500">
+                Promotional coupons are not enabled for this course.
+              </p>
+            )}
+
+            {publicCoupons.length > 0 && pricing.allowCoupons !== false && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                <span className="text-[11px] font-semibold text-dark-500">Available:</span>
+                {publicCoupons.map((c) => {
+                  const isApplied = appliedCouponCode === c.code;
+                  return (
+                    <button
+                      key={c._id || c.code}
+                      type="button"
+                      onClick={() => handleOfferBadgeClick(c)}
+                      disabled={validatingCoupon}
+                      title={c.description || c.title || c.code}
+                      className={`px-2 py-0.5 rounded-md border text-[11px] font-bold transition ${
+                        isApplied
+                          ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                          : 'bg-surface-canvas border-surface-border text-primary-800 hover:border-primary-300 hover:bg-primary-50'
+                      }`}
+                    >
+                      <span className="font-mono">{c.code}</span> ({formatCouponSummary(c)})
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Itemized Order Breakdown */}
+          <div className="p-3.5 rounded-xl bg-surface-canvas border border-surface-border space-y-2 text-xs">
+            <p className="font-bold uppercase tracking-wider text-dark-500 text-[11px]">
+              Order Breakdown
+            </p>
+            <div className="flex justify-between text-dark-700">
+              <span>Regular Course Price</span>
+              <span className="font-mono font-semibold">{formatMoney(basePrice)}</span>
+            </div>
+            {courseSaleDiscount > 0 && (
+              <div className="flex justify-between text-emerald-700">
+                <span>
+                  Course Sale Discount
+                  {pricing.saleLabel ? ` (${pricing.saleLabel})` : ''}
+                </span>
+                <span className="font-mono font-semibold">
+                  -{formatMoney(courseSaleDiscount)}
+                </span>
+              </div>
+            )}
+            {couponDiscount > 0 && (
+              <div className="flex justify-between text-emerald-700">
+                <span>
+                  Coupon Discount (<span className="font-mono font-bold">{appliedCouponCode}</span>)
+                </span>
+                <span className="font-mono font-semibold">-{formatMoney(couponDiscount)}</span>
+              </div>
+            )}
+            <div className="pt-2 border-t border-surface-border flex justify-between items-center text-sm font-extrabold text-dark-900">
+              <span>Total Due</span>
+              <span className="font-mono text-primary-700">
+                {finalAmount === 0 ? 'Free ($0.00)' : formatMoney(finalAmount)}
+              </span>
+            </div>
+          </div>
+
+          {finalAmount > 0 && settings && !settings.allowPaymentReceive && (
             <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold">
               Course payment receiving is currently turned OFF by the Admin.
             </div>
           )}
 
-          {settings?.requireAdminPaymentApproval && settings?.allowPaymentReceive && (
-            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
-              <strong>Admin Payment Acceptance Active:</strong> Your payment will enter Pending status until accepted by Admin, then Verified Track unlocks automatically.
-            </div>
-          )}
+          {finalAmount > 0 &&
+            settings?.requireAdminPaymentApproval &&
+            settings?.allowPaymentReceive && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+                <strong>Admin Payment Acceptance Active:</strong> Your payment will enter Pending
+                status until accepted by Admin, then Verified Track unlocks automatically.
+              </div>
+            )}
 
-          <div>
-            <label className="block text-xs font-bold text-dark-700 uppercase mb-2">
-              Select Payment Method
-            </label>
-            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-              {[
-                { id: 'card', name: 'Card' },
-                { id: 'bkash', name: 'bKash' },
-                { id: 'nagad', name: 'Nagad' },
-                { id: 'stripe', name: 'Stripe' },
-                ...(settings?.shurjopayEnabled !== false
-                  ? [{ id: 'shurjopay', name: 'shurjoPay' }]
-                  : []),
-                { id: 'wallet', name: 'Wallet' },
-              ].map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setPaymentMethod(m.id)}
-                  className={`py-2 px-1 text-xs font-bold rounded-lg border transition ${
-                    paymentMethod === m.id
-                      ? m.id === 'shurjopay'
-                        ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
-                        : 'border-primary-600 bg-primary-50 text-primary-700'
-                      : 'border-surface-border text-dark-600 hover:bg-surface-canvas'
-                  }`}
-                >
-                  {m.name}
-                </button>
-              ))}
+          {finalAmount === 0 ? (
+            <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 space-y-1">
+              <div className="flex items-center gap-2 font-bold text-sm">
+                <HiOutlineCheckCircle className="w-5 h-5 text-emerald-600 flex-shrink-0" />
+                <span>
+                  {appliedCouponCode
+                    ? '100% Covered by Coupon — Free Verified Enrollment'
+                    : '100% Discount Applied — Free Verified Enrollment'}
+                </span>
+              </div>
+              <p className="text-xs text-emerald-800 pl-7">
+                No payment details required. Confirm below to unlock the Verified Certificate Track immediately.
+              </p>
             </div>
-          </div>
-
-          {paymentMethod === 'shurjopay' ? (
-            <div className="space-y-3">
-              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-extrabold text-emerald-900">
-                    shurjoPay Hosted Checkout (bKash, Nagad, Cards, NetBanking)
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-white border border-emerald-300 text-[10px] font-bold uppercase text-emerald-800">
-                    {settings?.shurjopayMode === 'production' ? 'Live' : 'Sandbox'}
-                  </span>
+          ) : (
+            <>
+              <div>
+                <label className="block text-xs font-bold text-dark-700 uppercase mb-2">
+                  Select Payment Method
+                </label>
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                  {[
+                    { id: 'card', name: 'Card' },
+                    { id: 'bkash', name: 'bKash' },
+                    { id: 'nagad', name: 'Nagad' },
+                    { id: 'stripe', name: 'Stripe' },
+                    ...(settings?.shurjopayEnabled !== false
+                      ? [{ id: 'shurjopay', name: 'shurjoPay' }]
+                      : []),
+                    { id: 'wallet', name: 'Wallet' },
+                  ].map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setPaymentMethod(m.id)}
+                      className={`py-2 px-1 text-xs font-bold rounded-lg border transition ${
+                        paymentMethod === m.id
+                          ? m.id === 'shurjopay'
+                            ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                            : 'border-primary-600 bg-primary-50 text-primary-700'
+                          : 'border-surface-border text-dark-600 hover:bg-surface-canvas'
+                      }`}
+                    >
+                      {m.name}
+                    </button>
+                  ))}
                 </div>
-                <div className="flex items-center justify-between font-bold text-emerald-950 pt-1">
-                  <span>Gateway Charge</span>
-                  <span className="font-mono text-sm">
-                    {settings?.shurjopayCurrency === 'USD'
-                      ? `$${Number(course.price || 0).toFixed(2)} USD`
-                      : `৳${Math.max(
-                          1,
-                          Math.round(
-                            Number(course.price || 0) *
-                              Number(settings?.shurjopayExchangeRate || 120) *
-                              100
-                          ) / 100
-                        ).toLocaleString()} BDT`}
-                  </span>
-                </div>
-                {settings?.shurjopayCurrency !== 'USD' && (
-                  <p className="text-[11px] text-emerald-800/80">
-                    Converted at 1 USD = {settings?.shurjopayExchangeRate || 120} BDT • Redirects
-                    securely to shurjoPay &amp; verifies automatically on return.
-                  </p>
-                )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {paymentMethod === 'shurjopay' ? (
+                <div className="space-y-3">
+                  <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-extrabold text-emerald-900">
+                        shurjoPay Hosted Checkout (bKash, Nagad, Cards, NetBanking)
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-white border border-emerald-300 text-[10px] font-bold uppercase text-emerald-800">
+                        {settings?.shurjopayMode === 'production' ? 'Live' : 'Sandbox'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between font-bold text-emerald-950 pt-1">
+                      <span>Gateway Charge</span>
+                      <span className="font-mono text-sm">
+                        {settings?.shurjopayCurrency === 'USD'
+                          ? `${formatMoney(finalAmount)} USD`
+                          : `৳${Math.max(
+                              1,
+                              Math.round(
+                                finalAmount *
+                                  Number(settings?.shurjopayExchangeRate || 120) *
+                                  100
+                              ) / 100
+                            ).toLocaleString()} BDT`}
+                      </span>
+                    </div>
+                    {settings?.shurjopayCurrency !== 'USD' && (
+                      <p className="text-[11px] text-emerald-800/80">
+                        Converted at 1 USD = {settings?.shurjopayExchangeRate || 120} BDT • Redirects
+                        securely to shurjoPay &amp; verifies automatically on return.
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-dark-700 mb-1">
+                        Mobile Phone
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={mobileNumber}
+                        onChange={(e) => setMobileNumber(e.target.value)}
+                        placeholder="017XXXXXXXX"
+                        className="w-full px-3 py-2 border border-surface-border rounded-lg text-sm outline-none font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-dark-700 mb-1">
+                        City
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={customerCity}
+                        onChange={(e) => setCustomerCity(e.target.value)}
+                        placeholder="Dhaka"
+                        className="w-full px-3 py-2 border border-surface-border rounded-lg text-sm outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-dark-700 mb-1">
+                      Billing Address
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={customerAddress}
+                      onChange={(e) => setCustomerAddress(e.target.value)}
+                      placeholder="House/Road, Area, Dhaka"
+                      className="w-full px-3 py-2 border border-surface-border rounded-lg text-sm outline-none"
+                    />
+                  </div>
+                </div>
+              ) : paymentMethod === 'wallet' ? (
+                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs space-y-1">
+                  <div className="flex justify-between font-bold text-emerald-900">
+                    <span>Available Wallet Balance</span>
+                    <span className="font-mono">${Number(user?.walletBalance || 0).toFixed(2)}</span>
+                  </div>
+                  {Number(user?.walletBalance || 0) < finalAmount && (
+                    <p className="text-rose-700 font-semibold">
+                      Insufficient wallet balance for this course ({formatMoney(finalAmount)} needed).
+                    </p>
+                  )}
+                </div>
+              ) : paymentMethod === 'card' || paymentMethod === 'stripe' ? (
                 <div>
                   <label className="block text-xs font-semibold text-dark-700 mb-1">
-                    Mobile Phone
+                    Card Number (Demo Simulation)
                   </label>
                   <input
                     type="text"
-                    required
-                    value={mobileNumber}
-                    onChange={(e) => setMobileNumber(e.target.value)}
-                    placeholder="017XXXXXXXX"
+                    value={cardNumber}
+                    onChange={(e) => setCardNumber(e.target.value)}
                     className="w-full px-3 py-2 border border-surface-border rounded-lg text-sm outline-none font-mono"
                   />
                 </div>
+              ) : (
                 <div>
                   <label className="block text-xs font-semibold text-dark-700 mb-1">
-                    City
+                    {paymentMethod.toUpperCase()} Wallet Number
                   </label>
                   <input
                     type="text"
-                    required
-                    value={customerCity}
-                    onChange={(e) => setCustomerCity(e.target.value)}
-                    placeholder="Dhaka"
-                    className="w-full px-3 py-2 border border-surface-border rounded-lg text-sm outline-none"
+                    value={mobileNumber}
+                    onChange={(e) => setMobileNumber(e.target.value)}
+                    className="w-full px-3 py-2 border border-surface-border rounded-lg text-sm outline-none font-mono"
                   />
                 </div>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-dark-700 mb-1">
-                  Billing Address
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={customerAddress}
-                  onChange={(e) => setCustomerAddress(e.target.value)}
-                  placeholder="House/Road, Area, Dhaka"
-                  className="w-full px-3 py-2 border border-surface-border rounded-lg text-sm outline-none"
-                />
-              </div>
-            </div>
-          ) : paymentMethod === 'wallet' ? (
-            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs space-y-1">
-              <div className="flex justify-between font-bold text-emerald-900">
-                <span>Available Wallet Balance</span>
-                <span className="font-mono">${Number(user?.walletBalance || 0).toFixed(2)}</span>
-              </div>
-              {Number(user?.walletBalance || 0) < Number(course.price || 0) && (
-                <p className="text-rose-700 font-semibold">
-                  Insufficient wallet balance for this course (${Number(course.price || 0).toFixed(2)} needed).
-                </p>
               )}
-            </div>
-          ) : paymentMethod === 'card' || paymentMethod === 'stripe' ? (
-            <div>
-              <label className="block text-xs font-semibold text-dark-700 mb-1">
-                Card Number (Demo Simulation)
-              </label>
-              <input
-                type="text"
-                value={cardNumber}
-                onChange={(e) => setCardNumber(e.target.value)}
-                className="w-full px-3 py-2 border border-surface-border rounded-lg text-sm outline-none font-mono"
-              />
-            </div>
-          ) : (
-            <div>
-              <label className="block text-xs font-semibold text-dark-700 mb-1">
-                {paymentMethod.toUpperCase()} Wallet Number
-              </label>
-              <input
-                type="text"
-                value={mobileNumber}
-                onChange={(e) => setMobileNumber(e.target.value)}
-                className="w-full px-3 py-2 border border-surface-border rounded-lg text-sm outline-none font-mono"
-              />
-            </div>
+            </>
           )}
 
           <p className="text-[11px] text-dark-500 leading-relaxed">
@@ -1267,33 +1713,38 @@ const CourseDetail = () => {
             type="submit"
             disabled={
               processingPayment ||
-              (settings && !settings.allowPaymentReceive) ||
-              (paymentMethod === 'shurjopay' && settings?.shurjopayEnabled === false) ||
-              (paymentMethod === 'wallet' &&
-                Number(user?.walletBalance || 0) < Number(course.price || 0))
+              (finalAmount > 0 && settings && !settings.allowPaymentReceive) ||
+              (finalAmount > 0 &&
+                paymentMethod === 'shurjopay' &&
+                settings?.shurjopayEnabled === false) ||
+              (finalAmount > 0 &&
+                paymentMethod === 'wallet' &&
+                Number(user?.walletBalance || 0) < finalAmount)
             }
             className="btn-accent w-full py-3 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {processingPayment
-              ? paymentMethod === 'shurjopay'
+              ? finalAmount > 0 && paymentMethod === 'shurjopay'
                 ? 'Connecting to shurjoPay Gateway...'
                 : 'Processing Transaction...'
+              : finalAmount === 0
+              ? 'Complete Free Verified Enrollment →'
               : paymentMethod === 'shurjopay'
               ? `Pay with shurjoPay (${
                   settings?.shurjopayCurrency === 'USD'
-                    ? `$${course.price}`
+                    ? formatMoney(finalAmount)
                     : `৳${Math.max(
                         1,
                         Math.round(
-                          Number(course.price || 0) *
+                          finalAmount *
                             Number(settings?.shurjopayExchangeRate || 120) *
                             100
                         ) / 100
                       ).toLocaleString()} BDT`
                 }) →`
               : settings?.requireAdminPaymentApproval
-              ? `Submit Payment ($${course.price}) →`
-              : `Complete Checkout ($${course.price}) →`}
+              ? `Submit Payment (${formatMoney(finalAmount)}) →`
+              : `Complete Checkout (${formatMoney(finalAmount)}) →`}
           </button>
         </form>
       </Modal>

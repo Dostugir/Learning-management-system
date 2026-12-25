@@ -739,6 +739,64 @@ const tableSchemas = [
     createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
     updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  // ───────────────────────── 37. COUPONS (Admin System-Wide & Instructor Course Coupons) ─────────────────────────
+  `CREATE TABLE IF NOT EXISTS coupons (
+    _id VARCHAR(36) PRIMARY KEY,
+    code VARCHAR(64) NOT NULL UNIQUE,
+    title VARCHAR(180) DEFAULT '',
+    description TEXT,
+    scope ENUM('global', 'category', 'course') DEFAULT 'course',
+    course VARCHAR(36) NULL,
+    category VARCHAR(100) DEFAULT '',
+    createdBy VARCHAR(36) NOT NULL,
+    creatorRole ENUM('admin', 'instructor') DEFAULT 'instructor',
+    discountType ENUM('percentage', 'fixed', 'free') DEFAULT 'percentage',
+    discountValue DECIMAL(10,2) DEFAULT 0.00,
+    maxDiscountAmount DECIMAL(10,2) DEFAULT 0.00,
+    minOrderAmount DECIMAL(10,2) DEFAULT 0.00,
+    stackableWithSale TINYINT(1) DEFAULT 0,
+    maxUses INT DEFAULT 0,
+    maxUsesPerUser INT DEFAULT 1,
+    usedCount INT DEFAULT 0,
+    totalDiscountGiven DECIMAL(10,2) DEFAULT 0.00,
+    firstTimeBuyersOnly TINYINT(1) DEFAULT 0,
+    autoApply TINYINT(1) DEFAULT 0,
+    isPublic TINYINT(1) DEFAULT 0,
+    isActive TINYINT(1) DEFAULT 1,
+    startsAt DATETIME NULL,
+    expiresAt DATETIME NULL,
+    createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_coupon_code (code),
+    INDEX idx_coupon_scope (scope, isActive),
+    INDEX idx_coupon_course (course),
+    INDEX idx_coupon_creator (createdBy),
+    CONSTRAINT fk_coupon_course FOREIGN KEY (course) REFERENCES courses(_id) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT fk_coupon_creator FOREIGN KEY (createdBy) REFERENCES users(_id) ON DELETE CASCADE ON UPDATE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  // ───────────────────────── 38. COUPON_REDEMPTIONS (Audit & Per-User Usage Caps) ─────────────────────────
+  `CREATE TABLE IF NOT EXISTS coupon_redemptions (
+    _id VARCHAR(36) PRIMARY KEY,
+    coupon VARCHAR(36) NOT NULL,
+    \`user\` VARCHAR(36) NOT NULL,
+    course VARCHAR(36) NOT NULL,
+    \`order\` VARCHAR(36) NULL,
+    couponCode VARCHAR(64) DEFAULT '',
+    originalAmount DECIMAL(10,2) DEFAULT 0.00,
+    discountAmount DECIMAL(10,2) DEFAULT 0.00,
+    finalAmount DECIMAL(10,2) DEFAULT 0.00,
+    redeemedAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+    createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_redemption_coupon_user (coupon, \`user\`),
+    INDEX idx_redemption_order (\`order\`),
+    CONSTRAINT fk_redemption_coupon FOREIGN KEY (coupon) REFERENCES coupons(_id) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT fk_redemption_user FOREIGN KEY (\`user\`) REFERENCES users(_id) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT fk_redemption_course FOREIGN KEY (course) REFERENCES courses(_id) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT fk_redemption_order FOREIGN KEY (\`order\`) REFERENCES orders(_id) ON DELETE SET NULL ON UPDATE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
 ];
 
 const columnPatches = [
@@ -812,6 +870,27 @@ const columnPatches = [
   { table: 'enrollments', column: 'trackType', sql: 'ALTER TABLE `enrollments` ADD COLUMN `trackType` VARCHAR(30) DEFAULT "verified";' },
   { table: 'enrollments', column: 'weeklyGoalLessons', sql: 'ALTER TABLE `enrollments` ADD COLUMN `weeklyGoalLessons` INT DEFAULT 3;' },
   { table: 'enrollments', column: 'lastAccessedLesson', sql: 'ALTER TABLE `enrollments` ADD COLUMN `lastAccessedLesson` VARCHAR(36) NULL;' },
+
+  // Course Pricing & Scheduled / Early-Bird Discounts
+  { table: 'courses', column: 'discountType', sql: "ALTER TABLE `courses` ADD COLUMN `discountType` ENUM('none', 'percentage', 'fixed') DEFAULT 'none';" },
+  { table: 'courses', column: 'discountValue', sql: 'ALTER TABLE `courses` ADD COLUMN `discountValue` DECIMAL(10,2) DEFAULT 0.00;' },
+  { table: 'courses', column: 'discountLabel', sql: "ALTER TABLE `courses` ADD COLUMN `discountLabel` VARCHAR(120) DEFAULT '';" },
+  { table: 'courses', column: 'discountStartsAt', sql: 'ALTER TABLE `courses` ADD COLUMN `discountStartsAt` DATETIME NULL;' },
+  { table: 'courses', column: 'discountEndsAt', sql: 'ALTER TABLE `courses` ADD COLUMN `discountEndsAt` DATETIME NULL;' },
+  { table: 'courses', column: 'earlyBirdLimit', sql: 'ALTER TABLE `courses` ADD COLUMN `earlyBirdLimit` INT DEFAULT 0;' },
+  { table: 'courses', column: 'minPriceFloor', sql: 'ALTER TABLE `courses` ADD COLUMN `minPriceFloor` DECIMAL(10,2) DEFAULT 0.00;' },
+  { table: 'courses', column: 'allowCoupons', sql: 'ALTER TABLE `courses` ADD COLUMN `allowCoupons` TINYINT(1) DEFAULT 1;' },
+  { table: 'courses', column: 'allowPlatformCoupons', sql: 'ALTER TABLE `courses` ADD COLUMN `allowPlatformCoupons` TINYINT(1) DEFAULT 1;' },
+
+  // Order Discount & Coupon Breakdown
+  { table: 'orders', column: 'originalAmount', sql: 'ALTER TABLE `orders` ADD COLUMN `originalAmount` DECIMAL(10,2) DEFAULT 0.00;' },
+  { table: 'orders', column: 'courseDiscountAmount', sql: 'ALTER TABLE `orders` ADD COLUMN `courseDiscountAmount` DECIMAL(10,2) DEFAULT 0.00;' },
+  { table: 'orders', column: 'couponDiscountAmount', sql: 'ALTER TABLE `orders` ADD COLUMN `couponDiscountAmount` DECIMAL(10,2) DEFAULT 0.00;' },
+  { table: 'orders', column: 'couponId', sql: 'ALTER TABLE `orders` ADD COLUMN `couponId` VARCHAR(36) NULL;' },
+  { table: 'orders', column: 'couponCode', sql: "ALTER TABLE `orders` ADD COLUMN `couponCode` VARCHAR(64) DEFAULT '';" },
+
+  // Platform Governance Toggle for Instructor Coupons
+  { table: 'platform_settings', column: 'allowInstructorCoupons', sql: 'ALTER TABLE `platform_settings` ADD COLUMN `allowInstructorCoupons` TINYINT(1) DEFAULT 1;' },
 ];
 
 const constraintPatches = [

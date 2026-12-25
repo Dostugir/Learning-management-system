@@ -30,6 +30,7 @@ class PlatformSettingModel extends BaseModel {
         'allowLectureScheduling',
         'requireEmailVerification',
         'shurjopayEnabled',
+        'allowInstructorCoupons',
       ],
       numericFields: ['streamTokenMinutes', 'maxLoginAttempts', 'minPayoutAmount', 'shurjopayExchangeRate'],
       relations: {
