@@ -1067,119 +1067,167 @@ const LearningPage = () => {
                 (a) => String(a.afterModule || '') === String(mod._id)
               );
               const isAuditLocked = trackType === 'audit' && Number(course.price) > 0;
+              const isLastMod = modIdx === (course.modules?.length || 0) - 1;
               return (
-                <div
-                  key={mod._id}
-                  className={`rounded-xl border overflow-hidden ${
-                    mod.isLocked
-                      ? isDark
-                        ? 'bg-[#142025]/70 border-amber-700/50'
-                        : 'bg-amber-50/40 border-amber-200'
-                      : isDark
-                      ? 'bg-[#142025] border-slate-800'
-                      : 'bg-surface-canvas border-surface-border'
-                  }`}
-                >
-                  <div className="px-3.5 py-2.5 text-xs font-bold border-b border-current/10 flex items-center justify-between gap-2">
-                    <span className="truncate">Module {modIdx + 1}: {mod.title}</span>
-                    {mod.isLocked && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold shrink-0">
-                        🔒 Locked
-                      </span>
+                <div key={mod._id} className="space-y-2.5">
+                  <div
+                    className={`rounded-xl border overflow-hidden ${
+                      mod.isLocked
+                        ? isDark
+                          ? 'bg-[#142025]/70 border-amber-700/50'
+                          : 'bg-amber-50/40 border-amber-200'
+                        : isDark
+                        ? 'bg-[#142025] border-slate-800'
+                        : 'bg-surface-canvas border-surface-border'
+                    }`}
+                  >
+                    <div className="px-3.5 py-2.5 text-xs font-bold border-b border-current/10 flex items-center justify-between gap-2">
+                      <span className="truncate">Module {modIdx + 1}: {mod.title}</span>
+                      {mod.isLocked && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold shrink-0">
+                          🔒 Locked
+                        </span>
+                      )}
+                    </div>
+                    {mod.isLocked && mod.lockedByAssignment && (
+                      <div className="px-3.5 py-2 bg-amber-50 border-b border-amber-200 text-[11px] text-amber-900 flex items-center justify-between gap-2">
+                        <span className="truncate">
+                          Submit <strong>{mod.lockedByAssignment.title}</strong> to unlock
+                        </span>
+                        <Link
+                          to={`/course/${course._id}/${mod.lockedByAssignment.type === 'assignment' ? 'assignment' : 'quiz'}/${mod.lockedByAssignment._id}`}
+                          className="font-bold text-primary-700 underline shrink-0"
+                        >
+                          Open
+                        </Link>
+                      </div>
                     )}
+                    <div className="divide-y divide-current/10">
+                      {mod.lessons?.map((les) => {
+                        const isActive = currentLesson?._id === les._id;
+                        const isDone = completedLessonIds.has(les._id);
+                        return (
+                          <button
+                            key={les._id}
+                            type="button"
+                            onClick={() => selectLesson(les)}
+                            className={`w-full text-left px-3.5 py-2.5 text-xs flex items-center justify-between gap-2 transition ${
+                              isActive
+                                ? 'bg-primary-600 text-white font-bold'
+                                : isDark
+                                ? 'hover:bg-slate-800 text-slate-300'
+                                : 'hover:bg-white text-dark-800'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              {isDone ? (
+                                <HiOutlineCheckCircle
+                                  className={`w-4 h-4 flex-shrink-0 ${
+                                    isActive ? 'text-white' : 'text-secondary-500'
+                                  }`}
+                                />
+                              ) : (
+                                <span className="w-2 h-2 rounded-full bg-current opacity-40 flex-shrink-0" />
+                              )}
+                              <span className="truncate">{les.title}</span>
+                            </div>
+                            <span className="text-[10px] font-mono opacity-70 flex-shrink-0">
+                              {les.locked && les.lockReason === 'scheduled' && les.releaseAt
+                                ? `🔒 ${new Date(les.releaseAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`
+                                : les.locked
+                                ? '🔒'
+                                : `${les.duration || 15}m`}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  {mod.isLocked && mod.lockedByAssignment && (
-                    <div className="px-3.5 py-2 bg-amber-50 border-b border-amber-200 text-[11px] text-amber-900 flex items-center justify-between gap-2">
-                      <span className="truncate">
-                        Submit <strong>{mod.lockedByAssignment.title}</strong> to unlock
-                      </span>
-                      <Link
-                        to={`/course/${course._id}/${mod.lockedByAssignment.type === 'assignment' ? 'assignment' : 'quiz'}/${mod.lockedByAssignment._id}`}
-                        className="font-bold text-primary-700 underline shrink-0"
-                      >
-                        Open
-                      </Link>
+
+                  {/* Standalone Between-Module Checkpoint Card(s) */}
+                  {moduleCheckpoints.length > 0 && (
+                    <div className="space-y-2">
+                      {moduleCheckpoints.map((cp) => {
+                        const isAssign = cp.type === 'assignment';
+                        const isExam = cp.type === 'exam';
+                        const cpPath = isAuditLocked
+                          ? `/courses/${course._id}`
+                          : `/course/${course._id}/${isAssign ? 'assignment' : 'quiz'}/${cp._id}`;
+                        const cardTheme = cp.alreadyAttempted
+                          ? isDark
+                            ? 'bg-emerald-950/50 hover:bg-emerald-950/70 border border-emerald-700/70 border-l-4 border-l-emerald-400 text-emerald-100'
+                            : 'bg-emerald-50 hover:bg-emerald-100/90 border border-emerald-300 border-l-4 border-l-emerald-600 text-emerald-950 shadow-sm'
+                          : isAssign
+                          ? isDark
+                            ? 'bg-orange-950/45 hover:bg-orange-950/65 border border-orange-700/70 border-l-4 border-l-orange-400 text-orange-100'
+                            : 'bg-orange-50 hover:bg-orange-100/90 border border-orange-300 border-l-4 border-l-orange-500 text-orange-950 shadow-sm'
+                          : isExam
+                          ? isDark
+                            ? 'bg-amber-950/45 hover:bg-amber-950/65 border border-amber-700/70 border-l-4 border-l-amber-400 text-amber-100'
+                            : 'bg-amber-50 hover:bg-amber-100/90 border border-amber-300 border-l-4 border-l-amber-600 text-amber-950 shadow-sm'
+                          : isDark
+                          ? 'bg-indigo-950/45 hover:bg-indigo-950/65 border border-indigo-700/70 border-l-4 border-l-indigo-400 text-indigo-100'
+                          : 'bg-indigo-50 hover:bg-indigo-100/90 border border-indigo-300 border-l-4 border-l-indigo-600 text-indigo-950 shadow-sm';
+
+                        const pillTheme = cp.alreadyAttempted
+                          ? 'bg-emerald-600 text-white'
+                          : isAssign
+                          ? 'bg-orange-500 text-white'
+                          : isExam
+                          ? 'bg-amber-600 text-white'
+                          : 'bg-indigo-600 text-white';
+
+                        const labelText = isAssign
+                          ? 'ASSIGNMENT CHECKPOINT'
+                          : isExam
+                          ? 'EXAM CHECKPOINT'
+                          : 'QUIZ CHECKPOINT';
+
+                        return (
+                          <Link
+                            key={cp._id}
+                            to={cpPath}
+                            className={`block rounded-xl p-3 transition ${cardTheme}`}
+                          >
+                            <div className="flex items-center justify-between gap-2 mb-1.5">
+                              <span className="text-[10px] font-extrabold uppercase tracking-wider opacity-90 flex items-center gap-1">
+                                <span>{isAssign ? '📝' : isExam ? '🎓' : '⚡'}</span>
+                                <span>{labelText}</span>
+                              </span>
+                              <span className={`text-[9px] font-bold uppercase px-2 py-0.5 rounded-full shrink-0 ${pillTheme}`}>
+                                {cp.alreadyAttempted
+                                  ? '✓ Submitted'
+                                  : cp.unlocksNextModule
+                                  ? '🔒 Unlock Gate'
+                                  : isExam
+                                  ? 'Exam'
+                                  : isAssign
+                                  ? 'Assignment'
+                                  : 'Quiz'}
+                              </span>
+                            </div>
+
+                            <p className="text-xs font-bold leading-snug line-clamp-2">
+                              {cp.title}
+                            </p>
+
+                            <div className="mt-2 pt-2 border-t border-current/15 flex items-center justify-between gap-2 text-[10px]">
+                              <span className="font-mono font-semibold opacity-85 truncate">
+                                {cp.totalMarks} pts
+                                {cp.duration > 0 ? ` • ${cp.duration}m` : ''}
+                                {cp.unlocksNextModule && !isLastMod && !cp.alreadyAttempted
+                                  ? ` • Unlocks Mod ${modIdx + 2}`
+                                  : ''}
+                              </span>
+                              <span className="font-extrabold shrink-0 whitespace-nowrap">
+                                {cp.alreadyAttempted ? 'View Submission' : 'Open →'}
+                              </span>
+                            </div>
+                          </Link>
+                        );
+                      })}
                     </div>
                   )}
-                  <div className="divide-y divide-current/10">
-                    {mod.lessons?.map((les) => {
-                      const isActive = currentLesson?._id === les._id;
-                      const isDone = completedLessonIds.has(les._id);
-                      return (
-                        <button
-                          key={les._id}
-                          type="button"
-                          onClick={() => selectLesson(les)}
-                          className={`w-full text-left px-3.5 py-2.5 text-xs flex items-center justify-between gap-2 transition ${
-                            isActive
-                              ? 'bg-primary-600 text-white font-bold'
-                              : isDark
-                              ? 'hover:bg-slate-800 text-slate-300'
-                              : 'hover:bg-white text-dark-800'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            {isDone ? (
-                              <HiOutlineCheckCircle
-                                className={`w-4 h-4 flex-shrink-0 ${
-                                  isActive ? 'text-white' : 'text-secondary-500'
-                                }`}
-                              />
-                            ) : (
-                              <span className="w-2 h-2 rounded-full bg-current opacity-40 flex-shrink-0" />
-                            )}
-                            <span className="truncate">{les.title}</span>
-                          </div>
-                          <span className="text-[10px] font-mono opacity-70 flex-shrink-0">
-                            {les.locked && les.lockReason === 'scheduled' && les.releaseAt
-                              ? `🔒 ${new Date(les.releaseAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`
-                              : les.locked
-                              ? '🔒'
-                              : `${les.duration || 15}m`}
-                          </span>
-                        </button>
-                      );
-                    })}
-                    {/* Inline Checkpoint(s) (Assignments, Quizzes, Exams) placed after this module */}
-                    {moduleCheckpoints.map((cp) => {
-                      const isAssign = cp.type === 'assignment';
-                      const cpPath = isAuditLocked
-                        ? `/courses/${course._id}`
-                        : `/course/${course._id}/${isAssign ? 'assignment' : 'quiz'}/${cp._id}`;
-                      return (
-                        <Link
-                          key={cp._id}
-                          to={cpPath}
-                          className={`block px-3.5 py-2.5 text-xs transition ${
-                            cp.alreadyAttempted
-                              ? 'bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100/70'
-                              : isAssign
-                              ? 'bg-emerald-50/40 text-emerald-900 hover:bg-emerald-100/60'
-                              : cp.type === 'exam'
-                              ? 'bg-amber-50/70 text-amber-900 hover:bg-amber-100/70'
-                              : 'bg-indigo-50/70 text-indigo-900 hover:bg-indigo-100/70'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-bold truncate">
-                              {isAssign ? '📝' : '⚡'} {cp.title}
-                            </span>
-                            <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-white border border-current/15 shrink-0">
-                              {cp.alreadyAttempted
-                                ? '✓ Submitted'
-                                : cp.unlocksNextModule
-                                ? '🔒 Unlock Gate'
-                                : cp.type === 'exam'
-                                ? 'Exam'
-                                : isAssign
-                                ? 'Assignment'
-                                : 'Quiz'}
-                            </span>
-                          </div>
-                        </Link>
-                      );
-                    })}
-                  </div>
                 </div>
               );
             })}
@@ -1209,40 +1257,79 @@ const LearningPage = () => {
                 const isAuditLocked = trackType === 'audit' && Number(course.price) > 0;
                 const renderItem = (a) => {
                   const isAssign = a.type === 'assignment';
+                  const isExam = a.type === 'exam';
                   const toPath = isAuditLocked
                     ? `/courses/${course._id}`
                     : `/course/${course._id}/${isAssign ? 'assignment' : 'quiz'}/${a._id}`;
+                  const itemCardTheme = a.alreadyAttempted
+                    ? isDark
+                      ? 'bg-emerald-950/50 border-emerald-700/70 border-l-4 border-l-emerald-400 text-emerald-100 hover:bg-emerald-950/70'
+                      : 'bg-emerald-50/80 border-emerald-300 border-l-4 border-l-emerald-600 text-emerald-950 hover:bg-emerald-100/80'
+                    : isAssign
+                    ? isDark
+                      ? 'bg-orange-950/45 border-orange-700/70 border-l-4 border-l-orange-400 text-orange-100 hover:bg-orange-950/65'
+                      : 'bg-orange-50/80 border-orange-300 border-l-4 border-l-orange-500 text-orange-950 hover:bg-orange-100/80'
+                    : isExam
+                    ? isDark
+                      ? 'bg-amber-950/45 border-amber-700/70 border-l-4 border-l-amber-400 text-amber-100 hover:bg-amber-950/65'
+                      : 'bg-amber-50/80 border-amber-300 border-l-4 border-l-amber-600 text-amber-950 hover:bg-amber-100/80'
+                    : isDark
+                    ? 'bg-indigo-950/45 border-indigo-700/70 border-l-4 border-l-indigo-400 text-indigo-100 hover:bg-indigo-950/65'
+                    : 'bg-indigo-50/80 border-indigo-300 border-l-4 border-l-indigo-600 text-indigo-950 hover:bg-indigo-100/80';
+
+                  const badgeTheme = a.alreadyAttempted
+                    ? 'bg-emerald-600 text-white'
+                    : isAssign
+                    ? 'bg-orange-500 text-white'
+                    : isExam
+                    ? 'bg-amber-600 text-white'
+                    : 'bg-indigo-600 text-white';
+
                   return (
                     <Link
                       key={a._id}
                       to={toPath}
-                      className={`block p-3 rounded-xl border text-xs font-semibold transition ${
-                        isDark
-                          ? 'bg-[#142025] border-slate-700 hover:border-primary-500'
-                          : 'bg-surface-canvas border-surface-border hover:border-primary-500'
-                      }`}
+                      className={`block p-3 rounded-xl border text-xs font-semibold transition shadow-sm ${itemCardTheme}`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold truncate">{a.title}</span>
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="font-bold leading-snug line-clamp-2">{a.title}</span>
                         {isAuditLocked ? (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-accent-50 text-accent-700 font-bold shrink-0">
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-accent-600 text-white font-bold shrink-0">
                             Verified
                           </span>
                         ) : (
-                          <span
-                            className={`text-[9px] px-1.5 py-0.5 rounded uppercase font-bold shrink-0 ${
-                              isAssign
-                                ? a.alreadyAttempted
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : 'bg-emerald-50 text-emerald-700'
-                                : 'bg-indigo-50 text-indigo-700'
-                            }`}
-                          >
-                            {isAssign && a.alreadyAttempted ? '✓ Done' : a.type}
+                          <span className={`text-[9px] px-2 py-0.5 rounded-full uppercase font-bold shrink-0 ${badgeTheme}`}>
+                            {a.alreadyAttempted ? '✓ Done' : a.type}
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] opacity-70 font-mono mt-0.5">
+                      {(a.afterModuleTitle || a.unlocksNextModule) && (
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                          {a.afterModuleTitle && (
+                            <span
+                              className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${
+                                isDark
+                                  ? 'bg-black/25 border-white/20 text-current'
+                                  : 'bg-white/80 border-current/20 text-current'
+                              }`}
+                            >
+                              After: {a.afterModuleTitle}
+                            </span>
+                          )}
+                          {a.unlocksNextModule && !a.alreadyAttempted && (
+                            <span
+                              className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
+                                isDark
+                                  ? 'bg-amber-500/25 text-amber-200 border border-amber-400/40'
+                                  : 'bg-amber-100 text-amber-900 border border-amber-300'
+                              }`}
+                            >
+                              🔒 Unlock Gate
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      <div className="text-[11px] opacity-80 font-mono mt-1.5">
                         {a.totalMarks} pts
                         {a.duration > 0 ? ` • ${a.duration}m` : ''}
                         {a.dueDate ? ` • Due ${new Date(a.dueDate).toLocaleDateString()}` : ''}
@@ -1252,16 +1339,38 @@ const LearningPage = () => {
                 };
 
                 return (
-                  <div className="space-y-3">
+                  <div className="space-y-4">
                     {assignmentList.length > 0 && (
                       <div className="space-y-2">
-                        <p className="text-[10px] font-bold uppercase opacity-60">Assignments ({assignmentList.length})</p>
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-extrabold uppercase tracking-wider border ${
+                              isDark
+                                ? 'bg-orange-950/60 border-orange-700/70 text-orange-200'
+                                : 'bg-orange-100 border-orange-300 text-orange-900'
+                            }`}
+                          >
+                            <span>📝</span>
+                            <span>Assignments ({assignmentList.length})</span>
+                          </span>
+                        </div>
                         {assignmentList.map(renderItem)}
                       </div>
                     )}
                     {quizList.length > 0 && (
                       <div className="space-y-2">
-                        <p className="text-[10px] font-bold uppercase opacity-60">Quizzes &amp; Exams ({quizList.length})</p>
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-extrabold uppercase tracking-wider border ${
+                              isDark
+                                ? 'bg-indigo-950/60 border-indigo-700/70 text-indigo-200'
+                                : 'bg-indigo-100 border-indigo-300 text-indigo-900'
+                            }`}
+                          >
+                            <span>⚡</span>
+                            <span>Quizzes &amp; Exams ({quizList.length})</span>
+                          </span>
+                        </div>
                         {quizList.map(renderItem)}
                       </div>
                     )}

@@ -1171,32 +1171,37 @@ const CourseDetail = () => {
 
                     {/* Inline Checkpoint Strip between modules */}
                     {moduleCheckpoints.length > 0 && (
-                      <div className="ml-4 pl-4 border-l-2 border-dashed border-primary-200 space-y-2">
+                      <div className="ml-4 pl-4 border-l-2 border-dashed border-primary-300 space-y-2">
                         {moduleCheckpoints.map((cp) => {
                           const isAssign = cp.type === 'assignment';
+                          const isExam = cp.type === 'exam';
                           return (
                             <div
                               key={cp._id}
-                              className={`flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-xl border text-xs ${
+                              className={`flex flex-wrap items-center justify-between gap-2 px-4 py-3 rounded-xl border border-l-4 text-xs shadow-sm ${
                                 isAssign
-                                  ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
-                                  : cp.type === 'exam'
-                                  ? 'bg-amber-50/70 border-amber-200 text-amber-950'
-                                  : 'bg-indigo-50/70 border-indigo-200 text-indigo-950'
+                                  ? 'bg-orange-50 border-orange-300 border-l-orange-500 text-orange-950'
+                                  : isExam
+                                  ? 'bg-amber-50 border-amber-300 border-l-amber-600 text-amber-950'
+                                  : 'bg-indigo-50 border-indigo-300 border-l-indigo-600 text-indigo-950'
                               }`}
                             >
                               <div className="flex flex-wrap items-center gap-2 min-w-0">
-                                <span className="px-2 py-0.5 rounded bg-white border border-current/15 text-[10px] font-bold uppercase">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase text-white ${
+                                    isAssign ? 'bg-orange-500' : isExam ? 'bg-amber-600' : 'bg-indigo-600'
+                                  }`}
+                                >
                                   {cp.type}
                                 </span>
                                 <span className="font-bold truncate">{cp.title}</span>
                                 {cp.unlocksNextModule && (
-                                  <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                                  <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold">
                                     🔒 Unlocks Next Module
                                   </span>
                                 )}
                               </div>
-                              <span className="font-mono text-[11px] opacity-80">
+                              <span className="font-mono text-[11px] font-semibold opacity-85">
                                 {cp.totalMarks} marks{cp.duration > 0 ? ` • ${cp.duration}m` : ''}
                               </span>
                             </div>
