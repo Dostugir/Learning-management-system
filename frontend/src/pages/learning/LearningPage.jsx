@@ -1063,8 +1063,8 @@ const LearningPage = () => {
                 }
               >
             {course.modules?.map((mod, modIdx) => {
-              const moduleGateAssignments = assessments.filter(
-                (a) => a.type === 'assignment' && String(a.afterModule || '') === String(mod._id)
+              const moduleCheckpoints = assessments.filter(
+                (a) => String(a.afterModule || '') === String(mod._id)
               );
               const isAuditLocked = trackType === 'audit' && Number(course.price) > 0;
               return (
@@ -1094,7 +1094,7 @@ const LearningPage = () => {
                         Submit <strong>{mod.lockedByAssignment.title}</strong> to unlock
                       </span>
                       <Link
-                        to={`/course/${course._id}/assignment/${mod.lockedByAssignment._id}`}
+                        to={`/course/${course._id}/${mod.lockedByAssignment.type === 'assignment' ? 'assignment' : 'quiz'}/${mod.lockedByAssignment._id}`}
                         className="font-bold text-primary-700 underline shrink-0"
                       >
                         Open
@@ -1140,25 +1140,45 @@ const LearningPage = () => {
                         </button>
                       );
                     })}
-                    {/* Inline Gate Assignment(s) placed directly after this module */}
-                    {moduleGateAssignments.map((ga) => (
-                      <Link
-                        key={ga._id}
-                        to={isAuditLocked ? `/courses/${course._id}` : `/course/${course._id}/assignment/${ga._id}`}
-                        className={`block px-3.5 py-2.5 text-xs transition ${
-                          ga.alreadyAttempted
-                            ? 'bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100/70'
-                            : 'bg-indigo-50/70 text-indigo-900 hover:bg-indigo-100/70'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold truncate">📝 {ga.title}</span>
-                          <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-white border border-current/15 shrink-0">
-                            {ga.alreadyAttempted ? '✓ Submitted' : ga.unlocksNextModule ? 'Unlock Gate' : 'Assignment'}
-                          </span>
-                        </div>
-                      </Link>
-                    ))}
+                    {/* Inline Checkpoint(s) (Assignments, Quizzes, Exams) placed after this module */}
+                    {moduleCheckpoints.map((cp) => {
+                      const isAssign = cp.type === 'assignment';
+                      const cpPath = isAuditLocked
+                        ? `/courses/${course._id}`
+                        : `/course/${course._id}/${isAssign ? 'assignment' : 'quiz'}/${cp._id}`;
+                      return (
+                        <Link
+                          key={cp._id}
+                          to={cpPath}
+                          className={`block px-3.5 py-2.5 text-xs transition ${
+                            cp.alreadyAttempted
+                              ? 'bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100/70'
+                              : isAssign
+                              ? 'bg-emerald-50/40 text-emerald-900 hover:bg-emerald-100/60'
+                              : cp.type === 'exam'
+                              ? 'bg-amber-50/70 text-amber-900 hover:bg-amber-100/70'
+                              : 'bg-indigo-50/70 text-indigo-900 hover:bg-indigo-100/70'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold truncate">
+                              {isAssign ? '📝' : '⚡'} {cp.title}
+                            </span>
+                            <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-white border border-current/15 shrink-0">
+                              {cp.alreadyAttempted
+                                ? '✓ Submitted'
+                                : cp.unlocksNextModule
+                                ? '🔒 Unlock Gate'
+                                : cp.type === 'exam'
+                                ? 'Exam'
+                                : isAssign
+                                ? 'Assignment'
+                                : 'Quiz'}
+                            </span>
+                          </div>
+                        </Link>
+                      );
+                    })}
                   </div>
                 </div>
               );

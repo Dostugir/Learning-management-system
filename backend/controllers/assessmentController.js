@@ -87,12 +87,11 @@ const createAssessment = async (req, res) => {
       }
       resolvedAfterModule = targetMod._id;
     }
-    const resolvedUnlocksNext =
-      safeType === 'assignment' && resolvedAfterModule
-        ? unlocksNextModule !== undefined
-          ? Boolean(unlocksNextModule)
-          : true
-        : false;
+    const resolvedUnlocksNext = resolvedAfterModule
+      ? unlocksNextModule !== undefined
+        ? Boolean(unlocksNextModule)
+        : safeType === 'assignment'
+      : false;
     const rawQuestions = Array.isArray(questions) ? questions : [];
 
     // Validate inline questions before writing the assessment
@@ -398,7 +397,7 @@ const updateAssessment = async (req, res) => {
       }
     }
     if (unlocksNextModule !== undefined) {
-      assessment.unlocksNextModule = Boolean(unlocksNextModule) && assessment.type === 'assignment' && Boolean(assessment.afterModule);
+      assessment.unlocksNextModule = Boolean(unlocksNextModule) && Boolean(assessment.afterModule);
     }
     if (isPublished !== undefined) assessment.isPublished = Boolean(isPublished);
 

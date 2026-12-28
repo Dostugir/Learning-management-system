@@ -81,7 +81,7 @@ const TESTIMONIALS = [
 ];
 
 const Home = () => {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
   const navigate = useNavigate();
 
   const [courses, setCourses] = useState([]);
@@ -251,12 +251,21 @@ const Home = () => {
                 >
                   View Certificate Programs
                 </Link>
-                <Link
-                  to="/login"
-                  className="py-2.5 px-4 rounded-lg border border-surface-border hover:bg-surface-sand text-dark-900 text-xs font-bold text-center transition"
-                >
-                  Sign In
-                </Link>
+                {isAuthenticated ? (
+                  <Link
+                    to="/dashboard"
+                    className="py-2.5 px-4 rounded-lg border border-surface-border hover:bg-surface-sand text-dark-900 text-xs font-bold text-center transition"
+                  >
+                    Go to Dashboard
+                  </Link>
+                ) : (
+                  <Link
+                    to="/login"
+                    className="py-2.5 px-4 rounded-lg border border-surface-border hover:bg-surface-sand text-dark-900 text-xs font-bold text-center transition"
+                  >
+                    Sign In
+                  </Link>
+                )}
               </div>
             </div>
           </div>
@@ -565,12 +574,21 @@ const Home = () => {
             >
               Explore Team Plans →
             </Link>
-            <Link
-              to="/register"
-              className="px-6 py-3 rounded-lg bg-white/10 hover:bg-white/15 border border-white/20 text-white font-semibold text-sm text-center transition"
-            >
-              Create Free Learner Account
-            </Link>
+            {isAuthenticated ? (
+              <Link
+                to="/dashboard"
+                className="px-6 py-3 rounded-lg bg-white/10 hover:bg-white/15 border border-white/20 text-white font-semibold text-sm text-center transition"
+              >
+                Go to Dashboard
+              </Link>
+            ) : (
+              <Link
+                to="/register"
+                className="px-6 py-3 rounded-lg bg-white/10 hover:bg-white/15 border border-white/20 text-white font-semibold text-sm text-center transition"
+              >
+                Create Free Learner Account
+              </Link>
+            )}
           </div>
         </div>
       </section>

@@ -7,8 +7,10 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { HiOutlineAcademicCap } from 'react-icons/hi';
+import { useAuth } from '../../context/AuthContext';
 
 const Footer = () => {
+  const { isAuthenticated, user } = useAuth();
   return (
     <footer className="bg-primary-900 text-slate-300 border-t border-primary-800 mt-auto">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14">
@@ -116,9 +118,19 @@ const Footer = () => {
                 </Link>
               </li>
               <li>
-                <Link to="/register" className="hover:text-white transition">
-                  Teach on SmartLearn
-                </Link>
+                {!isAuthenticated ? (
+                  <Link to="/register" className="hover:text-white transition">
+                    Teach on SmartLearn
+                  </Link>
+                ) : user?.role === 'instructor' || user?.role === 'admin' ? (
+                  <Link to="/manage-courses" className="hover:text-white transition">
+                    Instructor Studio
+                  </Link>
+                ) : (
+                  <Link to="/my-courses" className="hover:text-white transition">
+                    My Learning
+                  </Link>
+                )}
               </li>
               <li>
                 <Link to="/certificate/CERT-2026-IUBAT-1001" className="hover:text-white transition">

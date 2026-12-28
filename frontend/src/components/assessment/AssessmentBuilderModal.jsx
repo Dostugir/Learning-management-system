@@ -335,7 +335,7 @@ const AssessmentBuilderModal = ({
         submissionInstructions: isAssignment ? form.submissionInstructions : '',
         allowFileSubmission: isAssignment ? Boolean(form.allowFileSubmission) : false,
         afterModule: effectiveAfterModule || null,
-        unlocksNextModule: isAssignment && Boolean(effectiveAfterModule) ? Boolean(form.unlocksNextModule) : false,
+        unlocksNextModule: Boolean(effectiveAfterModule) ? Boolean(form.unlocksNextModule) : false,
       };
 
       if (isEditing) {
@@ -672,7 +672,7 @@ const AssessmentBuilderModal = ({
             <div className="p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/50 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-900">
-                  Module Placement {isAssignment ? '& Next-Module Unlock Gate' : ''}
+                  Module Placement &amp; Next-Module Unlock Gate
                 </span>
                 <div className="inline-flex rounded-lg border border-emerald-200 bg-white p-0.5 text-[10px] font-bold">
                   <button
@@ -720,13 +720,15 @@ const AssessmentBuilderModal = ({
                   <option value="">Course-wide (no module link)</option>
                   {courseModules.map((m, idx) => (
                     <option key={m._id} value={m._id}>
-                      After Module {idx + 1}: {m.title}
+                      {idx < courseModules.length - 1
+                        ? `Between Module ${idx + 1} & Module ${idx + 2} (After: ${m.title})`
+                        : `After Module ${idx + 1}: ${m.title} (End of course)`}
                     </option>
                   ))}
                 </select>
               )}
 
-              {isAssignment && effectiveAfterModule && (
+              {effectiveAfterModule && (
                 <label className="inline-flex items-center gap-2 text-xs font-semibold text-emerald-950 cursor-pointer">
                   <input
                     type="checkbox"
@@ -734,7 +736,9 @@ const AssessmentBuilderModal = ({
                     onChange={(e) => setForm((p) => ({ ...p, unlocksNextModule: e.target.checked }))}
                     className="rounded border-emerald-400 text-emerald-600"
                   />
-                  <span>Lock next module until student submits this assignment</span>
+                  <span>
+                    Lock next module until student completes this {isAssignment ? 'assignment' : form.type}
+                  </span>
                 </label>
               )}
             </div>

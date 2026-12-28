@@ -161,7 +161,7 @@ const submitAssessment = async (req, res) => {
     }
 
     let unlockedNextModule = null;
-    if (assessment.type === 'assignment' && Boolean(assessment.unlocksNextModule) && assessment.afterModule) {
+    if (Boolean(assessment.unlocksNextModule) && assessment.afterModule) {
       const sortedMods = await Module.find({ course: assessment.course }).sort({ order: 1 });
       const curIdx = sortedMods.findIndex((m) => String(m._id) === String(assessment.afterModule));
       if (curIdx >= 0 && curIdx + 1 < sortedMods.length) {
@@ -180,7 +180,9 @@ const submitAssessment = async (req, res) => {
     res.status(201).json({
       success: true,
       message: isFullyAutoGraded
-        ? 'Quiz submitted and auto-graded successfully!'
+        ? unlockedNextModule
+          ? `Quiz submitted and auto-graded! "${unlockedNextModule.title}" is now unlocked.`
+          : 'Quiz submitted and auto-graded successfully!'
         : unlockedNextModule
         ? `Assignment submitted! "${unlockedNextModule.title}" is now unlocked.`
         : 'Assignment submitted successfully. Pending instructor review.',

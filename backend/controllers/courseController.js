@@ -513,7 +513,7 @@ const getCourseById = async (req, res) => {
     if (!isManager) {
       const publishedAssessments = await Assessment.find({ course: course._id, isPublished: true });
       const gateIds = publishedAssessments
-        .filter((a) => a.type === 'assignment' && Boolean(a.unlocksNextModule) && Boolean(a.afterModule))
+        .filter((a) => Boolean(a.unlocksNextModule) && Boolean(a.afterModule))
         .map((a) => a._id);
       const viewerSubs =
         viewer && gateIds.length > 0
@@ -850,6 +850,146 @@ const deleteModule = async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Failed to delete module.',
+    });
+  }
+};
+
+/**
+ * Reorder modules and lessons (within or across modules) atomically
+ * @route PUT /api/courses/:courseId/reorder
+ * @access Private (Instructor / Admin)
+ */
+const reorderCurriculum = async (req, res) => {
+  try {
+    const { courseId } = req.params;
+    const { modules: payloadModules } = req.body;
+
+    if (!Array.isArray(payloadModules)) {
+      return res.status(400).json({
+        success: false,
+        message: 'modules must be an array.',
+      });
+    }
+
+    const access = await verifyModuleUploadAccess(req, courseId);
+    if (!access.ok) {
+      return res.status(access.status).json({ success: false, message: access.message });
+    }
+
+    const existingModules = await Module.find({ course: courseId }).sort({ order: 1 });
+    const moduleMap = new Map(existingModules.map((m) => [String(m._id), m]));
+    const moduleIds = existingModules.map((m) => m._id);
+
+    const existingLessons =
+      moduleIds.length > 0
+        ? await Lesson.find({ module: { $in: moduleIds } }).sort({ order: 1 })
+        : [];
+    const lessonMap = new Map(existingLessons.map((l) => [String(l._id), l]));
+
+    // Build deduplicated ordered module ID list, preserving any omitted existing modules
+    const orderedModuleIds = [];
+    const seenModuleIds = new Set();
+    const payloadByModuleId = new Map();
+
+    for (const entry of payloadModules) {
+      const modId = String(entry?.moduleId || entry?._id || entry?.id || '');
+      if (!modId || !moduleMap.has(modId) || seenModuleIds.has(modId)) continue;
+      seenModuleIds.add(modId);
+      orderedModuleIds.push(modId);
+      payloadByModuleId.set(modId, entry);
+    }
+
+    for (const mod of existingModules) {
+      const modId = String(mod._id);
+      if (!seenModuleIds.has(modId)) {
+        seenModuleIds.add(modId);
+        orderedModuleIds.push(modId);
+      }
+    }
+
+    // Update module order numbers sequentially
+    for (let i = 0; i < orderedModuleIds.length; i++) {
+      const mod = moduleMap.get(orderedModuleIds[i]);
+      const nextOrder = i + 1;
+      if (Number(mod.order) !== nextOrder) {
+        mod.order = nextOrder;
+        await mod.save();
+      }
+    }
+
+    // Build deduplicated ordered lesson ID lists per module
+    const seenLessonIds = new Set();
+    const lessonIdsByModule = new Map();
+
+    for (const modId of orderedModuleIds) {
+      const entry = payloadByModuleId.get(modId);
+      const rawLessons = Array.isArray(entry?.lessonIds)
+        ? entry.lessonIds
+        : Array.isArray(entry?.lessons)
+        ? entry.lessons
+        : [];
+      const bucket = [];
+      for (const item of rawLessons) {
+        const lesId = String(
+          typeof item === 'object' && item !== null ? item._id || item.id || item.lessonId || '' : item
+        );
+        if (!lesId || !lessonMap.has(lesId) || seenLessonIds.has(lesId)) continue;
+        seenLessonIds.add(lesId);
+        bucket.push(lesId);
+      }
+      lessonIdsByModule.set(modId, bucket);
+    }
+
+    // Append any unmentioned existing lessons back to their current module so none are orphaned
+    for (const les of existingLessons) {
+      const lesId = String(les._id);
+      if (seenLessonIds.has(lesId)) continue;
+      const parentId = String(les.module);
+      if (lessonIdsByModule.has(parentId)) {
+        seenLessonIds.add(lesId);
+        lessonIdsByModule.get(parentId).push(lesId);
+      }
+    }
+
+    // Persist lesson parent module and sequential order updates
+    for (const modId of orderedModuleIds) {
+      const bucket = lessonIdsByModule.get(modId) || [];
+      for (let j = 0; j < bucket.length; j++) {
+        const les = lessonMap.get(bucket[j]);
+        const nextOrder = j + 1;
+        const moduleChanged = String(les.module) !== modId;
+        const orderChanged = Number(les.order) !== nextOrder;
+        if (moduleChanged || orderChanged) {
+          les.module = modId;
+          les.order = nextOrder;
+          await les.save();
+        }
+      }
+    }
+
+    // Return refreshed sorted curriculum structure
+    const populatedModules = orderedModuleIds.map((modId) => {
+      const modObj = moduleMap.get(modId).toObject();
+      const bucket = lessonIdsByModule.get(modId) || [];
+      modObj.lessons = bucket.map((lesId) => {
+        const lObj = lessonMap.get(lesId).toObject();
+        lObj.contentUrl = lObj.contentUrl || lObj.videoUrl || '';
+        lObj.videoUrl = lObj.videoUrl || lObj.contentUrl || '';
+        return lObj;
+      });
+      return modObj;
+    });
+
+    res.status(200).json({
+      success: true,
+      message: 'Curriculum order saved.',
+      modules: populatedModules,
+    });
+  } catch (error) {
+    console.error('Error in reorderCurriculum:', error);
+    res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to reorder curriculum.',
     });
   }
 };
@@ -1245,6 +1385,7 @@ module.exports = {
   addModule,
   updateModule,
   deleteModule,
+  reorderCurriculum,
   addLesson,
   updateLesson,
   deleteLesson,

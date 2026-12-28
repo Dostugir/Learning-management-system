@@ -48,7 +48,7 @@ const computeModuleUnlockState = ({
   const gatesByModule = new Map();
   for (const a of assessments || []) {
     const modId = rawId(a.afterModule);
-    if (a.isPublished && a.type === 'assignment' && Boolean(a.unlocksNextModule) && modId) {
+    if (a.isPublished && Boolean(a.unlocksNextModule) && modId) {
       if (!gatesByModule.has(modId)) gatesByModule.set(modId, []);
       gatesByModule.get(modId).push(a);
     }
@@ -82,6 +82,7 @@ const computeModuleUnlockState = ({
         blockingGate = {
           _id: rawId(pending._id),
           title: pending.title,
+          type: pending.type || 'assignment',
           afterModuleId: modId,
           afterModuleTitle: mod.title || '',
           dueDate: pending.dueDate || null,
@@ -115,7 +116,7 @@ const isModuleLockedForUser = async ({ user, courseId, moduleId }) => {
   ]);
 
   const gateIds = assessments
-    .filter((a) => a.type === 'assignment' && Boolean(a.unlocksNextModule) && Boolean(a.afterModule))
+    .filter((a) => Boolean(a.unlocksNextModule) && Boolean(a.afterModule))
     .map((a) => a._id);
 
   if (gateIds.length === 0) {

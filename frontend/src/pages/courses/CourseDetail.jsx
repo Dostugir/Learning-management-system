@@ -1071,9 +1071,12 @@ const CourseDetail = () => {
               {course.modules && course.modules.length > 0 ? (
                 course.modules.map((mod, modIdx) => {
                   const expanded = expandedModules.has(modIdx);
+                  const moduleCheckpoints = assessments.filter(
+                    (a) => String(a.afterModule || '') === String(mod._id)
+                  );
                   return (
+                    <React.Fragment key={mod._id}>
                     <div
-                      key={mod._id}
                       className="bg-white rounded-xl border border-surface-border shadow-card overflow-hidden"
                     >
                       <button
@@ -1165,6 +1168,43 @@ const CourseDetail = () => {
                         </div>
                       )}
                     </div>
+
+                    {/* Inline Checkpoint Strip between modules */}
+                    {moduleCheckpoints.length > 0 && (
+                      <div className="ml-4 pl-4 border-l-2 border-dashed border-primary-200 space-y-2">
+                        {moduleCheckpoints.map((cp) => {
+                          const isAssign = cp.type === 'assignment';
+                          return (
+                            <div
+                              key={cp._id}
+                              className={`flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-xl border text-xs ${
+                                isAssign
+                                  ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
+                                  : cp.type === 'exam'
+                                  ? 'bg-amber-50/70 border-amber-200 text-amber-950'
+                                  : 'bg-indigo-50/70 border-indigo-200 text-indigo-950'
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                <span className="px-2 py-0.5 rounded bg-white border border-current/15 text-[10px] font-bold uppercase">
+                                  {cp.type}
+                                </span>
+                                <span className="font-bold truncate">{cp.title}</span>
+                                {cp.unlocksNextModule && (
+                                  <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                                    🔒 Unlocks Next Module
+                                  </span>
+                                )}
+                              </div>
+                              <span className="font-mono text-[11px] opacity-80">
+                                {cp.totalMarks} marks{cp.duration > 0 ? ` • ${cp.duration}m` : ''}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                    </React.Fragment>
                   );
                 })
               ) : (

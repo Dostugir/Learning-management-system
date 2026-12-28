@@ -38,7 +38,73 @@ import {
   HiOutlineCalendar,
   HiOutlineUserGroup,
   HiOutlineChatAlt2,
+  HiOutlineAdjustments,
+  HiOutlineSwitchVertical,
+  HiOutlineChevronUp,
+  HiOutlineChevronDown,
+  HiOutlineCheck,
+  HiOutlineRefresh,
 } from 'react-icons/hi';
+
+const GripHandle = ({ className = 'w-4 h-4' }) => (
+  <svg
+    viewBox="0 0 16 16"
+    fill="currentColor"
+    className={className}
+    aria-hidden="true"
+  >
+    <circle cx="5.5" cy="3.5" r="1.25" />
+    <circle cx="10.5" cy="3.5" r="1.25" />
+    <circle cx="5.5" cy="8" r="1.25" />
+    <circle cx="10.5" cy="8" r="1.25" />
+    <circle cx="5.5" cy="12.5" r="1.25" />
+    <circle cx="10.5" cy="12.5" r="1.25" />
+  </svg>
+);
+
+const ALIGN_STORAGE_KEY = 'smartlearn_curriculum_align_v1';
+const DEFAULT_ALIGN_SETTINGS = {
+  dragEnabled: true,
+  allowCrossModule: true,
+  showMoveButtons: true,
+  autoSave: true,
+  compactMode: false,
+};
+
+const loadAlignSettings = () => {
+  try {
+    const raw = localStorage.getItem(ALIGN_STORAGE_KEY);
+    if (!raw) return DEFAULT_ALIGN_SETTINGS;
+    const parsed = JSON.parse(raw);
+    return {
+      dragEnabled: parsed.dragEnabled !== false,
+      allowCrossModule: parsed.allowCrossModule !== false,
+      showMoveButtons: parsed.showMoveButtons !== false,
+      autoSave: parsed.autoSave !== false,
+      compactMode: Boolean(parsed.compactMode),
+    };
+  } catch {
+    return DEFAULT_ALIGN_SETTINGS;
+  }
+};
+
+const renumberModules = (modules) =>
+  (modules || []).map((mod, mIdx) => ({
+    ...mod,
+    order: mIdx + 1,
+    lessons: (mod.lessons || []).map((les, lIdx) => ({
+      ...les,
+      module: mod._id,
+      order: lIdx + 1,
+    })),
+  }));
+
+const mediaTypeRank = (contentType = '') => {
+  const t = String(contentType).toLowerCase();
+  if (t === 'video') return 0;
+  if (['pdf', 'doc', 'docx', 'html', 'document', 'slides', 'ppt', 'pptx'].includes(t)) return 1;
+  return 2;
+};
 
 const CATEGORIES = [
   'Web Development',
@@ -60,6 +126,24 @@ const EditCourse = () => {
   const [settings, setSettings] = useState(null);
   const [loading, setLoading] = useState(true);
   const [pricingPanelOpen, setPricingPanelOpen] = useState(false);
+
+  // Curriculum drag-and-drop & alignment settings state
+  const [alignSettings, setAlignSettings] = useState(loadAlignSettings);
+  const [alignPanelOpen, setAlignPanelOpen] = useState(false);
+  const [collapsedModules, setCollapsedModules] = useState({});
+  const [dragItem, setDragItem] = useState(null);
+  const [dropTarget, setDropTarget] = useState(null);
+  const [savingOrder, setSavingOrder] = useState(false);
+  const [hasUnsavedOrder, setHasUnsavedOrder] = useState(false);
+  const [savedModulesSnapshot, setSavedModulesSnapshot] = useState(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ALIGN_STORAGE_KEY, JSON.stringify(alignSettings));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [alignSettings]);
 
   // Course metadata modal state
   const [courseInfoModalOpen, setCourseInfoModalOpen] = useState(false);
@@ -161,6 +245,8 @@ const EditCourse = () => {
       ]);
       const crs = courseRes.data.course;
       setCourse(crs);
+      setHasUnsavedOrder(false);
+      setSavedModulesSnapshot(null);
       setAssessments(assessRes.data?.assessments || []);
       setSettings(setRes.data?.settings || null);
 
@@ -405,6 +491,530 @@ const EditCourse = () => {
     }
   };
 
+  /* ── Drag-and-Drop & Alignment Controls ──────────────────── */
+  const toggleAlignSetting = (key) => {
+    setAlignSettings((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const toggleModuleCollapse = (moduleId) => {
+    setCollapsedModules((prev) => ({ ...prev, [moduleId]: !prev[moduleId] }));
+  };
+
+  const allModulesCollapsed =
+    Boolean(course?.modules?.length) &&
+    course.modules.every((m) => Boolean(collapsedModules[m._id]));
+
+  const toggleAllModulesCollapsed = () => {
+    if (!course?.modules?.length) return;
+    if (allModulesCollapsed) {
+      setCollapsedModules({});
+    } else {
+      const next = {};
+      course.modules.forEach((m) => {
+        next[m._id] = true;
+      });
+      setCollapsedModules(next);
+    }
+  };
+
+  const clearDragState = () => {
+    setDragItem(null);
+    setDropTarget(null);
+  };
+
+  const persistCurriculumOrder = async (nextModules, previousModules) => {
+    try {
+      setSavingOrder(true);
+      const payload = {
+        modules: nextModules.map((m) => ({
+          moduleId: m._id,
+          lessonIds: (m.lessons || []).map((l) => l._id),
+        })),
+      };
+      const { data } = await API.put(`/courses/${id}/reorder`, payload);
+      const serverModules = Array.isArray(data.modules)
+        ? data.modules
+        : renumberModules(nextModules);
+      setCourse((prev) => (prev ? { ...prev, modules: serverModules } : prev));
+      setHasUnsavedOrder(false);
+      setSavedModulesSnapshot(null);
+      toast.success('Curriculum order saved');
+    } catch (err) {
+      if (previousModules) {
+        setCourse((prev) => (prev ? { ...prev, modules: previousModules } : prev));
+      }
+      setHasUnsavedOrder(false);
+      setSavedModulesSnapshot(null);
+      toast.error(err.response?.data?.message || 'Failed to save curriculum order.');
+    } finally {
+      setSavingOrder(false);
+    }
+  };
+
+  const commitModulesOrder = (nextModulesRaw, previousModules) => {
+    const nextModules = renumberModules(nextModulesRaw);
+    setCourse((prev) => (prev ? { ...prev, modules: nextModules } : prev));
+
+    if (alignSettings.autoSave) {
+      persistCurriculumOrder(nextModules, previousModules);
+    } else {
+      if (!hasUnsavedOrder) {
+        setSavedModulesSnapshot(previousModules);
+      }
+      setHasUnsavedOrder(true);
+    }
+  };
+
+  const handleSaveManualOrder = () => {
+    if (!course?.modules || savingOrder) return;
+    persistCurriculumOrder(course.modules, savedModulesSnapshot || course.modules);
+  };
+
+  const handleDiscardOrder = () => {
+    if (savedModulesSnapshot) {
+      setCourse((prev) => (prev ? { ...prev, modules: savedModulesSnapshot } : prev));
+    }
+    setHasUnsavedOrder(false);
+    setSavedModulesSnapshot(null);
+    toast('Reverted unsaved alignment changes.');
+  };
+
+  const handleMoveModuleStep = (modIdx, direction) => {
+    if (moduleUploadLocked || !course?.modules) return;
+    const targetIdx = modIdx + direction;
+    if (targetIdx < 0 || targetIdx >= course.modules.length) return;
+    const previous = course.modules;
+    const next = [...previous];
+    const [moved] = next.splice(modIdx, 1);
+    next.splice(targetIdx, 0, moved);
+    commitModulesOrder(next, previous);
+  };
+
+  const handleMoveLessonStep = (moduleId, lesIdx, direction) => {
+    if (moduleUploadLocked || !course?.modules) return;
+    const previous = course.modules;
+    const next = previous.map((mod) => {
+      if (mod._id !== moduleId) return mod;
+      const lessons = [...(mod.lessons || [])];
+      const targetIdx = lesIdx + direction;
+      if (targetIdx < 0 || targetIdx >= lessons.length) return mod;
+      const [moved] = lessons.splice(lesIdx, 1);
+      lessons.splice(targetIdx, 0, moved);
+      return { ...mod, lessons };
+    });
+    commitModulesOrder(next, previous);
+  };
+
+  const handleMoveLessonToModule = (sourceModuleId, lessonId, targetModuleId, insertAtIndex = null) => {
+    if (moduleUploadLocked || !course?.modules || !targetModuleId) return;
+    if (sourceModuleId === targetModuleId && insertAtIndex === null) return;
+    const previous = course.modules;
+    let movedLesson = null;
+
+    const stripped = previous.map((mod) => {
+      if (mod._id !== sourceModuleId) return mod;
+      const remaining = [];
+      for (const les of mod.lessons || []) {
+        if (les._id === lessonId) {
+          movedLesson = { ...les, module: targetModuleId };
+        } else {
+          remaining.push(les);
+        }
+      }
+      return { ...mod, lessons: remaining };
+    });
+
+    if (!movedLesson) return;
+
+    const next = stripped.map((mod) => {
+      if (mod._id !== targetModuleId) return mod;
+      const lessons = [...(mod.lessons || [])];
+      if (insertAtIndex === null || insertAtIndex < 0 || insertAtIndex > lessons.length) {
+        lessons.push(movedLesson);
+      } else {
+        lessons.splice(insertAtIndex, 0, movedLesson);
+      }
+      return { ...mod, lessons };
+    });
+
+    commitModulesOrder(next, previous);
+  };
+
+  const handleSortLessonsAlpha = () => {
+    if (moduleUploadLocked || !course?.modules?.length) return;
+    const previous = course.modules;
+    const next = previous.map((mod) => ({
+      ...mod,
+      lessons: [...(mod.lessons || [])].sort((a, b) =>
+        String(a.title || '').localeCompare(String(b.title || ''), undefined, { sensitivity: 'base' })
+      ),
+    }));
+    commitModulesOrder(next, previous);
+    toast.success(alignSettings.autoSave ? 'Lectures sorted A–Z & saved' : 'Lectures sorted A–Z (save to persist)');
+  };
+
+  const handleGroupLessonsByType = () => {
+    if (moduleUploadLocked || !course?.modules?.length) return;
+    const previous = course.modules;
+    const next = previous.map((mod) => ({
+      ...mod,
+      lessons: [...(mod.lessons || [])].sort((a, b) => {
+        const diff = mediaTypeRank(a.contentType) - mediaTypeRank(b.contentType);
+        if (diff !== 0) return diff;
+        return Number(a.order || 0) - Number(b.order || 0);
+      }),
+    }));
+    commitModulesOrder(next, previous);
+    toast.success(
+      alignSettings.autoSave
+        ? 'Lectures grouped by media type & saved'
+        : 'Lectures grouped by media type (save to persist)'
+    );
+  };
+
+  const handleModuleDragStart = (e, moduleId) => {
+    if (moduleUploadLocked || !alignSettings.dragEnabled) {
+      e.preventDefault();
+      return;
+    }
+    if (e.target?.closest?.('button, a, input, select, textarea')) {
+      e.preventDefault();
+      return;
+    }
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', JSON.stringify({ type: 'module', moduleId }));
+    setDragItem({ type: 'module', moduleId });
+  };
+
+  const handleModuleDragOver = (e, targetModuleId) => {
+    if (!dragItem || moduleUploadLocked || !alignSettings.dragEnabled) return;
+    if (dragItem.type === 'module') {
+      if (dragItem.moduleId === targetModuleId) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      const rect = e.currentTarget.getBoundingClientRect();
+      const position = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+      if (
+        dropTarget?.type !== 'module' ||
+        dropTarget?.moduleId !== targetModuleId ||
+        dropTarget?.position !== position
+      ) {
+        setDropTarget({ type: 'module', moduleId: targetModuleId, position });
+      }
+      return;
+    }
+    if (dragItem.type === 'lesson' && dragItem.sourceModuleId !== targetModuleId) {
+      if (!alignSettings.allowCrossModule) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      if (dropTarget?.type !== 'module-empty' || dropTarget?.moduleId !== targetModuleId) {
+        setDropTarget({ type: 'module-empty', moduleId: targetModuleId });
+      }
+    }
+  };
+
+  const handleModuleDrop = (e, targetModuleId) => {
+    e.preventDefault();
+    if (!dragItem || moduleUploadLocked || !alignSettings.dragEnabled || !course?.modules) {
+      clearDragState();
+      return;
+    }
+
+    if (dragItem.type === 'module') {
+      const sourceModuleId = dragItem.moduleId;
+      if (sourceModuleId !== targetModuleId) {
+        const previous = course.modules;
+        const sourceIdx = previous.findIndex((m) => m._id === sourceModuleId);
+        const targetIdx = previous.findIndex((m) => m._id === targetModuleId);
+        if (sourceIdx !== -1 && targetIdx !== -1) {
+          const rect = e.currentTarget.getBoundingClientRect();
+          const position =
+            dropTarget?.type === 'module' && dropTarget?.moduleId === targetModuleId
+              ? dropTarget.position
+              : e.clientY < rect.top + rect.height / 2
+              ? 'before'
+              : 'after';
+          const next = [...previous];
+          const [moved] = next.splice(sourceIdx, 1);
+          let insertIdx = next.findIndex((m) => m._id === targetModuleId);
+          if (position === 'after') insertIdx += 1;
+          next.splice(insertIdx, 0, moved);
+          commitModulesOrder(next, previous);
+        }
+      }
+    } else if (
+      dragItem.type === 'lesson' &&
+      dragItem.sourceModuleId !== targetModuleId &&
+      alignSettings.allowCrossModule
+    ) {
+      handleMoveLessonToModule(dragItem.sourceModuleId, dragItem.lessonId, targetModuleId, null);
+    }
+
+    clearDragState();
+  };
+
+  const handleLessonDragStart = (e, lessonId, sourceModuleId) => {
+    e.stopPropagation();
+    if (moduleUploadLocked || !alignSettings.dragEnabled) {
+      e.preventDefault();
+      return;
+    }
+    if (e.target?.closest?.('button, a, input, select, textarea')) {
+      e.preventDefault();
+      return;
+    }
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', JSON.stringify({ type: 'lesson', lessonId, sourceModuleId }));
+    setDragItem({ type: 'lesson', lessonId, sourceModuleId });
+  };
+
+  const handleLessonDragOver = (e, targetModuleId, targetLessonId) => {
+    if (!dragItem || dragItem.type !== 'lesson' || moduleUploadLocked || !alignSettings.dragEnabled) {
+      return;
+    }
+    if (dragItem.sourceModuleId !== targetModuleId && !alignSettings.allowCrossModule) {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    if (dragItem.lessonId === targetLessonId) return;
+    e.dataTransfer.dropEffect = 'move';
+    const rect = e.currentTarget.getBoundingClientRect();
+    const position = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+    if (
+      dropTarget?.type !== 'lesson' ||
+      dropTarget?.moduleId !== targetModuleId ||
+      dropTarget?.lessonId !== targetLessonId ||
+      dropTarget?.position !== position
+    ) {
+      setDropTarget({
+        type: 'lesson',
+        moduleId: targetModuleId,
+        lessonId: targetLessonId,
+        position,
+      });
+    }
+  };
+
+  const handleLessonDrop = (e, targetModuleId, targetLessonId) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!dragItem || dragItem.type !== 'lesson' || moduleUploadLocked || !alignSettings.dragEnabled) {
+      clearDragState();
+      return;
+    }
+    const { lessonId, sourceModuleId } = dragItem;
+    if (lessonId === targetLessonId) {
+      clearDragState();
+      return;
+    }
+    if (sourceModuleId !== targetModuleId && !alignSettings.allowCrossModule) {
+      clearDragState();
+      return;
+    }
+
+    const previous = course.modules;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const position =
+      dropTarget?.type === 'lesson' && dropTarget?.lessonId === targetLessonId
+        ? dropTarget.position
+        : e.clientY < rect.top + rect.height / 2
+        ? 'before'
+        : 'after';
+
+    let movedLesson = null;
+    const stripped = previous.map((mod) => {
+      if (mod._id !== sourceModuleId) return mod;
+      const remaining = [];
+      for (const les of mod.lessons || []) {
+        if (les._id === lessonId) {
+          movedLesson = { ...les, module: targetModuleId };
+        } else {
+          remaining.push(les);
+        }
+      }
+      return { ...mod, lessons: remaining };
+    });
+
+    if (!movedLesson) {
+      clearDragState();
+      return;
+    }
+
+    const next = stripped.map((mod) => {
+      if (mod._id !== targetModuleId) return mod;
+      const lessons = [...(mod.lessons || [])];
+      let insertIdx = lessons.findIndex((l) => l._id === targetLessonId);
+      if (insertIdx === -1) {
+        lessons.push(movedLesson);
+      } else {
+        if (position === 'after') insertIdx += 1;
+        lessons.splice(insertIdx, 0, movedLesson);
+      }
+      return { ...mod, lessons };
+    });
+
+    commitModulesOrder(next, previous);
+    clearDragState();
+  };
+
+  const handleEmptyModuleDragOver = (e, targetModuleId) => {
+    if (!dragItem || dragItem.type !== 'lesson' || moduleUploadLocked || !alignSettings.dragEnabled) {
+      return;
+    }
+    if (dragItem.sourceModuleId !== targetModuleId && !alignSettings.allowCrossModule) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'move';
+    if (dropTarget?.type !== 'module-empty' || dropTarget?.moduleId !== targetModuleId) {
+      setDropTarget({ type: 'module-empty', moduleId: targetModuleId });
+    }
+  };
+
+  const handleEmptyModuleDrop = (e, targetModuleId) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!dragItem || dragItem.type !== 'lesson' || moduleUploadLocked || !alignSettings.dragEnabled) {
+      clearDragState();
+      return;
+    }
+    if (dragItem.sourceModuleId !== targetModuleId && !alignSettings.allowCrossModule) {
+      clearDragState();
+      return;
+    }
+    handleMoveLessonToModule(dragItem.sourceModuleId, dragItem.lessonId, targetModuleId, null);
+    clearDragState();
+  };
+
+  /* ── Dynamic Between-Module Assessment Placement & Gates ── */
+  const formatSlotLabel = (modId) => {
+    if (!modId || !course?.modules?.length) return 'Course-Wide';
+    const idx = course.modules.findIndex((m) => String(m._id) === String(modId));
+    if (idx === -1) return 'Course-Wide';
+    if (idx < course.modules.length - 1) return `Between M${idx + 1} & M${idx + 2}`;
+    return `After M${idx + 1} (End)`;
+  };
+
+  const handleMoveAssessmentToSlot = async (assessmentId, targetModuleId) => {
+    const target = assessments.find((a) => String(a._id) === String(assessmentId));
+    if (!target) return;
+    const normalizedTarget = targetModuleId ? String(targetModuleId) : null;
+    const currentMod = target.afterModule ? String(target.afterModule) : null;
+    if (currentMod === normalizedTarget) return;
+
+    const targetIdx = normalizedTarget
+      ? (course?.modules || []).findIndex((m) => String(m._id) === normalizedTarget)
+      : -1;
+    const targetMod = targetIdx >= 0 ? course.modules[targetIdx] : null;
+    const isLastModule = targetIdx >= 0 && targetIdx === (course?.modules?.length || 0) - 1;
+    const nextUnlocks =
+      normalizedTarget && !isLastModule ? Boolean(target.unlocksNextModule) : false;
+
+    const previousAssessments = assessments;
+    setAssessments((prev) =>
+      prev.map((a) =>
+        String(a._id) === String(assessmentId)
+          ? {
+              ...a,
+              afterModule: normalizedTarget,
+              afterModuleTitle: targetMod ? targetMod.title : null,
+              afterModuleOrder: targetMod ? targetMod.order ?? targetIdx + 1 : null,
+              unlocksNextModule: nextUnlocks,
+            }
+          : a
+      )
+    );
+
+    try {
+      await API.put(`/assessments/${assessmentId}`, {
+        afterModule: normalizedTarget,
+        unlocksNextModule: nextUnlocks,
+      });
+      toast.success(
+        normalizedTarget
+          ? `Moved "${target.title}" to ${formatSlotLabel(normalizedTarget)}`
+          : `Moved "${target.title}" to Course-Wide`
+      );
+    } catch (err) {
+      setAssessments(previousAssessments);
+      toast.error(err.response?.data?.message || 'Failed to update assessment placement.');
+    }
+  };
+
+  const handleToggleAssessmentGate = async (assessment) => {
+    if (!assessment?.afterModule) return;
+    const nextGate = !assessment.unlocksNextModule;
+    const previousAssessments = assessments;
+    setAssessments((prev) =>
+      prev.map((a) =>
+        String(a._id) === String(assessment._id)
+          ? { ...a, unlocksNextModule: nextGate }
+          : a
+      )
+    );
+    try {
+      await API.put(`/assessments/${assessment._id}`, {
+        unlocksNextModule: nextGate,
+      });
+      toast.success(
+        nextGate
+          ? `Next module will stay locked until "${assessment.title}" is completed.`
+          : `"${assessment.title}" is now optional (does not lock next module).`
+      );
+    } catch (err) {
+      setAssessments(previousAssessments);
+      toast.error(err.response?.data?.message || 'Failed to toggle unlock gate.');
+    }
+  };
+
+  const handleAssessmentDragStart = (e, assessment) => {
+    e.stopPropagation();
+    if (!alignSettings.dragEnabled) {
+      e.preventDefault();
+      return;
+    }
+    if (e.target?.closest?.('button, a, input, select, textarea')) {
+      e.preventDefault();
+      return;
+    }
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData(
+      'text/plain',
+      JSON.stringify({
+        type: 'assessment',
+        assessmentId: assessment._id,
+        sourceModuleId: assessment.afterModule || null,
+      })
+    );
+    setDragItem({
+      type: 'assessment',
+      assessmentId: assessment._id,
+      sourceModuleId: assessment.afterModule || null,
+    });
+  };
+
+  const handleSlotDragOver = (e, targetModuleId) => {
+    if (!dragItem || dragItem.type !== 'assessment' || !alignSettings.dragEnabled) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'move';
+    const key = targetModuleId || '__unplaced__';
+    if (dropTarget?.type !== 'assessment-slot' || dropTarget?.moduleId !== key) {
+      setDropTarget({ type: 'assessment-slot', moduleId: key });
+    }
+  };
+
+  const handleSlotDrop = (e, targetModuleId) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!dragItem || dragItem.type !== 'assessment' || !alignSettings.dragEnabled) {
+      clearDragState();
+      return;
+    }
+    handleMoveAssessmentToSlot(dragItem.assessmentId, targetModuleId || null);
+    clearDragState();
+  };
+
   if (loading) {
     return <LoadingSpinner text="Loading curriculum builder..." />;
   }
@@ -615,140 +1225,718 @@ const EditCourse = () => {
         />
       )}
 
+      {/* Curriculum Alignment Toolbar & Settings */}
+      {course.modules && course.modules.length > 0 && (
+        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-bold text-gray-800">
+                <HiOutlineSwitchVertical className="w-4 h-4 text-primary-600" />
+                <span>
+                  {course.modules.length} {course.modules.length === 1 ? 'Module' : 'Modules'} •{' '}
+                  {course.modules.reduce((acc, m) => acc + (m.lessons?.length || 0), 0)} Lectures
+                </span>
+              </span>
+              {!moduleUploadLocked && alignSettings.dragEnabled && (
+                <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary-50 text-primary-700 font-semibold text-[11px] border border-primary-100">
+                  <GripHandle className="w-3 h-3" />
+                  <span>Drag handles to reorder modules &amp; lectures</span>
+                </span>
+              )}
+              {savingOrder && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 font-bold text-[11px] border border-blue-200">
+                  <HiOutlineRefresh className="w-3.5 h-3.5 animate-spin" />
+                  <span>Saving order...</span>
+                </span>
+              )}
+              {hasUnsavedOrder && !savingOrder && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 font-bold text-[11px] border border-amber-200">
+                  Unsaved alignment changes
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {hasUnsavedOrder && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleDiscardOrder}
+                    disabled={savingOrder}
+                    className="px-3 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 text-xs font-bold transition disabled:opacity-50"
+                  >
+                    Discard
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveManualOrder}
+                    disabled={savingOrder}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition disabled:opacity-50"
+                  >
+                    <HiOutlineCheck className="w-4 h-4" />
+                    <span>{savingOrder ? 'Saving...' : 'Save Alignment'}</span>
+                  </button>
+                </>
+              )}
+
+              <button
+                type="button"
+                onClick={toggleAllModulesCollapsed}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-200 text-xs font-semibold transition"
+              >
+                {allModulesCollapsed ? (
+                  <>
+                    <HiOutlineChevronDown className="w-3.5 h-3.5" />
+                    <span>Expand All</span>
+                  </>
+                ) : (
+                  <>
+                    <HiOutlineChevronUp className="w-3.5 h-3.5" />
+                    <span>Collapse All</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAlignPanelOpen((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                  alignPanelOpen
+                    ? 'bg-primary-900 text-white border-primary-900'
+                    : 'bg-white hover:bg-primary-50 text-primary-700 border-primary-200'
+                }`}
+              >
+                <HiOutlineAdjustments className="w-4 h-4" />
+                <span>Alignment Settings</span>
+              </button>
+            </div>
+          </div>
+
+          {alignPanelOpen && (
+            <div className="pt-4 border-t border-gray-100 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {[
+                  {
+                    key: 'dragEnabled',
+                    label: 'Drag & Drop Reordering',
+                    desc: 'Move modules & lectures using ⋮⋮ drag handles.',
+                  },
+                  {
+                    key: 'allowCrossModule',
+                    label: 'Cross-Module Lecture Move',
+                    desc: 'Allow dragging or sending lectures to another module.',
+                  },
+                  {
+                    key: 'showMoveButtons',
+                    label: 'Up / Down & Module Arrows',
+                    desc: 'Show step arrows and Move-to-module selector.',
+                  },
+                  {
+                    key: 'autoSave',
+                    label: 'Auto-Save Order on Drop',
+                    desc: 'Off lets you batch edits and click Save Alignment.',
+                  },
+                  {
+                    key: 'compactMode',
+                    label: 'Compact Arranging View',
+                    desc: 'Tighter lecture rows for faster bulk sorting.',
+                  },
+                ].map((opt) => {
+                  const checked = Boolean(alignSettings[opt.key]);
+                  return (
+                    <div
+                      key={opt.key}
+                      onClick={() => toggleAlignSetting(opt.key)}
+                      className="flex items-start justify-between gap-3 p-3 rounded-xl border border-gray-200 bg-gray-50/70 hover:bg-gray-50 cursor-pointer transition"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-gray-900">{opt.label}</p>
+                        <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">{opt.desc}</p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={checked}
+                        aria-label={opt.label}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleAlignSetting(opt.key);
+                        }}
+                        className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors focus:outline-none ${
+                          checked ? 'bg-primary-600' : 'bg-gray-300'
+                        }`}
+                      >
+                        <span
+                          className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                            checked ? 'translate-x-4' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {!moduleUploadLocked && (
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-gray-100">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500">
+                    Quick Alignment Actions
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSortLessonsAlpha}
+                      disabled={savingOrder}
+                      className="px-3 py-1.5 rounded-lg bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 text-xs font-bold transition disabled:opacity-50"
+                    >
+                      Sort Lectures A → Z
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleGroupLessonsByType}
+                      disabled={savingOrder}
+                      className="px-3 py-1.5 rounded-lg bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold transition disabled:opacity-50"
+                    >
+                      Group by Media Type (Video → Doc → Text)
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Modules & Lessons List */}
       <div className="space-y-5">
         {course.modules && course.modules.length > 0 ? (
-          course.modules.map((mod, modIdx) => (
-            <div key={mod._id} className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6">
-              <div className="flex flex-wrap items-center justify-between pb-4 border-b border-gray-100 mb-4 gap-3">
-                <div className="flex items-start gap-3">
-                  <span className="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
-                    {modIdx + 1}
-                  </span>
-                  <div>
-                    <h3 className="text-lg font-bold text-gray-800">{mod.title}</h3>
-                    {mod.description && (
-                      <p className="text-xs text-gray-500 mt-0.5">{mod.description}</p>
+          course.modules.map((mod, modIdx) => {
+            const isCollapsed = Boolean(collapsedModules[mod._id]);
+            const isDraggingThisMod = dragItem?.type === 'module' && dragItem?.moduleId === mod._id;
+            const isModDropBefore =
+              dropTarget?.type === 'module' &&
+              dropTarget?.moduleId === mod._id &&
+              dropTarget?.position === 'before';
+            const isModDropAfter =
+              dropTarget?.type === 'module' &&
+              dropTarget?.moduleId === mod._id &&
+              dropTarget?.position === 'after';
+            const isLessonDropOnModule =
+              dropTarget?.type === 'module-empty' && dropTarget?.moduleId === mod._id;
+            const showCrossDropZone =
+              dragItem?.type === 'lesson' &&
+              dragItem.sourceModuleId !== mod._id &&
+              alignSettings.allowCrossModule &&
+              !moduleUploadLocked;
+
+            const isLastMod = modIdx === course.modules.length - 1;
+            const slotCheckpoints = assessments.filter(
+              (a) => String(a.afterModule || '') === String(mod._id)
+            );
+            const isSlotDropActive =
+              dropTarget?.type === 'assessment-slot' &&
+              dropTarget?.moduleId === String(mod._id);
+            const isDraggingAssessment = dragItem?.type === 'assessment';
+
+            return (
+              <React.Fragment key={mod._id}>
+              <div
+                draggable={!moduleUploadLocked && alignSettings.dragEnabled}
+                onDragStart={(e) => handleModuleDragStart(e, mod._id)}
+                onDragOver={(e) => handleModuleDragOver(e, mod._id)}
+                onDrop={(e) => handleModuleDrop(e, mod._id)}
+                onDragEnd={clearDragState}
+                className={`relative bg-white rounded-2xl border shadow-sm p-6 transition ${
+                  isDraggingThisMod
+                    ? 'opacity-50 border-primary-400 ring-2 ring-primary-200'
+                    : isLessonDropOnModule
+                    ? 'border-emerald-400 ring-2 ring-emerald-200 bg-emerald-50/20'
+                    : 'border-gray-100'
+                } ${isModDropBefore ? 'border-t-4 border-t-blue-600' : ''} ${
+                  isModDropAfter ? 'border-b-4 border-b-blue-600' : ''
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between pb-4 border-b border-gray-100 mb-4 gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    {!moduleUploadLocked && alignSettings.dragEnabled && (
+                      <span
+                        className="mt-1 p-1 rounded text-gray-400 hover:text-gray-700 hover:bg-gray-100 cursor-grab active:cursor-grabbing shrink-0"
+                        title="Drag to reorder module"
+                      >
+                        <GripHandle className="w-4 h-4" />
+                      </span>
                     )}
+                    <span className="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
+                      {modIdx + 1}
+                    </span>
+                    <div className="min-w-0">
+                      <h3 className="text-lg font-bold text-gray-800">{mod.title}</h3>
+                      {mod.description && !alignSettings.compactMode && (
+                        <p className="text-xs text-gray-500 mt-0.5">{mod.description}</p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {!moduleUploadLocked && alignSettings.showMoveButtons && (
+                      <div className="flex items-center border border-gray-200 rounded-lg overflow-hidden bg-white mr-1">
+                        <button
+                          type="button"
+                          disabled={modIdx === 0 || savingOrder}
+                          onClick={() => handleMoveModuleStep(modIdx, -1)}
+                          className="p-1.5 text-gray-600 hover:bg-gray-100 disabled:opacity-30 disabled:cursor-not-allowed transition"
+                          title="Move Module Up"
+                        >
+                          <HiOutlineChevronUp className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={modIdx === course.modules.length - 1 || savingOrder}
+                          onClick={() => handleMoveModuleStep(modIdx, 1)}
+                          className="p-1.5 text-gray-600 hover:bg-gray-100 border-l border-gray-200 disabled:opacity-30 disabled:cursor-not-allowed transition"
+                          title="Move Module Down"
+                        >
+                          <HiOutlineChevronDown className="w-4 h-4" />
+                        </button>
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => toggleModuleCollapse(mod._id)}
+                      className="px-2.5 py-1.5 rounded-lg bg-gray-50 hover:bg-gray-100 text-gray-600 border border-gray-200 text-xs font-semibold transition"
+                      title={isCollapsed ? 'Expand lectures' : 'Collapse lectures'}
+                    >
+                      {isCollapsed ? `Show (${mod.lessons?.length || 0})` : 'Hide'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={moduleUploadLocked}
+                      onClick={() => openAddLessonModal(mod._id)}
+                      className="px-3 py-1.5 rounded-lg bg-gray-50 hover:bg-blue-50 hover:text-blue-600 text-xs font-semibold border transition disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      + Add Lesson
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openCreateAssessment('assignment', mod._id)}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold transition"
+                      title="Attach an assignment right after this module"
+                    >
+                      + Assignment
+                    </button>
+                    <button
+                      type="button"
+                      disabled={moduleUploadLocked}
+                      onClick={() => openEditModuleModal(mod)}
+                      className="p-1.5 rounded-lg text-gray-500 hover:text-blue-600 hover:bg-blue-50 transition disabled:opacity-40 disabled:cursor-not-allowed"
+                      title="Edit Module Title & Description"
+                    >
+                      <HiOutlinePencilAlt className="w-5 h-5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={moduleUploadLocked}
+                      onClick={() => handleDeleteModule(mod._id)}
+                      className="p-1.5 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50 transition disabled:opacity-40 disabled:cursor-not-allowed"
+                      title="Delete Module"
+                    >
+                      <HiOutlineTrash className="w-5 h-5" />
+                    </button>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={moduleUploadLocked}
-                    onClick={() => openAddLessonModal(mod._id)}
-                    className="px-3 py-1.5 rounded-lg bg-gray-50 hover:bg-blue-50 hover:text-blue-600 text-xs font-semibold border transition disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    + Add Lesson
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openCreateAssessment('assignment', mod._id)}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold transition"
-                    title="Attach an assignment right after this module"
-                  >
-                    + Assignment
-                  </button>
-                  <button
-                    type="button"
-                    disabled={moduleUploadLocked}
-                    onClick={() => openEditModuleModal(mod)}
-                    className="p-1.5 rounded-lg text-gray-500 hover:text-blue-600 hover:bg-blue-50 transition disabled:opacity-40 disabled:cursor-not-allowed"
-                    title="Edit Module Title & Description"
-                  >
-                    <HiOutlinePencilAlt className="w-5 h-5" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={moduleUploadLocked}
-                    onClick={() => handleDeleteModule(mod._id)}
-                    className="p-1.5 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50 transition disabled:opacity-40 disabled:cursor-not-allowed"
-                    title="Delete Module"
-                  >
-                    <HiOutlineTrash className="w-5 h-5" />
-                  </button>
-                </div>
-              </div>
+                {/* Lessons Under Module */}
+                {!isCollapsed && (
+                  <div className="space-y-2">
+                    {mod.lessons && mod.lessons.length > 0 ? (
+                      mod.lessons.map((les, lesIdx) => {
+                        const cueCount = Array.isArray(les.transcriptCues) ? les.transcriptCues.length : 0;
+                        const mediaSrc = les.contentUrl || les.videoUrl || '';
+                        const isDraggingThisLesson =
+                          dragItem?.type === 'lesson' && dragItem?.lessonId === les._id;
+                        const isLesDropBefore =
+                          dropTarget?.type === 'lesson' &&
+                          dropTarget?.lessonId === les._id &&
+                          dropTarget?.position === 'before';
+                        const isLesDropAfter =
+                          dropTarget?.type === 'lesson' &&
+                          dropTarget?.lessonId === les._id &&
+                          dropTarget?.position === 'after';
 
-              {/* Lessons Under Module */}
-              <div className="space-y-2">
-                {mod.lessons && mod.lessons.length > 0 ? (
-                  mod.lessons.map((les, lesIdx) => {
-                    const cueCount = Array.isArray(les.transcriptCues) ? les.transcriptCues.length : 0;
-                    const mediaSrc = les.contentUrl || les.videoUrl || '';
-                    return (
+                        return (
+                          <div
+                            key={les._id}
+                            draggable={!moduleUploadLocked && alignSettings.dragEnabled}
+                            onDragStart={(e) => handleLessonDragStart(e, les._id, mod._id)}
+                            onDragOver={(e) => handleLessonDragOver(e, mod._id, les._id)}
+                            onDrop={(e) => handleLessonDrop(e, mod._id, les._id)}
+                            onDragEnd={clearDragState}
+                            className={`${
+                              alignSettings.compactMode ? 'p-2' : 'p-3'
+                            } bg-gray-50 rounded-xl flex flex-wrap items-center justify-between text-xs gap-2 border transition ${
+                              isDraggingThisLesson
+                                ? 'opacity-40 border-blue-400 ring-1 ring-blue-300'
+                                : 'border-transparent hover:border-gray-200'
+                            } ${isLesDropBefore ? 'border-t-2 border-t-blue-600 bg-blue-50/40' : ''} ${
+                              isLesDropAfter ? 'border-b-2 border-b-blue-600 bg-blue-50/40' : ''
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center gap-2 min-w-0">
+                              {!moduleUploadLocked && alignSettings.dragEnabled && (
+                                <span
+                                  className="p-0.5 rounded text-gray-400 hover:text-gray-700 cursor-grab active:cursor-grabbing shrink-0"
+                                  title="Drag to reorder lecture"
+                                >
+                                  <GripHandle className="w-3.5 h-3.5" />
+                                </span>
+                              )}
+                              <span className="text-gray-400 font-semibold">{lesIdx + 1}.</span>
+                              <span className="font-bold text-gray-800 truncate">{les.title}</span>
+                              <span className="px-2 py-0.5 rounded bg-gray-200 text-gray-600 uppercase text-[10px]">
+                                {les.contentType}
+                              </span>
+                              {!alignSettings.compactMode && (
+                                <>
+                                  {mediaSrc.startsWith('/media/') && (
+                                    <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 font-semibold text-[10px]">
+                                      Raw Media
+                                    </span>
+                                  )}
+                                  {cueCount > 0 && (
+                                    <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-700 font-semibold text-[10px]">
+                                      {cueCount} Transcript Lines
+                                    </span>
+                                  )}
+                                  {les.lessonInfo && (
+                                    <span className="px-2 py-0.5 rounded bg-purple-100 text-purple-700 font-semibold text-[10px]">
+                                      Info Attached
+                                    </span>
+                                  )}
+                                  {Array.isArray(les.attachments) && les.attachments.length > 0 && (
+                                    <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold text-[10px]">
+                                      {les.attachments.length} {les.attachments.length === 1 ? 'File' : 'Files'}
+                                    </span>
+                                  )}
+                                </>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              {!moduleUploadLocked && alignSettings.showMoveButtons && (
+                                <>
+                                  <div className="flex items-center border border-gray-200 rounded-lg overflow-hidden bg-white">
+                                    <button
+                                      type="button"
+                                      disabled={lesIdx === 0 || savingOrder}
+                                      onClick={() => handleMoveLessonStep(mod._id, lesIdx, -1)}
+                                      className="p-1 text-gray-600 hover:bg-gray-100 disabled:opacity-30 disabled:cursor-not-allowed transition"
+                                      title="Move Lecture Up"
+                                    >
+                                      <HiOutlineChevronUp className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={lesIdx === mod.lessons.length - 1 || savingOrder}
+                                      onClick={() => handleMoveLessonStep(mod._id, lesIdx, 1)}
+                                      className="p-1 text-gray-600 hover:bg-gray-100 border-l border-gray-200 disabled:opacity-30 disabled:cursor-not-allowed transition"
+                                      title="Move Lecture Down"
+                                    >
+                                      <HiOutlineChevronDown className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                  {course.modules.length > 1 && alignSettings.allowCrossModule && (
+                                    <select
+                                      aria-label={`Move ${les.title} to module`}
+                                      value=""
+                                      disabled={savingOrder}
+                                      onChange={(e) => {
+                                        if (e.target.value) {
+                                          handleMoveLessonToModule(mod._id, les._id, e.target.value, null);
+                                        }
+                                      }}
+                                      className="px-2 py-1 rounded-lg border border-gray-200 bg-white text-[11px] font-semibold text-gray-600 hover:border-primary-300 outline-none cursor-pointer"
+                                    >
+                                      <option value="">Move to...</option>
+                                      {course.modules.map((targetMod, tIdx) =>
+                                        targetMod._id !== mod._id ? (
+                                          <option key={targetMod._id} value={targetMod._id}>
+                                            M{tIdx + 1}: {targetMod.title.slice(0, 22)}
+                                          </option>
+                                        ) : null
+                                      )}
+                                    </select>
+                                  )}
+                                </>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setPreviewLesson({ ...les, moduleId: mod._id })}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 font-bold border border-teal-200 transition"
+                                title="Watch Video, Transcript & Lesson Info"
+                              >
+                                <HiOutlineEye className="w-3.5 h-3.5" />
+                                <span>Watch / Preview</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={moduleUploadLocked}
+                                onClick={() => openEditLessonModal(mod._id, les)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold border border-blue-200 transition disabled:opacity-40 disabled:cursor-not-allowed"
+                                title="Edit Lesson, Video & Transcript"
+                              >
+                                <HiOutlinePencilAlt className="w-3.5 h-3.5" />
+                                <span>Edit</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={moduleUploadLocked}
+                                onClick={() => handleDeleteLesson(les._id)}
+                                className="p-1.5 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50 transition disabled:opacity-40 disabled:cursor-not-allowed"
+                                title="Delete Lesson"
+                              >
+                                <HiOutlineTrash className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })
+                    ) : (
                       <div
-                        key={les._id}
-                        className="p-3 bg-gray-50 rounded-xl flex flex-wrap items-center justify-between text-xs gap-2"
+                        onDragOver={(e) => handleEmptyModuleDragOver(e, mod._id)}
+                        onDrop={(e) => handleEmptyModuleDrop(e, mod._id)}
+                        className={`rounded-xl border-2 border-dashed p-5 text-center text-xs transition ${
+                          isLessonDropOnModule
+                            ? 'border-emerald-500 bg-emerald-50 text-emerald-800 font-bold'
+                            : 'border-gray-200 text-gray-400 italic'
+                        }`}
                       >
-                        <div className="flex flex-wrap items-center gap-2 min-w-0">
-                          <span className="text-gray-400 font-semibold">{lesIdx + 1}.</span>
-                          <span className="font-bold text-gray-800 truncate">{les.title}</span>
-                          <span className="px-2 py-0.5 rounded bg-gray-200 text-gray-600 uppercase text-[10px]">
-                            {les.contentType}
-                          </span>
-                          {mediaSrc.startsWith('/media/') && (
-                            <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 font-semibold text-[10px]">
-                              Raw Media
-                            </span>
-                          )}
-                          {cueCount > 0 && (
-                            <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-700 font-semibold text-[10px]">
-                              {cueCount} Transcript Lines
-                            </span>
-                          )}
-                          {les.lessonInfo && (
-                            <span className="px-2 py-0.5 rounded bg-purple-100 text-purple-700 font-semibold text-[10px]">
-                              Info Attached
-                            </span>
-                          )}
-                          {Array.isArray(les.attachments) && les.attachments.length > 0 && (
-                            <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold text-[10px]">
-                              {les.attachments.length} {les.attachments.length === 1 ? 'File' : 'Files'}
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => setPreviewLesson({ ...les, moduleId: mod._id })}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 font-bold border border-teal-200 transition"
-                            title="Watch Video, Transcript & Lesson Info"
-                          >
-                            <HiOutlineEye className="w-3.5 h-3.5" />
-                            <span>Watch / Preview</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={moduleUploadLocked}
-                            onClick={() => openEditLessonModal(mod._id, les)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold border border-blue-200 transition disabled:opacity-40 disabled:cursor-not-allowed"
-                            title="Edit Lesson, Video & Transcript"
-                          >
-                            <HiOutlinePencilAlt className="w-3.5 h-3.5" />
-                            <span>Edit</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={moduleUploadLocked}
-                            onClick={() => handleDeleteLesson(les._id)}
-                            className="p-1.5 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50 transition disabled:opacity-40 disabled:cursor-not-allowed"
-                            title="Delete Lesson"
-                          >
-                            <HiOutlineTrash className="w-4 h-4" />
-                          </button>
-                        </div>
+                        {isLessonDropOnModule
+                          ? 'Drop lecture here to move into this module'
+                          : 'No lessons in this module yet. Drop a lecture here or click "+ Add Lesson".'}
                       </div>
-                    );
-                  })
-                ) : (
-                  <p className="text-xs text-gray-400 italic">No lessons in this module yet.</p>
+                    )}
+
+                    {mod.lessons && mod.lessons.length > 0 && showCrossDropZone && (
+                      <div
+                        onDragOver={(e) => handleEmptyModuleDragOver(e, mod._id)}
+                        onDrop={(e) => handleEmptyModuleDrop(e, mod._id)}
+                        className={`rounded-xl border-2 border-dashed px-4 py-2.5 text-center text-xs font-semibold transition ${
+                          isLessonDropOnModule
+                            ? 'border-emerald-500 bg-emerald-50 text-emerald-800'
+                            : 'border-emerald-200 bg-emerald-50/30 text-emerald-700'
+                        }`}
+                      >
+                        Drop lecture here to move into this module
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
-            </div>
-          ))
+
+              {/* Dynamic Between-Module Checkpoint Zone (Assignments, Quizzes & Exams) */}
+              <div
+                onDragOver={(e) => handleSlotDragOver(e, mod._id)}
+                onDrop={(e) => handleSlotDrop(e, mod._id)}
+                className={`relative ml-4 sm:ml-6 pl-4 sm:pl-5 border-l-2 border-dashed transition ${
+                  isSlotDropActive
+                    ? 'border-indigo-500'
+                    : slotCheckpoints.length > 0
+                    ? 'border-primary-300'
+                    : 'border-gray-200'
+                }`}
+              >
+                <div
+                  className={`rounded-xl border px-3.5 py-2.5 transition space-y-2.5 ${
+                    isSlotDropActive
+                      ? 'bg-indigo-50 border-indigo-400 border-dashed ring-2 ring-indigo-200'
+                      : slotCheckpoints.length > 0
+                      ? 'bg-white border-primary-200/80 shadow-sm'
+                      : isDraggingAssessment
+                      ? 'bg-indigo-50/40 border-dashed border-indigo-300'
+                      : 'bg-gray-50/70 border-dashed border-gray-200 hover:border-gray-300'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <span className="inline-flex items-center gap-1 font-bold uppercase tracking-wider text-gray-600">
+                        <HiOutlineClipboardCheck className="w-3.5 h-3.5 text-indigo-500" />
+                        {isLastMod
+                          ? `After Module ${modIdx + 1} (End of Course)`
+                          : `Between Module ${modIdx + 1} & Module ${modIdx + 2}`}
+                      </span>
+                      {slotCheckpoints.length > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-bold text-[10px]">
+                          {slotCheckpoints.length}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openCreateAssessment('assignment', mod._id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-bold transition"
+                      >
+                        <HiOutlinePlus className="w-3 h-3" />
+                        <span>Add Assignment</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openCreateAssessment('quiz', mod._id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-bold transition"
+                      >
+                        <HiOutlinePlus className="w-3 h-3" />
+                        <span>Add Quiz</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {isSlotDropActive && (
+                    <div className="rounded-lg bg-indigo-100/80 border border-indigo-300 px-3 py-2 text-center text-xs font-bold text-indigo-800">
+                      {isLastMod
+                        ? `Drop here to place after Module ${modIdx + 1}`
+                        : `Drop here to place between Module ${modIdx + 1} & Module ${modIdx + 2}`}
+                    </div>
+                  )}
+
+                  {slotCheckpoints.length > 0 && (
+                    <div className="space-y-2">
+                      {slotCheckpoints.map((cp) => {
+                        const isAssign = cp.type === 'assignment';
+                        const routePrefix = isAssign ? 'assignment' : 'quiz';
+                        const isDraggingThisCp =
+                          dragItem?.type === 'assessment' &&
+                          String(dragItem?.assessmentId) === String(cp._id);
+                        return (
+                          <div
+                            key={cp._id}
+                            draggable={alignSettings.dragEnabled}
+                            onDragStart={(e) => handleAssessmentDragStart(e, cp)}
+                            onDragEnd={clearDragState}
+                            className={`rounded-xl border p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs transition ${
+                              isDraggingThisCp
+                                ? 'opacity-40 border-indigo-400 ring-1 ring-indigo-300'
+                                : isAssign
+                                ? 'bg-emerald-50/50 border-emerald-200 hover:border-emerald-300'
+                                : cp.type === 'exam'
+                                ? 'bg-amber-50/50 border-amber-200 hover:border-amber-300'
+                                : 'bg-indigo-50/50 border-indigo-200 hover:border-indigo-300'
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+                              {alignSettings.dragEnabled && (
+                                <span
+                                  className="p-0.5 rounded text-gray-400 hover:text-gray-700 cursor-grab active:cursor-grabbing shrink-0"
+                                  title="Drag to another module slot"
+                                >
+                                  <GripHandle className="w-3.5 h-3.5" />
+                                </span>
+                              )}
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                  isAssign
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : cp.type === 'exam'
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-indigo-100 text-indigo-800'
+                                }`}
+                              >
+                                {cp.type}
+                              </span>
+                              <span className="font-bold text-gray-900 truncate">{cp.title}</span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase ${
+                                  cp.isPublished
+                                    ? 'bg-white text-emerald-700 border border-emerald-200'
+                                    : 'bg-amber-100 text-amber-800'
+                                }`}
+                              >
+                                {cp.isPublished ? 'Published' : 'Hidden'}
+                              </span>
+                              <span className="font-mono text-[10px] text-gray-500">
+                                {cp.questionCount ?? 0} {isAssign ? 'tasks' : 'qs'} • {cp.totalMarks} pts
+                              </span>
+                              {!isLastMod && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleAssessmentGate(cp)}
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold border transition ${
+                                    cp.unlocksNextModule
+                                      ? 'bg-amber-100 text-amber-900 border-amber-300 hover:bg-amber-200'
+                                      : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-100'
+                                  }`}
+                                  title="Toggle whether students must complete this before Module unlocks"
+                                >
+                                  {cp.unlocksNextModule
+                                    ? `🔒 Unlocks Mod ${modIdx + 2}`
+                                    : '🔓 Optional'}
+                                </button>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              <select
+                                aria-label={`Move ${cp.title} to slot`}
+                                value={String(cp.afterModule || '')}
+                                onChange={(e) => handleMoveAssessmentToSlot(cp._id, e.target.value)}
+                                className="px-2 py-1 rounded-lg border border-gray-200 bg-white text-[10px] font-semibold text-gray-700 outline-none cursor-pointer"
+                              >
+                                <option value="">Course-Wide</option>
+                                {course.modules.map((mOpt, mOptIdx) => (
+                                  <option key={mOpt._id} value={mOpt._id}>
+                                    {mOptIdx < course.modules.length - 1
+                                      ? `Between M${mOptIdx + 1} & M${mOptIdx + 2}`
+                                      : `After M${mOptIdx + 1} (End)`}
+                                  </option>
+                                ))}
+                              </select>
+                              <Link
+                                to={`/course/${id}/${routePrefix}/${cp._id}`}
+                                className="px-2 py-1 rounded-lg bg-white text-teal-700 border border-teal-200 text-[10px] font-bold hover:bg-teal-50"
+                              >
+                                Preview
+                              </Link>
+                              <button
+                                type="button"
+                                onClick={() => setQuestionBankFor(cp)}
+                                className="px-2 py-1 rounded-lg bg-white text-indigo-700 border border-indigo-200 text-[10px] font-bold hover:bg-indigo-50"
+                              >
+                                {isAssign ? 'Tasks' : 'Qs'} (AI)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openEditAssessment(cp)}
+                                className="px-2 py-1 rounded-lg bg-white text-blue-700 border border-blue-200 text-[10px] font-bold hover:bg-blue-50"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleMoveAssessmentToSlot(cp._id, null)}
+                                className="px-2 py-1 rounded-lg bg-white text-gray-600 border border-gray-200 text-[10px] font-bold hover:bg-gray-100"
+                                title="Detach back to Course-Wide bank"
+                              >
+                                Detach
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteAssessment(cp._id)}
+                                className="p-1 rounded-lg text-rose-500 hover:bg-rose-50"
+                                title="Delete"
+                              >
+                                <HiOutlineTrash className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+              </React.Fragment>
+            );
+          })
         ) : (
           <div className="bg-white rounded-2xl p-12 text-center border border-gray-100 shadow-sm">
             <HiOutlineBookOpen className="w-12 h-12 text-blue-500 mx-auto mb-3" />
@@ -771,7 +1959,16 @@ const EditCourse = () => {
       </div>
 
       {/* Course Assignments, Quizzes & Exams Studio */}
-      <div id="assessments" className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6 space-y-4">
+      <div
+        id="assessments"
+        onDragOver={(e) => handleSlotDragOver(e, null)}
+        onDrop={(e) => handleSlotDrop(e, null)}
+        className={`bg-white rounded-2xl border shadow-sm p-6 space-y-4 transition ${
+          dropTarget?.type === 'assessment-slot' && dropTarget?.moduleId === '__unplaced__'
+            ? 'border-indigo-400 ring-2 ring-indigo-200 bg-indigo-50/20'
+            : 'border-gray-100'
+        }`}
+      >
         <div className="flex flex-wrap justify-between items-center gap-3 pb-3 border-b border-gray-100">
           <div>
             <h3 className="text-base font-bold text-gray-900 flex items-center gap-2">
@@ -857,10 +2054,36 @@ const EditCourse = () => {
               {visibleAssessments.map((a) => {
                 const isAssign = a.type === 'assignment';
                 const routePrefix = isAssign ? 'assignment' : 'quiz';
+                const modIdxHere = a.afterModule
+                  ? (course?.modules || []).findIndex((m) => String(m._id) === String(a.afterModule))
+                  : -1;
+                const isAtLastMod =
+                  modIdxHere >= 0 && modIdxHere === (course?.modules?.length || 0) - 1;
+                const isDraggingThisA =
+                  dragItem?.type === 'assessment' &&
+                  String(dragItem?.assessmentId) === String(a._id);
                 return (
-                  <div key={a._id} className="py-3.5 flex flex-wrap justify-between items-start gap-3 text-xs">
+                  <div
+                    key={a._id}
+                    draggable={alignSettings.dragEnabled}
+                    onDragStart={(e) => handleAssessmentDragStart(e, a)}
+                    onDragEnd={clearDragState}
+                    className={`py-3.5 flex flex-wrap justify-between items-start gap-3 text-xs transition rounded-lg px-2 -mx-2 ${
+                      isDraggingThisA
+                        ? 'opacity-40 bg-indigo-50 ring-1 ring-indigo-300'
+                        : 'hover:bg-gray-50/70'
+                    }`}
+                  >
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
+                        {alignSettings.dragEnabled && (
+                          <span
+                            className="p-0.5 rounded text-gray-400 hover:text-gray-700 cursor-grab active:cursor-grabbing shrink-0"
+                            title="Drag between modules"
+                          >
+                            <GripHandle className="w-3.5 h-3.5" />
+                          </span>
+                        )}
                         <span
                           className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
                             isAssign
@@ -882,13 +2105,22 @@ const EditCourse = () => {
                         </span>
                         {a.afterModuleTitle && (
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-primary-50 text-primary-700 border border-primary-200">
-                            After: {a.afterModuleTitle}
+                            {formatSlotLabel(a.afterModule)}
                           </span>
                         )}
-                        {isAssign && a.unlocksNextModule && a.afterModuleTitle && (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                            🔒 Unlocks Next Module
-                          </span>
+                        {a.afterModule && !isAtLastMod && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleAssessmentGate(a)}
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border transition ${
+                              a.unlocksNextModule
+                                ? 'bg-amber-100 text-amber-900 border-amber-300 hover:bg-amber-200'
+                                : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-100'
+                            }`}
+                            title="Click to toggle whether completing this unlocks the next module"
+                          >
+                            {a.unlocksNextModule ? `🔒 Unlocks Mod ${modIdxHere + 2}` : '🔓 Optional'}
+                          </button>
                         )}
                       </div>
                       {a.description && (
@@ -902,6 +2134,23 @@ const EditCourse = () => {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {course?.modules?.length > 0 && (
+                        <select
+                          aria-label={`Place ${a.title}`}
+                          value={String(a.afterModule || '')}
+                          onChange={(e) => handleMoveAssessmentToSlot(a._id, e.target.value)}
+                          className="px-2 py-1 rounded-lg border border-gray-200 bg-white text-[11px] font-semibold text-gray-700 outline-none cursor-pointer"
+                        >
+                          <option value="">Course-Wide</option>
+                          {course.modules.map((mOpt, mOptIdx) => (
+                            <option key={mOpt._id} value={mOpt._id}>
+                              {mOptIdx < course.modules.length - 1
+                                ? `Between M${mOptIdx + 1} & M${mOptIdx + 2}`
+                                : `After M${mOptIdx + 1} (End)`}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                       <Link
                         to={`/course/${id}/${routePrefix}/${a._id}`}
                         className="px-2.5 py-1 rounded-lg bg-teal-50 text-teal-700 border border-teal-200 font-bold"

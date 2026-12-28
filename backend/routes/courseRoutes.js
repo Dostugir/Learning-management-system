@@ -20,6 +20,7 @@ const {
   addModule,
   updateModule,
   deleteModule,
+  reorderCurriculum,
   addLesson,
   updateLesson,
   deleteLesson,
@@ -93,6 +94,7 @@ router.put('/:id', protect, authorize('instructor', 'admin'), updateCourse);
 router.delete('/:id', protect, authorize('instructor', 'admin'), deleteCourse);
 
 // Module management routes
+router.put('/:courseId/reorder', protect, authorize('instructor', 'admin'), reorderCurriculum);
 router.post('/:courseId/modules', protect, authorize('instructor', 'admin'), addModule);
 router.put('/modules/:moduleId', protect, authorize('instructor', 'admin'), updateModule);
 router.delete('/modules/:moduleId', protect, authorize('instructor', 'admin'), deleteModule);
