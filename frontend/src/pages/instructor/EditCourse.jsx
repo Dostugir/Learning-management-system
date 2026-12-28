@@ -195,7 +195,6 @@ const EditCourse = () => {
   const [builderDefaultModule, setBuilderDefaultModule] = useState('');
   const [editingAssessment, setEditingAssessment] = useState(null);
   const [questionBankFor, setQuestionBankFor] = useState(null);
-  const [assessmentFilter, setAssessmentFilter] = useState('all'); // 'all' | 'assignment' | 'quiz'
   const [autoAssigning, setAutoAssigning] = useState(false);
 
   const openCreateAssessment = (type = 'assignment', afterModuleId = '') => {
@@ -1227,14 +1226,15 @@ const EditCourse = () => {
 
       {/* Curriculum Alignment Toolbar & Settings */}
       {course.modules && course.modules.length > 0 && (
-        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-4 space-y-4">
+        <div id="assessments" className="bg-white rounded-2xl border border-gray-200 shadow-sm p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2.5 text-xs">
               <span className="inline-flex items-center gap-1.5 font-bold text-gray-800">
                 <HiOutlineSwitchVertical className="w-4 h-4 text-primary-600" />
                 <span>
                   {course.modules.length} {course.modules.length === 1 ? 'Module' : 'Modules'} •{' '}
-                  {course.modules.reduce((acc, m) => acc + (m.lessons?.length || 0), 0)} Lectures
+                  {course.modules.reduce((acc, m) => acc + (m.lessons?.length || 0), 0)} Lectures •{' '}
+                  {assessments.length} {assessments.length === 1 ? 'Checkpoint' : 'Checkpoints'}
                 </span>
               </span>
               {!moduleUploadLocked && alignSettings.dragEnabled && (
@@ -1277,6 +1277,18 @@ const EditCourse = () => {
                     <span>{savingOrder ? 'Saving...' : 'Save Alignment'}</span>
                   </button>
                 </>
+              )}
+
+              {assessments.some((a) => a.type === 'assignment' && !a.afterModule) && (
+                <button
+                  type="button"
+                  onClick={handleAutoAssignModules}
+                  disabled={autoAssigning}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-300 text-xs font-bold transition disabled:opacity-50"
+                  title="Automatically place unplaced assignments sequentially across modules"
+                >
+                  {autoAssigning ? 'Assigning...' : 'Auto-Assign to Modules'}
+                </button>
               )}
 
               <button
@@ -1385,6 +1397,15 @@ const EditCourse = () => {
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
+                      onClick={handleAutoAssignModules}
+                      disabled={autoAssigning || assessments.filter((a) => a.type === 'assignment').length === 0}
+                      className="px-3 py-1.5 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 text-xs font-bold transition disabled:opacity-50"
+                      title="Automatically distribute assignments sequentially across modules"
+                    >
+                      {autoAssigning ? 'Assigning...' : 'Auto-Assign to Modules'}
+                    </button>
+                    <button
+                      type="button"
                       onClick={handleSortLessonsAlpha}
                       disabled={savingOrder}
                       className="px-3 py-1.5 rounded-lg bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 text-xs font-bold transition disabled:opacity-50"
@@ -1430,9 +1451,13 @@ const EditCourse = () => {
               !moduleUploadLocked;
 
             const isLastMod = modIdx === course.modules.length - 1;
-            const slotCheckpoints = assessments.filter(
-              (a) => String(a.afterModule || '') === String(mod._id)
-            );
+            const validModuleIds = new Set((course.modules || []).map((m) => String(m._id)));
+            const slotCheckpoints = assessments.filter((a) => {
+              const modRef = a.afterModule ? String(a.afterModule) : '';
+              if (modRef === String(mod._id)) return true;
+              if (isLastMod && (!modRef || !validModuleIds.has(modRef))) return true;
+              return false;
+            });
             const isSlotDropActive =
               dropTarget?.type === 'assessment-slot' &&
               dropTarget?.moduleId === String(mod._id);
@@ -1853,10 +1878,15 @@ const EditCourse = () => {
                               >
                                 {cp.isPublished ? 'Published' : 'Hidden'}
                               </span>
+                              {!cp.afterModule && (
+                                <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-gray-200 text-gray-700">
+                                  Course-Wide
+                                </span>
+                              )}
                               <span className="font-mono text-[10px] text-gray-500">
                                 {cp.questionCount ?? 0} {isAssign ? 'tasks' : 'qs'} • {cp.totalMarks} pts
                               </span>
-                              {!isLastMod && (
+                              {!isLastMod && cp.afterModule && (
                                 <button
                                   type="button"
                                   onClick={() => handleToggleAssessmentGate(cp)}
@@ -1881,7 +1911,7 @@ const EditCourse = () => {
                                 onChange={(e) => handleMoveAssessmentToSlot(cp._id, e.target.value)}
                                 className="px-2 py-1 rounded-lg border border-gray-200 bg-white text-[10px] font-semibold text-gray-700 outline-none cursor-pointer"
                               >
-                                <option value="">Course-Wide</option>
+                                {!cp.afterModule && <option value="">Course-Wide (Select slot)</option>}
                                 {course.modules.map((mOpt, mOptIdx) => (
                                   <option key={mOpt._id} value={mOpt._id}>
                                     {mOptIdx < course.modules.length - 1
@@ -1912,14 +1942,6 @@ const EditCourse = () => {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => handleMoveAssessmentToSlot(cp._id, null)}
-                                className="px-2 py-1 rounded-lg bg-white text-gray-600 border border-gray-200 text-[10px] font-bold hover:bg-gray-100"
-                                title="Detach back to Course-Wide bank"
-                              >
-                                Detach
-                              </button>
-                              <button
-                                type="button"
                                 onClick={() => handleDeleteAssessment(cp._id)}
                                 className="p-1 rounded-lg text-rose-500 hover:bg-rose-50"
                                 title="Delete"
@@ -1938,10 +1960,10 @@ const EditCourse = () => {
             );
           })
         ) : (
-          <div className="bg-white rounded-2xl p-12 text-center border border-gray-100 shadow-sm">
-            <HiOutlineBookOpen className="w-12 h-12 text-blue-500 mx-auto mb-3" />
+          <div className="bg-white rounded-2xl p-12 text-center border border-gray-100 shadow-sm space-y-4">
+            <HiOutlineBookOpen className="w-12 h-12 text-blue-500 mx-auto" />
             <h3 className="text-lg font-bold text-gray-800">Your Course Has No Modules Yet</h3>
-            <p className="text-sm text-gray-500 mb-6">
+            <p className="text-sm text-gray-500">
               {moduleUploadLocked
                 ? 'Module uploads are locked until Admin approves your course creation permission.'
                 : 'Start building your syllabus by adding modules and video/text lessons.'}
@@ -1954,237 +1976,62 @@ const EditCourse = () => {
             >
               + Create First Module
             </button>
+
+            {assessments.length > 0 && (
+              <div className="mt-6 pt-5 border-t border-gray-100 text-left space-y-2">
+                <p className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                  Existing Checkpoints ({assessments.length})
+                </p>
+                {assessments.map((cp) => {
+                  const isAssign = cp.type === 'assignment';
+                  const routePrefix = isAssign ? 'assignment' : 'quiz';
+                  return (
+                    <div
+                      key={cp._id}
+                      className="rounded-xl border border-gray-200 bg-gray-50 p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <span className="px-2 py-0.5 rounded bg-white border text-[10px] font-bold uppercase">
+                          {cp.type}
+                        </span>
+                        <span className="font-bold text-gray-900 truncate">{cp.title}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Link
+                          to={`/course/${id}/${routePrefix}/${cp._id}`}
+                          className="px-2 py-1 rounded-lg bg-white text-teal-700 border border-teal-200 text-[10px] font-bold"
+                        >
+                          Preview
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => setQuestionBankFor(cp)}
+                          className="px-2 py-1 rounded-lg bg-white text-indigo-700 border border-indigo-200 text-[10px] font-bold"
+                        >
+                          {isAssign ? 'Tasks' : 'Qs'} (AI)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditAssessment(cp)}
+                          className="px-2 py-1 rounded-lg bg-white text-blue-700 border border-blue-200 text-[10px] font-bold"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteAssessment(cp._id)}
+                          className="p-1 rounded-lg text-rose-500 hover:bg-rose-50"
+                        >
+                          <HiOutlineTrash className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
-      </div>
-
-      {/* Course Assignments, Quizzes & Exams Studio */}
-      <div
-        id="assessments"
-        onDragOver={(e) => handleSlotDragOver(e, null)}
-        onDrop={(e) => handleSlotDrop(e, null)}
-        className={`bg-white rounded-2xl border shadow-sm p-6 space-y-4 transition ${
-          dropTarget?.type === 'assessment-slot' && dropTarget?.moduleId === '__unplaced__'
-            ? 'border-indigo-400 ring-2 ring-indigo-200 bg-indigo-50/20'
-            : 'border-gray-100'
-        }`}
-      >
-        <div className="flex flex-wrap justify-between items-center gap-3 pb-3 border-b border-gray-100">
-          <div>
-            <h3 className="text-base font-bold text-gray-900 flex items-center gap-2">
-              <HiOutlineClipboardCheck className="w-5 h-5 text-indigo-600" />
-              <span>Course Assignments &amp; Quizzes ({assessments.length})</span>
-            </h3>
-            <p className="text-xs text-gray-500">
-              Create with AI or manually configure assignments (with rubrics &amp; due dates), quizzes, and exams.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={handleAutoAssignModules}
-              disabled={autoAssigning || assessments.filter((a) => a.type === 'assignment').length === 0}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 text-xs font-bold transition disabled:opacity-50"
-              title="Automatically distribute assignments sequentially across modules"
-            >
-              {autoAssigning ? 'Assigning...' : 'Auto-Assign to Modules'}
-            </button>
-            <button
-              type="button"
-              onClick={() => openCreateAssessment('assignment')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition"
-            >
-              <HiOutlineSparkles className="w-3.5 h-3.5" />
-              + New Assignment
-            </button>
-            <button
-              type="button"
-              onClick={() => openCreateAssessment('quiz')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition"
-            >
-              <HiOutlineSparkles className="w-3.5 h-3.5" />
-              + New Quiz / Exam
-            </button>
-          </div>
-        </div>
-
-        {/* Filter Chips */}
-        <div className="flex flex-wrap gap-2">
-          {[
-            { id: 'all', label: `All (${assessments.length})` },
-            {
-              id: 'assignment',
-              label: `Assignments (${assessments.filter((a) => a.type === 'assignment').length})`,
-            },
-            {
-              id: 'quiz',
-              label: `Quizzes & Exams (${assessments.filter((a) => a.type !== 'assignment').length})`,
-            },
-          ].map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => setAssessmentFilter(f.id)}
-              className={`px-3 py-1 rounded-full text-xs font-bold border transition ${
-                assessmentFilter === f.id
-                  ? 'bg-primary-900 text-white border-primary-900'
-                  : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
-
-        {(() => {
-          const visibleAssessments = assessments.filter((a) => {
-            if (assessmentFilter === 'assignment') return a.type === 'assignment';
-            if (assessmentFilter === 'quiz') return a.type !== 'assignment';
-            return true;
-          });
-          if (visibleAssessments.length === 0) {
-            return (
-              <p className="text-xs text-gray-400 italic py-4">
-                No {assessmentFilter === 'assignment' ? 'assignments' : assessmentFilter === 'quiz' ? 'quizzes/exams' : 'assignments or quizzes'} yet. Click &ldquo;+ New Assignment&rdquo; or &ldquo;+ New Quiz / Exam&rdquo; to create with AI or manually!
-              </p>
-            );
-          }
-          return (
-            <div className="divide-y divide-gray-100">
-              {visibleAssessments.map((a) => {
-                const isAssign = a.type === 'assignment';
-                const routePrefix = isAssign ? 'assignment' : 'quiz';
-                const modIdxHere = a.afterModule
-                  ? (course?.modules || []).findIndex((m) => String(m._id) === String(a.afterModule))
-                  : -1;
-                const isAtLastMod =
-                  modIdxHere >= 0 && modIdxHere === (course?.modules?.length || 0) - 1;
-                const isDraggingThisA =
-                  dragItem?.type === 'assessment' &&
-                  String(dragItem?.assessmentId) === String(a._id);
-                return (
-                  <div
-                    key={a._id}
-                    draggable={alignSettings.dragEnabled}
-                    onDragStart={(e) => handleAssessmentDragStart(e, a)}
-                    onDragEnd={clearDragState}
-                    className={`py-3.5 flex flex-wrap justify-between items-start gap-3 text-xs transition rounded-lg px-2 -mx-2 ${
-                      isDraggingThisA
-                        ? 'opacity-40 bg-indigo-50 ring-1 ring-indigo-300'
-                        : 'hover:bg-gray-50/70'
-                    }`}
-                  >
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        {alignSettings.dragEnabled && (
-                          <span
-                            className="p-0.5 rounded text-gray-400 hover:text-gray-700 cursor-grab active:cursor-grabbing shrink-0"
-                            title="Drag between modules"
-                          >
-                            <GripHandle className="w-3.5 h-3.5" />
-                          </span>
-                        )}
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                            isAssign
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : a.type === 'exam'
-                              ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                              : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
-                          }`}
-                        >
-                          {a.type}
-                        </span>
-                        <span className="font-bold text-sm text-gray-900">{a.title}</span>
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                            a.isPublished ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-                          }`}
-                        >
-                          {a.isPublished ? 'Published' : 'Hidden'}
-                        </span>
-                        {a.afterModuleTitle && (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-primary-50 text-primary-700 border border-primary-200">
-                            {formatSlotLabel(a.afterModule)}
-                          </span>
-                        )}
-                        {a.afterModule && !isAtLastMod && (
-                          <button
-                            type="button"
-                            onClick={() => handleToggleAssessmentGate(a)}
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border transition ${
-                              a.unlocksNextModule
-                                ? 'bg-amber-100 text-amber-900 border-amber-300 hover:bg-amber-200'
-                                : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-100'
-                            }`}
-                            title="Click to toggle whether completing this unlocks the next module"
-                          >
-                            {a.unlocksNextModule ? `🔒 Unlocks Mod ${modIdxHere + 2}` : '🔓 Optional'}
-                          </button>
-                        )}
-                      </div>
-                      {a.description && (
-                        <p className="text-gray-600 line-clamp-1">{a.description}</p>
-                      )}
-                      <p className="text-gray-500 font-mono text-[11px]">
-                        {a.questionCount ?? 0} {isAssign ? 'tasks' : 'questions'} • {a.totalMarks} marks (pass: {a.passingMarks})
-                        {a.duration > 0 ? ` • ${a.duration} mins` : isAssign ? ' • Untimed' : ''}
-                        {a.dueDate ? ` • Due: ${new Date(a.dueDate).toLocaleDateString()}` : ''}
-                      </p>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      {course?.modules?.length > 0 && (
-                        <select
-                          aria-label={`Place ${a.title}`}
-                          value={String(a.afterModule || '')}
-                          onChange={(e) => handleMoveAssessmentToSlot(a._id, e.target.value)}
-                          className="px-2 py-1 rounded-lg border border-gray-200 bg-white text-[11px] font-semibold text-gray-700 outline-none cursor-pointer"
-                        >
-                          <option value="">Course-Wide</option>
-                          {course.modules.map((mOpt, mOptIdx) => (
-                            <option key={mOpt._id} value={mOpt._id}>
-                              {mOptIdx < course.modules.length - 1
-                                ? `Between M${mOptIdx + 1} & M${mOptIdx + 2}`
-                                : `After M${mOptIdx + 1} (End)`}
-                            </option>
-                          ))}
-                        </select>
-                      )}
-                      <Link
-                        to={`/course/${id}/${routePrefix}/${a._id}`}
-                        className="px-2.5 py-1 rounded-lg bg-teal-50 text-teal-700 border border-teal-200 font-bold"
-                      >
-                        {isAssign ? 'Preview Assignment' : 'Preview Quiz'}
-                      </Link>
-                      <button
-                        type="button"
-                        onClick={() => setQuestionBankFor(a)}
-                        className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold"
-                      >
-                        {isAssign ? 'Tasks (AI)' : 'Questions (AI)'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openEditAssessment(a)}
-                        className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 font-bold"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteAssessment(a._id)}
-                        className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50"
-                      >
-                        <HiOutlineTrash className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          );
-        })()}
       </div>
 
       {/* Edit Course Info Modal */}
