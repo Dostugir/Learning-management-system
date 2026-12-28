@@ -10,7 +10,7 @@
  * - View / Edit / Publish / Delete Course Quizzes & AI Quiz Generation
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import API from '../../api/axios';
 import AIWriterButton from '../../components/common/AIWriterButton';
@@ -44,6 +44,7 @@ import {
   HiOutlineChevronDown,
   HiOutlineCheck,
   HiOutlineRefresh,
+  HiOutlineClock,
 } from 'react-icons/hi';
 
 const GripHandle = ({ className = 'w-4 h-4' }) => (
@@ -106,6 +107,50 @@ const mediaTypeRank = (contentType = '') => {
   return 2;
 };
 
+const getLessonTimestampMs = (les) => {
+  const raw = les?.createdAt || les?.releaseAt || '';
+  if (!raw) return 0;
+  const ms = new Date(raw).getTime();
+  return Number.isFinite(ms) ? ms : 0;
+};
+
+const getLessonDurationMin = (les) => {
+  const n = Number(les?.duration);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+
+const formatShortTimestamp = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+};
+
+const tieBreakLessons = (a, b) => {
+  const orderDiff = Number(a?.order || 0) - Number(b?.order || 0);
+  if (orderDiff !== 0) return orderDiff;
+  return String(a?._id || '').localeCompare(String(b?._id || ''));
+};
+
+const didModulesOrderChange = (prevMods = [], nextMods = []) => {
+  if (prevMods.length !== nextMods.length) return true;
+  for (let i = 0; i < prevMods.length; i += 1) {
+    if (String(prevMods[i]?._id) !== String(nextMods[i]?._id)) return true;
+    const prevLessons = prevMods[i]?.lessons || [];
+    const nextLessons = nextMods[i]?.lessons || [];
+    if (prevLessons.length !== nextLessons.length) return true;
+    for (let j = 0; j < prevLessons.length; j += 1) {
+      if (String(prevLessons[j]?._id) !== String(nextLessons[j]?._id)) return true;
+    }
+  }
+  return false;
+};
+
 const CATEGORIES = [
   'Web Development',
   'Artificial Intelligence',
@@ -136,6 +181,9 @@ const EditCourse = () => {
   const [savingOrder, setSavingOrder] = useState(false);
   const [hasUnsavedOrder, setHasUnsavedOrder] = useState(false);
   const [savedModulesSnapshot, setSavedModulesSnapshot] = useState(null);
+  const [sortScope, setSortScope] = useState('all');
+  const [lastOrderSnapshot, setLastOrderSnapshot] = useState(null);
+  const reorderSeqRef = useRef(0);
 
   useEffect(() => {
     try {
@@ -246,6 +294,12 @@ const EditCourse = () => {
       setCourse(crs);
       setHasUnsavedOrder(false);
       setSavedModulesSnapshot(null);
+      setLastOrderSnapshot(null);
+      setSortScope((prev) =>
+        prev === 'all' || (crs?.modules || []).some((m) => String(m._id) === String(prev))
+          ? prev
+          : 'all'
+      );
       setAssessments(assessRes.data?.assessments || []);
       setSettings(setRes.data?.settings || null);
 
@@ -521,7 +575,12 @@ const EditCourse = () => {
     setDropTarget(null);
   };
 
-  const persistCurriculumOrder = async (nextModules, previousModules) => {
+  const persistCurriculumOrder = async (
+    nextModules,
+    previousModules,
+    successMessage = 'Curriculum order saved'
+  ) => {
+    const seq = ++reorderSeqRef.current;
     try {
       setSavingOrder(true);
       const payload = {
@@ -531,14 +590,16 @@ const EditCourse = () => {
         })),
       };
       const { data } = await API.put(`/courses/${id}/reorder`, payload);
+      if (seq !== reorderSeqRef.current) return;
       const serverModules = Array.isArray(data.modules)
         ? data.modules
         : renumberModules(nextModules);
       setCourse((prev) => (prev ? { ...prev, modules: serverModules } : prev));
       setHasUnsavedOrder(false);
       setSavedModulesSnapshot(null);
-      toast.success('Curriculum order saved');
+      toast.success(successMessage);
     } catch (err) {
+      if (seq !== reorderSeqRef.current) return;
       if (previousModules) {
         setCourse((prev) => (prev ? { ...prev, modules: previousModules } : prev));
       }
@@ -546,22 +607,47 @@ const EditCourse = () => {
       setSavedModulesSnapshot(null);
       toast.error(err.response?.data?.message || 'Failed to save curriculum order.');
     } finally {
-      setSavingOrder(false);
+      if (seq === reorderSeqRef.current) {
+        setSavingOrder(false);
+      }
     }
   };
 
-  const commitModulesOrder = (nextModulesRaw, previousModules) => {
+  const commitModulesOrder = (
+    nextModulesRaw,
+    previousModules,
+    successMessage = 'Curriculum order saved',
+    { recordUndo = true } = {}
+  ) => {
     const nextModules = renumberModules(nextModulesRaw);
+    if (!didModulesOrderChange(previousModules, nextModules)) return false;
+
+    if (recordUndo) {
+      setLastOrderSnapshot(previousModules);
+    }
     setCourse((prev) => (prev ? { ...prev, modules: nextModules } : prev));
 
     if (alignSettings.autoSave) {
-      persistCurriculumOrder(nextModules, previousModules);
+      persistCurriculumOrder(nextModules, previousModules, successMessage);
     } else {
       if (!hasUnsavedOrder) {
         setSavedModulesSnapshot(previousModules);
       }
       setHasUnsavedOrder(true);
+      if (successMessage && successMessage !== 'Curriculum order saved') {
+        toast.success(`${successMessage} (click Save Alignment to persist)`);
+      }
     }
+    return true;
+  };
+
+  const handleUndoLastOrder = () => {
+    if (!lastOrderSnapshot || !course?.modules || savingOrder) return;
+    const snapshot = lastOrderSnapshot;
+    setLastOrderSnapshot(null);
+    commitModulesOrder(snapshot, course.modules, 'Restored previous curriculum order', {
+      recordUndo: false,
+    });
   };
 
   const handleSaveManualOrder = () => {
@@ -639,35 +725,72 @@ const EditCourse = () => {
     commitModulesOrder(next, previous);
   };
 
-  const handleSortLessonsAlpha = () => {
+  const applyScopedLessonSort = (comparator, label) => {
     if (moduleUploadLocked || !course?.modules?.length) return;
     const previous = course.modules;
-    const next = previous.map((mod) => ({
-      ...mod,
-      lessons: [...(mod.lessons || [])].sort((a, b) =>
-        String(a.title || '').localeCompare(String(b.title || ''), undefined, { sensitivity: 'base' })
-      ),
-    }));
-    commitModulesOrder(next, previous);
-    toast.success(alignSettings.autoSave ? 'Lectures sorted A–Z & saved' : 'Lectures sorted A–Z (save to persist)');
+    const validScope =
+      sortScope === 'all' || previous.some((m) => String(m._id) === String(sortScope))
+        ? sortScope
+        : 'all';
+
+    const next = previous.map((mod) => {
+      if (validScope !== 'all' && String(mod._id) !== String(validScope)) return mod;
+      const sorted = [...(mod.lessons || [])].sort((a, b) => {
+        const diff = comparator(a, b);
+        if (diff !== 0) return diff;
+        return tieBreakLessons(a, b);
+      });
+      return { ...mod, lessons: sorted };
+    });
+
+    if (!didModulesOrderChange(previous, next)) {
+      toast('Lectures are already aligned in that order.');
+      return;
+    }
+
+    const scopeSuffix =
+      validScope === 'all'
+        ? ''
+        : ` in Module ${previous.findIndex((m) => String(m._id) === String(validScope)) + 1}`;
+    commitModulesOrder(next, previous, `${label}${scopeSuffix}`);
+  };
+
+  const handleSortLessonsByTime = (direction = 'asc') => {
+    applyScopedLessonSort(
+      (a, b) =>
+        direction === 'asc'
+          ? getLessonTimestampMs(a) - getLessonTimestampMs(b)
+          : getLessonTimestampMs(b) - getLessonTimestampMs(a),
+      direction === 'asc' ? 'Sorted by time (Oldest → Newest)' : 'Sorted by time (Newest → Oldest)'
+    );
+  };
+
+  const handleSortLessonsByDuration = (direction = 'asc') => {
+    applyScopedLessonSort(
+      (a, b) =>
+        direction === 'asc'
+          ? getLessonDurationMin(a) - getLessonDurationMin(b)
+          : getLessonDurationMin(b) - getLessonDurationMin(a),
+      direction === 'asc'
+        ? 'Sorted by duration (Shortest → Longest)'
+        : 'Sorted by duration (Longest → Shortest)'
+    );
+  };
+
+  const handleSortLessonsAlpha = (direction = 'asc') => {
+    applyScopedLessonSort(
+      (a, b) =>
+        direction === 'asc'
+          ? String(a.title || '').localeCompare(String(b.title || ''), undefined, { sensitivity: 'base' })
+          : String(b.title || '').localeCompare(String(a.title || ''), undefined, { sensitivity: 'base' }),
+      direction === 'asc' ? 'Lectures sorted A → Z' : 'Lectures sorted Z → A'
+    );
   };
 
   const handleGroupLessonsByType = () => {
-    if (moduleUploadLocked || !course?.modules?.length) return;
-    const previous = course.modules;
-    const next = previous.map((mod) => ({
-      ...mod,
-      lessons: [...(mod.lessons || [])].sort((a, b) => {
-        const diff = mediaTypeRank(a.contentType) - mediaTypeRank(b.contentType);
-        if (diff !== 0) return diff;
-        return Number(a.order || 0) - Number(b.order || 0);
-      }),
-    }));
-    commitModulesOrder(next, previous);
-    toast.success(
-      alignSettings.autoSave
-        ? 'Lectures grouped by media type & saved'
-        : 'Lectures grouped by media type (save to persist)'
+    applyScopedLessonSort(
+      (a, b) => mediaTypeRank(a.contentType) - mediaTypeRank(b.contentType),
+      'Lectures grouped by media type'
     );
   };
 
@@ -1390,10 +1513,46 @@ const EditCourse = () => {
               </div>
 
               {!moduleUploadLocked && (
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-gray-100">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500">
-                    Quick Alignment Actions
-                  </span>
+                <div className="space-y-3 pt-3 border-t border-gray-100">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500">
+                      Quick Alignment Actions
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-gray-600">
+                        <span>Apply to:</span>
+                        <select
+                          aria-label="Sort scope"
+                          value={
+                            sortScope === 'all' ||
+                            course.modules.some((m) => String(m._id) === String(sortScope))
+                              ? sortScope
+                              : 'all'
+                          }
+                          onChange={(e) => setSortScope(e.target.value)}
+                          className="px-2 py-1 rounded-lg border border-gray-200 bg-white text-[11px] font-bold text-gray-800 outline-none cursor-pointer"
+                        >
+                          <option value="all">All Modules</option>
+                          {course.modules.map((m, idx) => (
+                            <option key={m._id} value={m._id}>
+                              Module {idx + 1}: {m.title.slice(0, 26)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {lastOrderSnapshot && (
+                        <button
+                          type="button"
+                          onClick={handleUndoLastOrder}
+                          disabled={savingOrder}
+                          className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-bold transition disabled:opacity-50"
+                        >
+                          Undo Last Order
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
@@ -1406,11 +1565,57 @@ const EditCourse = () => {
                     </button>
                     <button
                       type="button"
-                      onClick={handleSortLessonsAlpha}
+                      onClick={() => handleSortLessonsByTime('asc')}
+                      disabled={savingOrder}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white hover:bg-teal-50 text-teal-700 border border-teal-200 text-xs font-bold transition disabled:opacity-50"
+                      title="Sort lectures from oldest upload time to newest"
+                    >
+                      <HiOutlineClock className="w-3.5 h-3.5" />
+                      <span>Time ↑ (Oldest)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSortLessonsByTime('desc')}
+                      disabled={savingOrder}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white hover:bg-teal-50 text-teal-700 border border-teal-200 text-xs font-bold transition disabled:opacity-50"
+                      title="Sort lectures from newest upload time to oldest"
+                    >
+                      <HiOutlineClock className="w-3.5 h-3.5" />
+                      <span>Time ↓ (Newest)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSortLessonsByDuration('asc')}
+                      disabled={savingOrder}
+                      className="px-3 py-1.5 rounded-lg bg-white hover:bg-cyan-50 text-cyan-700 border border-cyan-200 text-xs font-bold transition disabled:opacity-50"
+                      title="Sort lectures from shortest duration to longest"
+                    >
+                      Duration ↑ (Shortest)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSortLessonsByDuration('desc')}
+                      disabled={savingOrder}
+                      className="px-3 py-1.5 rounded-lg bg-white hover:bg-cyan-50 text-cyan-700 border border-cyan-200 text-xs font-bold transition disabled:opacity-50"
+                      title="Sort lectures from longest duration to shortest"
+                    >
+                      Duration ↓ (Longest)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSortLessonsAlpha('asc')}
                       disabled={savingOrder}
                       className="px-3 py-1.5 rounded-lg bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 text-xs font-bold transition disabled:opacity-50"
                     >
-                      Sort Lectures A → Z
+                      Title A → Z
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSortLessonsAlpha('desc')}
+                      disabled={savingOrder}
+                      className="px-3 py-1.5 rounded-lg bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 text-xs font-bold transition disabled:opacity-50"
+                    >
+                      Title Z → A
                     </button>
                     <button
                       type="button"
@@ -1620,8 +1825,22 @@ const EditCourse = () => {
                               <span className="px-2 py-0.5 rounded bg-gray-200 text-gray-600 uppercase text-[10px]">
                                 {les.contentType}
                               </span>
+                              {getLessonDurationMin(les) > 0 && (
+                                <span className="px-2 py-0.5 rounded bg-cyan-50 text-cyan-700 border border-cyan-200 font-mono font-semibold text-[10px]">
+                                  {getLessonDurationMin(les)}m
+                                </span>
+                              )}
                               {!alignSettings.compactMode && (
                                 <>
+                                  {les.createdAt && formatShortTimestamp(les.createdAt) && (
+                                    <span
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white text-gray-500 border border-gray-200 font-mono text-[10px]"
+                                      title={`Uploaded: ${new Date(les.createdAt).toLocaleString()}`}
+                                    >
+                                      <HiOutlineClock className="w-3 h-3" />
+                                      <span>{formatShortTimestamp(les.createdAt)}</span>
+                                    </span>
+                                  )}
                                   {mediaSrc.startsWith('/media/') && (
                                     <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 font-semibold text-[10px]">
                                       Raw Media
