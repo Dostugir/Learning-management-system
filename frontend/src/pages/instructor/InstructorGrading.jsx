@@ -11,6 +11,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { HiOutlineClipboardCheck, HiOutlineSparkles, HiOutlineCheck, HiOutlineX } from 'react-icons/hi';
 import API from '../../api/axios';
+import AIWriterButton from '../../components/common/AIWriterButton';
 
 const STATUS = [
   { id: 'submitted', label: 'Needs review' },
@@ -293,13 +294,31 @@ const InstructorGrading = () => {
                     <span className="ml-2 px-2 py-0.5 rounded bg-primary-50 text-primary-800 font-bold">{ugcLetter(pct)}</span>
                   </div>
                 </div>
-                <textarea
-                  rows={3}
-                  className="input-field text-sm"
-                  placeholder="Feedback for the student…"
-                  value={feedback}
-                  onChange={(e) => setFeedback(e.target.value)}
-                />
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-dark-700 uppercase">Feedback for student</span>
+                    <AIWriterButton
+                      size="xs"
+                      value={feedback}
+                      onChange={setFeedback}
+                      fieldType="grading_feedback"
+                      fieldLabel="Grading Feedback"
+                      context={{
+                        assessmentTitle: selected?.assessment?.title,
+                        score,
+                        totalMarks: selected?.totalMarks,
+                        percentage: pct,
+                      }}
+                    />
+                  </div>
+                  <textarea
+                    rows={3}
+                    className="input-field text-sm"
+                    placeholder="Feedback for the student…"
+                    value={feedback}
+                    onChange={(e) => setFeedback(e.target.value)}
+                  />
+                </div>
                 <div className="flex flex-wrap gap-2">
                   <button type="button" disabled={saving} onClick={() => save(false)} className="btn-primary text-xs">
                     Publish grade

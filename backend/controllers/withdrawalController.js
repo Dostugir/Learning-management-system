@@ -26,6 +26,10 @@ const {
   reverseInstructorReturnWhenAdminDeclines,
   transferWithdrawalRefundFromAdminToStudent,
 } = require('../services/moneyTransfer');
+const {
+  releaseRewardCreditForOrder,
+  clawbackPurchaseRewardPoints,
+} = require('../services/rewardService');
 
 /**
  * Student submits a course withdrawal & refund request
@@ -447,6 +451,9 @@ const decideWithdrawalAdmin = async (req, res) => {
       order.approvedBy = req.user._id;
       order.approvedAt = new Date();
       await order.save();
+
+      await releaseRewardCreditForOrder(order, 'Course withdrawal approved by Admin');
+      await clawbackPurchaseRewardPoints(order, course?.title || 'course');
     }
 
     await withdrawal.save();

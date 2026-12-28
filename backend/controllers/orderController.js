@@ -35,6 +35,13 @@ const {
   reverseAdminEscrowOnReject,
 } = require('../services/moneyTransfer');
 const { calculateOrderPricing } = require('../services/pricingEngine');
+const {
+  getRewardSettings,
+  calculateRewardCreditSplit,
+  reserveRewardCreditForOrder,
+  releaseRewardCreditForOrder,
+  awardPurchaseRewardPoints,
+} = require('../services/rewardService');
 
 const resolveTrustedClientOrigin = (req) => {
   const allowed = (process.env.CLIENT_URL || 'http://localhost:5173')
@@ -142,6 +149,7 @@ const validateCheckoutEligibility = async (req, res, courseId, couponCode = '') 
 
   // Close abandoned unverified gateway checkouts before starting a fresh one
   for (const stale of pendingOrders || []) {
+    await releaseRewardCreditForOrder(stale, 'Superseded checkout session');
     stale.status = 'failed';
     stale.gatewayStatus = 'superseded';
     await stale.save();
@@ -336,7 +344,13 @@ const activateVerifiedEnrollmentAndNotify = async (order, course, studentId, isA
  */
 const checkout = async (req, res) => {
   try {
-    const { courseId, paymentMethod = 'card', couponCode = '' } = req.body;
+    const {
+      courseId,
+      paymentMethod = 'card',
+      couponCode = '',
+      useRewardCredit = false,
+      rewardCreditAmount = null,
+    } = req.body;
     if (paymentMethod === 'shurjopay') {
       return res.status(400).json({
         success: false,
@@ -348,8 +362,43 @@ const checkout = async (req, res) => {
     if (!valid) return;
     const { course, amount, pricingBreakdown, coupon, settings } = valid;
 
-    if (amount <= 0) {
+    const subtotalBeforeReward = amount;
+    const [rewardSettings, buyerDoc] = await Promise.all([
+      getRewardSettings(),
+      User.findById(req.user._id),
+    ]);
+
+    const rewardSplit = calculateRewardCreditSplit({
+      subtotalBeforeReward,
+      userRewardCreditBalance: buyerDoc?.rewardCreditBalance || 0,
+      useRewardCredit: Boolean(useRewardCredit),
+      requestedRewardCreditAmount: rewardCreditAmount,
+      rewardSettings,
+    });
+
+    if (rewardSplit.mergeDisabled) {
+      return res.status(400).json({
+        success: false,
+        message: 'Merging Course Reward Dollars with real money is currently disabled by Admin.',
+      });
+    }
+
+    const realMoneyDue = rewardSplit.realMoneyDue;
+    const rewardCreditApplied = rewardSplit.rewardCreditApplied;
+    const finalPricing = {
+      ...pricingBreakdown,
+      rewardCreditApplied,
+      realMoneyDue,
+    };
+
+    if (realMoneyDue <= 0) {
       const transactionId = `TXN-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+      const freeNoteParts = [];
+      if (coupon) freeNoteParts.push(`coupon ${coupon.code}`);
+      if (rewardCreditApplied > 0) {
+        freeNoteParts.push(`$${rewardCreditApplied.toFixed(2)} Course Reward Dollars`);
+      }
+
       const order = await Order.create({
         user: req.user._id,
         course: course._id,
@@ -359,6 +408,8 @@ const checkout = async (req, res) => {
         originalAmount: pricingBreakdown.basePrice,
         courseDiscountAmount: pricingBreakdown.courseSaleDiscount,
         couponDiscountAmount: pricingBreakdown.couponDiscount,
+        rewardCreditUsed: rewardCreditApplied,
+        rewardCreditDeducted: false,
         couponId: coupon ? coupon._id : null,
         couponCode: coupon ? coupon.code : '',
         instructorEarnings: 0,
@@ -367,10 +418,24 @@ const checkout = async (req, res) => {
         status: 'completed',
         collectedToAdmin: false,
         settledToInstructor: false,
-        approvalNote: coupon ? `Free checkout via coupon ${coupon.code}` : '',
+        approvalNote: freeNoteParts.length > 0 ? `Free checkout via ${freeNoteParts.join(' + ')}` : '',
         approvedBy: req.user._id,
         approvedAt: new Date(),
       });
+
+      let rewardReserve = null;
+      if (rewardCreditApplied > 0) {
+        try {
+          rewardReserve = await reserveRewardCreditForOrder(order, req.user._id, rewardCreditApplied);
+        } catch (reserveErr) {
+          order.status = 'failed';
+          await order.save().catch(() => {});
+          return res.status(reserveErr.statusCode || 400).json({
+            success: false,
+            message: reserveErr.message || 'Could not apply Course Reward Dollars.',
+          });
+        }
+      }
 
       await recordCouponRedemptionForOrder(order, pricingBreakdown);
 
@@ -381,47 +446,57 @@ const checkout = async (req, res) => {
         false
       );
 
+      const updatedRewardCreditBalance =
+        rewardReserve?.rewardCreditBalance ?? round2(buyerDoc?.rewardCreditBalance || 0);
+
       return res.status(201).json({
         success: true,
         requiresApproval: false,
-        message: wasUpgrade
+        message: rewardCreditApplied > 0
+          ? wasUpgrade
+            ? 'Upgraded to Verified Track using Course Reward Dollars!'
+            : 'Checkout completed using Course Reward Dollars! Verified Track unlocked.'
+          : wasUpgrade
           ? 'Upgraded to Verified Track for free!'
           : 'Checkout completed! Verified Track unlocked.',
         order,
         enrollment,
         certificate,
-        pricing: pricingBreakdown,
+        rewardCreditUsed: rewardCreditApplied,
+        rewardCreditBalance: updatedRewardCreditBalance,
+        rewardPointsEarned: 0,
+        pricing: finalPricing,
       });
     }
 
-    let buyer = null;
-    if (paymentMethod === 'wallet' && amount > 0) {
-      buyer = await User.findById(req.user._id);
+    let buyer = buyerDoc;
+    if (paymentMethod === 'wallet' && realMoneyDue > 0) {
+      buyer = buyer || (await User.findById(req.user._id));
       const balance = Number(buyer?.walletBalance || 0);
-      if (balance < amount) {
+      if (balance < realMoneyDue) {
         return res.status(400).json({
           success: false,
-          message: `Insufficient wallet balance ($${balance.toFixed(2)} available, $${amount.toFixed(2)} required).`,
+          message: `Insufficient wallet balance ($${balance.toFixed(2)} available, $${realMoneyDue.toFixed(2)} required).`,
         });
       }
-      buyer.walletBalance = Math.round((balance - amount) * 100) / 100;
-      await buyer.save();
     }
 
-    const { instructorEarnings, platformFee } = pricingBreakdown.revenueSplit;
+    const { instructorEarnings, platformFee } = calculateRevenueSplit(realMoneyDue);
     const transactionId = `TXN-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
 
-    const requiresApproval = amount > 0 && settings.requireAdminPaymentApproval;
+    const requiresApproval = realMoneyDue > 0 && settings.requireAdminPaymentApproval;
 
     const order = await Order.create({
       user: req.user._id,
       course: course._id,
       instructor: course.instructor,
       transactionId,
-      amount,
+      amount: realMoneyDue,
       originalAmount: pricingBreakdown.basePrice,
       courseDiscountAmount: pricingBreakdown.courseSaleDiscount,
       couponDiscountAmount: pricingBreakdown.couponDiscount,
+      rewardCreditUsed: rewardCreditApplied,
+      rewardCreditDeducted: false,
       couponId: coupon ? coupon._id : null,
       couponCode: coupon ? coupon.code : '',
       instructorEarnings,
@@ -435,13 +510,46 @@ const checkout = async (req, res) => {
       approvedAt: requiresApproval ? null : new Date(),
     });
 
+    let rewardReserve = null;
+    if (rewardCreditApplied > 0) {
+      try {
+        rewardReserve = await reserveRewardCreditForOrder(order, req.user._id, rewardCreditApplied);
+      } catch (reserveErr) {
+        order.status = 'failed';
+        await order.save().catch(() => {});
+        return res.status(reserveErr.statusCode || 400).json({
+          success: false,
+          message: reserveErr.message || 'Could not reserve Course Reward Dollars.',
+        });
+      }
+    }
+
+    if (paymentMethod === 'wallet' && realMoneyDue > 0) {
+      buyer = await User.findById(req.user._id);
+      const balance = Number(buyer?.walletBalance || 0);
+      if (balance < realMoneyDue) {
+        await releaseRewardCreditForOrder(order, 'Insufficient wallet balance');
+        order.status = 'failed';
+        await order.save().catch(() => {});
+        return res.status(400).json({
+          success: false,
+          message: `Insufficient wallet balance ($${balance.toFixed(2)} available, $${realMoneyDue.toFixed(2)} required).`,
+        });
+      }
+      buyer.walletBalance = round2(Math.max(0, balance - realMoneyDue));
+      await buyer.save();
+    }
+
+    const updatedRewardCreditBalance =
+      rewardReserve?.rewardCreditBalance ?? round2(buyer?.rewardCreditBalance ?? buyerDoc?.rewardCreditBalance ?? 0);
+
     // Step 1: Send 100% of paid funds to the Primary Admin Account
     await collectPaymentToAdminAccount(order);
 
     if (requiresApproval) {
       await notifyAdmins(
         'Payment Received in Admin Account — Acceptance Required',
-        `${req.user.firstName} ${req.user.lastName} paid $${amount.toFixed(2)} via ${paymentMethod} for "${course.title}" (${transactionId}). Accept to transfer $${instructorEarnings.toFixed(2)} (90%) to instructor and retain $${platformFee.toFixed(2)} (10%).`,
+        `${req.user.firstName} ${req.user.lastName} paid $${realMoneyDue.toFixed(2)} via ${paymentMethod} for "${course.title}" (${transactionId}). Accept to transfer $${instructorEarnings.toFixed(2)} (90%) to instructor and retain $${platformFee.toFixed(2)} (10%).`,
         'warning',
         '/admin?tab=payments'
       );
@@ -449,18 +557,20 @@ const checkout = async (req, res) => {
       await createNotification(
         req.user._id,
         'Payment Sent to Admin Account — Pending Acceptance',
-        `Your $${amount.toFixed(2)} payment for "${course.title}" (${transactionId}) reached Admin Account and awaits acceptance.`,
+        `Your $${realMoneyDue.toFixed(2)} payment for "${course.title}" (${transactionId}) reached Admin Account and awaits acceptance.`,
         'info',
         '/my-courses'
       );
-      queueUserEmail('payment.pending', req.user, { courseTitle: course.title, amount: money(amount), transactionId });
+      queueUserEmail('payment.pending', req.user, { courseTitle: course.title, amount: money(realMoneyDue), transactionId });
 
       return res.status(201).json({
         success: true,
         requiresApproval: true,
         message: 'Payment sent to Admin account! Verified Track unlocks once Admin accepts.',
         order,
-        pricing: pricingBreakdown,
+        pricing: finalPricing,
+        rewardCreditUsed: rewardCreditApplied,
+        rewardCreditBalance: updatedRewardCreditBalance,
         walletBalance: buyer ? Number(buyer.walletBalance) : undefined,
       });
     }
@@ -476,6 +586,8 @@ const checkout = async (req, res) => {
       false
     );
 
+    const rewardAward = await awardPurchaseRewardPoints(order, course.title);
+
     res.status(201).json({
       success: true,
       requiresApproval: false,
@@ -486,7 +598,10 @@ const checkout = async (req, res) => {
       enrollment,
       certificate,
       transfer,
-      pricing: pricingBreakdown,
+      pricing: finalPricing,
+      rewardCreditUsed: rewardCreditApplied,
+      rewardCreditBalance: updatedRewardCreditBalance,
+      rewardPointsEarned: order.rewardPointsEarned || rewardAward?.points || 0,
       walletBalance: buyer ? Number(buyer.walletBalance) : undefined,
     });
   } catch (error) {
@@ -688,6 +803,7 @@ const decideOrderPayment = async (req, res) => {
 
     if (decision === 'reject') {
       await reverseAdminEscrowOnReject(order);
+      await releaseRewardCreditForOrder(order, 'Payment rejected by Admin');
       order.status = 'failed';
       await order.save();
 
@@ -735,6 +851,8 @@ const decideOrderPayment = async (req, res) => {
       true
     );
 
+    const rewardAward = await awardPurchaseRewardPoints(order, course.title);
+
     res.status(200).json({
       success: true,
       message: `Payment accepted! $${Number(order.instructorEarnings || 0).toFixed(2)} (90%) sent to instructor account; $${Number(order.platformFee || 0).toFixed(2)} (10%) Admin earning retained.`,
@@ -742,6 +860,7 @@ const decideOrderPayment = async (req, res) => {
       transfer,
       enrollment,
       certificate,
+      rewardPointsEarned: order.rewardPointsEarned || rewardAward?.points || 0,
     });
   } catch (error) {
     console.error('Error in decideOrderPayment:', error);
@@ -763,6 +882,8 @@ const initiateShurjoPay = async (req, res) => {
     const {
       courseId,
       couponCode = '',
+      useRewardCredit = false,
+      rewardCreditAmount = null,
       customerPhone = '01700000000',
       customerAddress = 'Dhaka, Bangladesh',
       customerCity = 'Dhaka',
@@ -779,6 +900,36 @@ const initiateShurjoPay = async (req, res) => {
       });
     }
 
+    const [rewardSettings, buyerDoc] = await Promise.all([
+      getRewardSettings(),
+      User.findById(req.user._id),
+    ]);
+
+    const rewardSplit = calculateRewardCreditSplit({
+      subtotalBeforeReward: amount,
+      userRewardCreditBalance: buyerDoc?.rewardCreditBalance || 0,
+      useRewardCredit: Boolean(useRewardCredit),
+      requestedRewardCreditAmount: rewardCreditAmount,
+      rewardSettings,
+    });
+
+    if (rewardSplit.mergeDisabled) {
+      return res.status(400).json({
+        success: false,
+        message: 'Merging Course Reward Dollars with real money is currently disabled by Admin.',
+      });
+    }
+
+    const realMoneyDue = rewardSplit.realMoneyDue;
+    const rewardCreditApplied = rewardSplit.rewardCreditApplied;
+
+    if (realMoneyDue <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'Your Course Reward Dollars cover the full amount; complete checkout via /api/orders/checkout.',
+      });
+    }
+
     if (!settings.shurjopayEnabled) {
       return res.status(403).json({
         success: false,
@@ -786,7 +937,7 @@ const initiateShurjoPay = async (req, res) => {
       });
     }
 
-    const { instructorEarnings, platformFee } = pricingBreakdown.revenueSplit;
+    const { instructorEarnings, platformFee } = calculateRevenueSplit(realMoneyDue);
     const transactionId = `SP-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
     order = await Order.create({
@@ -794,10 +945,12 @@ const initiateShurjoPay = async (req, res) => {
       course: course._id,
       instructor: course.instructor,
       transactionId,
-      amount,
+      amount: realMoneyDue,
       originalAmount: pricingBreakdown.basePrice,
       courseDiscountAmount: pricingBreakdown.courseSaleDiscount,
       couponDiscountAmount: pricingBreakdown.couponDiscount,
+      rewardCreditUsed: rewardCreditApplied,
+      rewardCreditDeducted: false,
       couponId: coupon ? coupon._id : null,
       couponCode: coupon ? coupon.code : '',
       instructorEarnings,
@@ -813,6 +966,10 @@ const initiateShurjoPay = async (req, res) => {
       approvedBy: null,
       approvedAt: null,
     });
+
+    if (rewardCreditApplied > 0) {
+      await reserveRewardCreditForOrder(order, req.user._id, rewardCreditApplied);
+    }
 
     const spSession = await initiateShurjoPayCheckout({
       settings,
@@ -839,18 +996,21 @@ const initiateShurjoPay = async (req, res) => {
       transactionId: order.transactionId,
       spOrderId: order.gatewayOrderId,
       payableAmount: spSession.payableAmount,
+      realMoneyDue,
+      rewardCreditUsed: rewardCreditApplied,
       currency: spSession.currency,
       mode: spSession.mode,
     });
   } catch (error) {
     if (order) {
+      await releaseRewardCreditForOrder(order, 'shurjoPay init failed').catch(() => {});
       order.status = 'failed';
       order.gatewayStatus = 'init_failed';
       order.gatewayPayload = JSON.stringify({ error: error.message });
       await order.save().catch(() => {});
     }
     console.error('Error in initiateShurjoPay:', error);
-    res.status(502).json({
+    res.status(error.statusCode || 502).json({
       success: false,
       message: error.message || 'Could not initiate shurjoPay checkout.',
     });
@@ -918,6 +1078,7 @@ const verifyShurjoPay = async (req, res) => {
     order.gatewayPayload = JSON.stringify(verification.raw || {});
 
     if (!verification.verified) {
+      await releaseRewardCreditForOrder(order, 'shurjoPay verification failed');
       order.status = 'failed';
       order.gatewayStatus = verification.bankStatus || `sp_code_${verification.spCode || 'failed'}`;
       await order.save();
@@ -937,6 +1098,7 @@ const verifyShurjoPay = async (req, res) => {
       !order.gatewayCurrency || !verification.currency ||
       String(order.gatewayCurrency).toUpperCase() === String(verification.currency).toUpperCase();
     if (expected > 0 && (paid + 0.01 < expected || !currencyOk)) {
+      await releaseRewardCreditForOrder(order, 'shurjoPay verification failed');
       order.status = 'failed';
       order.gatewayStatus = 'amount_mismatch';
       order.approvalNote = `shurjoPay reported ${paid} ${verification.currency || ''}, expected ${expected} ${order.gatewayCurrency || ''}.`;
@@ -1010,6 +1172,8 @@ const verifyShurjoPay = async (req, res) => {
       false
     );
 
+    const rewardAward = await awardPurchaseRewardPoints(order, course.title);
+
     res.status(200).json({
       success: true,
       requiresApproval: false,
@@ -1022,6 +1186,7 @@ const verifyShurjoPay = async (req, res) => {
       certificate,
       transfer,
       verification,
+      rewardPointsEarned: order.rewardPointsEarned || rewardAward?.points || 0,
     });
   } catch (error) {
     console.error('Error in verifyShurjoPay:', error);
@@ -1057,6 +1222,7 @@ const cancelShurjoPay = async (req, res) => {
     }
 
     if (order && order.status === 'pending' && order.gatewayStatus === 'initiated') {
+      await releaseRewardCreditForOrder(order, 'shurjoPay checkout cancelled');
       order.status = 'failed';
       order.gatewayStatus = 'cancelled';
       await order.save();

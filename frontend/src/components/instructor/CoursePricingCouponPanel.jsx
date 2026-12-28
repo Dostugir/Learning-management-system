@@ -6,6 +6,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import API from '../../api/axios';
+import AIWriterButton from '../common/AIWriterButton';
 import Modal from '../common/Modal';
 import {
   formatMoney,
@@ -867,7 +868,22 @@ const CoursePricingCouponPanel = ({ course, isAdmin = false, onCourseUpdated }) 
           </div>
 
           <div>
-            <label className="block font-bold text-dark-700 uppercase mb-1">Description</label>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="block font-bold text-dark-700 uppercase">Description</label>
+              <AIWriterButton
+                size="xs"
+                value={couponForm.description}
+                onChange={(text) => setCouponForm((p) => ({ ...p, description: text }))}
+                fieldType="coupon_description"
+                fieldLabel="Coupon Description"
+                context={{
+                  code: couponForm.code,
+                  title: couponForm.title,
+                  discountType: couponForm.discountType,
+                  discountValue: couponForm.discountValue,
+                }}
+              />
+            </div>
             <textarea
               rows={2}
               value={couponForm.description}

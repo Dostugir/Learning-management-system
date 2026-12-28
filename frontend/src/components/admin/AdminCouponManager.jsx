@@ -6,6 +6,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import API from '../../api/axios';
+import AIWriterButton from '../common/AIWriterButton';
 import Modal from '../common/Modal';
 import { formatMoney, generateRandomCouponCode } from '../../utils/pricing';
 import toast from 'react-hot-toast';
@@ -911,7 +912,22 @@ const AdminCouponManager = ({ courses: propCourses = [] }) => {
           )}
 
           <div>
-            <label className="block font-bold text-dark-700 uppercase mb-1">Description</label>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="block font-bold text-dark-700 uppercase">Description</label>
+              <AIWriterButton
+                size="xs"
+                value={form.description}
+                onChange={(text) => setForm((p) => ({ ...p, description: text }))}
+                fieldType="coupon_description"
+                fieldLabel="Coupon Description"
+                context={{
+                  code: form.code,
+                  title: form.title,
+                  discountType: form.discountType,
+                  discountValue: form.discountValue,
+                }}
+              />
+            </div>
             <textarea
               rows={2}
               value={form.description}

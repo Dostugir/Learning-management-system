@@ -7,6 +7,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import API from '../../api/axios';
+import AIWriterButton from '../../components/common/AIWriterButton';
 import { useAuth } from '../../context/AuthContext';
 import { computeCoursePricing, formatMoney } from '../../utils/pricing';
 import toast from 'react-hot-toast';
@@ -208,9 +209,23 @@ const CreateCourse = () => {
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-dark-700 uppercase mb-1.5">
-              Description
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label className="block text-xs font-bold text-dark-700 uppercase">
+                Description
+              </label>
+              <AIWriterButton
+                size="xs"
+                value={formData.description}
+                onChange={(text) => setFormData({ ...formData, description: text })}
+                fieldType="course_description"
+                fieldLabel="Course Description"
+                context={{
+                  title: formData.title,
+                  category: formData.category,
+                  level: formData.level,
+                }}
+              />
+            </div>
             <textarea
               rows={4}
               name="description"
@@ -252,9 +267,23 @@ const CreateCourse = () => {
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-dark-700 uppercase mb-1.5">
-              What Learners Will Gain (One outcome per line)
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label className="block text-xs font-bold text-dark-700 uppercase">
+                What Learners Will Gain (One outcome per line)
+              </label>
+              <AIWriterButton
+                size="xs"
+                value={formData.learningOutcomes}
+                onChange={(text) => setFormData({ ...formData, learningOutcomes: text })}
+                fieldType="learning_outcomes"
+                fieldLabel="Learning Outcomes"
+                context={{
+                  title: formData.title,
+                  category: formData.category,
+                  level: formData.level,
+                }}
+              />
+            </div>
             <textarea
               rows={3}
               name="learningOutcomes"

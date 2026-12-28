@@ -10,6 +10,7 @@
 
 import React, { useState, useEffect } from 'react';
 import API from '../../api/axios';
+import AIWriterButton from '../common/AIWriterButton';
 import Modal from '../common/Modal';
 import {
   parseTranscriptClient,
@@ -626,9 +627,19 @@ const LessonEditorModal = ({
         </div>
 
         <div>
-          <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
-            Lesson Info / Unit Summary
-          </label>
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <label className="block text-xs font-bold text-gray-700 uppercase">
+              Lesson Info / Unit Summary
+            </label>
+            <AIWriterButton
+              size="xs"
+              value={form.lessonInfo}
+              onChange={(text) => setForm({ ...form, lessonInfo: text })}
+              fieldType="lesson_summary"
+              fieldLabel="Lesson Summary"
+              context={{ title: form.title, contentType: form.contentType }}
+            />
+          </div>
           <textarea
             rows={2}
             value={form.lessonInfo}
@@ -639,9 +650,19 @@ const LessonEditorModal = ({
         </div>
 
         <div>
-          <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
-            Lesson Content / Lecture Notes
-          </label>
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <label className="block text-xs font-bold text-gray-700 uppercase">
+              Lesson Content / Lecture Notes
+            </label>
+            <AIWriterButton
+              size="xs"
+              value={form.content}
+              onChange={(text) => setForm({ ...form, content: text })}
+              fieldType="lesson_notes"
+              fieldLabel="Lecture Notes"
+              context={{ title: form.title, contentType: form.contentType }}
+            />
+          </div>
           <textarea
             rows={4}
             value={form.content}

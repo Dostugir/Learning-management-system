@@ -19,13 +19,14 @@
  */
 
 import React from 'react';
-import { Navigate, Link } from 'react-router-dom';
+import { Navigate, Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import LoadingSpinner from '../common/LoadingSpinner';
 import { HiOutlineShieldExclamation } from 'react-icons/hi';
 
 const ProtectedRoute = ({ children, allowedRoles }) => {
   const { isAuthenticated, user, loading } = useAuth();
+  const location = useLocation();
 
   /* ── 1. Loading state — auth hasn't finished checking yet ── */
   if (loading) {
@@ -34,7 +35,7 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
 
   /* ── 2. Not logged in — redirect to login ──────────────── */
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
   /* ── 3. Role check (if allowedRoles was provided) ──────── */

@@ -59,6 +59,22 @@ const DEFAULT_CAPABILITIES = [
     isEnabled: true,
     requiredRoles: ['student', 'instructor', 'admin'],
   },
+  {
+    capabilityKey: 'skill:write',
+    kind: 'skill',
+    name: 'Inline AI Writer Skill',
+    description: 'Drafts, polishes, condenses, or expands text directly inside form fields for all users.',
+    isEnabled: true,
+    requiredRoles: ['student', 'instructor', 'admin'],
+  },
+  {
+    capabilityKey: 'skill:assignment',
+    kind: 'skill',
+    name: 'AI Assignment Generator Skill',
+    description: 'Designs complete assignments with instructions, rubrics, submission guides, and graded tasks.',
+    isEnabled: true,
+    requiredRoles: ['instructor', 'admin'],
+  },
 
   // ── Multi-Step Agents ──
   {

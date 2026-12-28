@@ -15,6 +15,8 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom';
 import API from '../../api/axios';
+import { trackCourseEvent } from '../../utils/courseTracker';
+import AIWriterButton from '../../components/common/AIWriterButton';
 import { useAuth } from '../../context/AuthContext';
 import { useNavigation } from '../../context/NavigationContext';
 import { computeCoursePricing, formatMoney, formatCountdown } from '../../utils/pricing';
@@ -42,6 +44,7 @@ import {
   HiOutlineLockOpen,
   HiOutlinePencilAlt,
   HiOutlineTag,
+  HiOutlineGift,
 } from 'react-icons/hi';
 
 const formatCouponSummary = (coupon) => {
@@ -61,6 +64,10 @@ const CourseDetail = () => {
 
   const urlCouponCode = (searchParams.get('coupon') || '').trim().toUpperCase();
   const detailKey = `course_detail_${id}`;
+
+  useEffect(() => {
+    if (id) trackCourseEvent(id, 'view', 'detail');
+  }, [id]);
   const cachedDetail = useMemo(() => getRouteState(detailKey), [detailKey, getRouteState]);
 
   const [course, setCourse] = useState(() => cachedDetail?.course || null);
@@ -114,6 +121,11 @@ const CourseDetail = () => {
   const autoApplyKeyRef = useRef('');
   const manuallyRemovedCouponRef = useRef(false);
 
+  // Reward Points & Course-Only Dollars State
+  const [rewardConfig, setRewardConfig] = useState(null);
+  const [useRewardCredit, setUseRewardCredit] = useState(false);
+  const [rewardCreditInput, setRewardCreditInput] = useState('');
+
   const pricing = useMemo(() => computeCoursePricing(course), [course]);
   const appliedBreakdown = appliedCoupon?.pricing || null;
   const appliedCouponCode = appliedCoupon?.coupon?.code || '';
@@ -128,6 +140,66 @@ const CourseDetail = () => {
     ? Number(appliedBreakdown.finalAmount ?? pricing.effectivePrice)
     : pricing.effectivePrice;
   const activePrice = finalAmount;
+
+  // Hybrid Reward-Dollars + Real-Money Checkout Calculations
+  const subtotalBeforeReward = Math.max(0, Number(finalAmount || 0));
+  const availableRewardCredit = Math.max(0, Number(user?.rewardCreditBalance || 0));
+  const maxRewardPct = Number(rewardConfig?.maxRewardCreditPercentPerOrder ?? 100);
+  const maxRewardByPolicy =
+    Math.round(((subtotalBeforeReward * maxRewardPct) / 100) * 100) / 100;
+  const maxUsableRewardCredit =
+    Math.round(
+      Math.min(availableRewardCredit, subtotalBeforeReward, maxRewardByPolicy) * 100
+    ) / 100;
+  const allowMergeWithRealMoney = rewardConfig?.allowMergeWithRealMoney !== false;
+  const canCoverFullWithReward =
+    subtotalBeforeReward > 0 && maxUsableRewardCredit >= subtotalBeforeReward;
+  const rewardToggleBlockedByMergePolicy =
+    !allowMergeWithRealMoney && !canCoverFullWithReward;
+
+  const rewardCreditApplied = (() => {
+    if (!useRewardCredit || !rewardConfig?.enabled || !isStudent || maxUsableRewardCredit <= 0) {
+      return 0;
+    }
+    if (!allowMergeWithRealMoney) {
+      return canCoverFullWithReward ? subtotalBeforeReward : 0;
+    }
+    const parsed = Number(rewardCreditInput);
+    const raw = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+    return Math.round(Math.min(raw, maxUsableRewardCredit) * 100) / 100;
+  })();
+
+  const realMoneyDue =
+    Math.round(Math.max(0, subtotalBeforeReward - rewardCreditApplied) * 100) / 100;
+  const estimatedPointsToEarn =
+    rewardConfig?.enabled && realMoneyDue > 0
+      ? Math.round(realMoneyDue * Number(rewardConfig.pointsPerDollarSpent || 0)) +
+        Math.round(Number(rewardConfig.purchaseBonusPoints || 0))
+      : 0;
+
+  useEffect(() => {
+    if (!useRewardCredit) return;
+    if (maxUsableRewardCredit <= 0 || rewardToggleBlockedByMergePolicy) {
+      setUseRewardCredit(false);
+      setRewardCreditInput('');
+      return;
+    }
+    if (!allowMergeWithRealMoney) {
+      setRewardCreditInput(subtotalBeforeReward.toFixed(2));
+      return;
+    }
+    const parsed = Number(rewardCreditInput);
+    if (rewardCreditInput !== '' && Number.isFinite(parsed) && parsed > maxUsableRewardCredit) {
+      setRewardCreditInput(maxUsableRewardCredit.toFixed(2));
+    }
+  }, [
+    useRewardCredit,
+    maxUsableRewardCredit,
+    allowMergeWithRealMoney,
+    rewardToggleBlockedByMergePolicy,
+    subtotalBeforeReward,
+    rewardCreditInput,
+  ]);
   const saleCountdown = useMemo(
     () => (pricing.hasActiveSale ? formatCountdown(pricing.saleEndsAt) : ''),
     [pricing.hasActiveSale, pricing.saleEndsAt]
@@ -197,15 +269,17 @@ const CourseDetail = () => {
 
         if (isAuthenticated) {
           try {
-            const [assessRes, bmRes] = await Promise.all([
+            const [assessRes, bmRes, rwdCfgRes] = await Promise.all([
               API.get(`/assessments/course/${courseObj._id}`),
               API.get('/bookmarks'),
+              API.get('/rewards/config').catch(() => ({ data: { config: null } })),
             ]);
             setAssessments(assessRes.data.assessments || []);
             const isBm = (bmRes.data.bookmarks || []).some(
               (b) => (b.course?._id || b.course) === courseObj._id
             );
             setBookmarked(isBm);
+            setRewardConfig(rwdCfgRes?.data?.config || null);
           } catch {}
         }
       } catch (err) {
@@ -417,10 +491,16 @@ const CourseDetail = () => {
     e.preventDefault();
     try {
       setProcessingPayment(true);
-      if (finalAmount > 0 && paymentMethod === 'shurjopay') {
+      const rewardPayload =
+        rewardCreditApplied > 0
+          ? { useRewardCredit: true, rewardCreditAmount: rewardCreditApplied }
+          : { useRewardCredit: false, rewardCreditAmount: 0 };
+
+      if (realMoneyDue > 0 && paymentMethod === 'shurjopay') {
         const { data } = await API.post('/orders/shurjopay/initiate', {
           courseId: course._id,
           couponCode: appliedCouponCode || undefined,
+          ...rewardPayload,
           customerPhone: mobileNumber,
           customerAddress,
           customerCity,
@@ -435,10 +515,13 @@ const CourseDetail = () => {
 
       const { data } = await API.post('/orders/checkout', {
         courseId: course._id,
-        paymentMethod: finalAmount === 0 ? 'free' : paymentMethod,
+        paymentMethod: realMoneyDue === 0 ? 'free' : paymentMethod,
         couponCode: appliedCouponCode || undefined,
+        ...rewardPayload,
       });
       setCheckoutModalOpen(false);
+      setUseRewardCredit(false);
+      setRewardCreditInput('');
       purgePaymentHistory();
       await refreshUser?.();
 
@@ -815,7 +898,10 @@ const CourseDetail = () => {
                 {isAuditOnly && !pendingOrder && (
                   <button
                     type="button"
-                    onClick={() => setCheckoutModalOpen(true)}
+                    onClick={() => {
+                      trackCourseEvent(id, 'checkout_open', 'detail');
+                      setCheckoutModalOpen(true);
+                    }}
                     className="w-full py-2.5 rounded-xl bg-accent-600 hover:bg-accent-700 text-white font-bold text-xs text-center transition"
                   >
                     Upgrade to Verified Certificate (
@@ -960,7 +1046,7 @@ const CourseDetail = () => {
           <div className="flex border-b border-surface-border mb-8 gap-6 overflow-x-auto">
             {[
               { id: 'syllabus', label: `Syllabus (${course.modules?.length || 0} Modules)` },
-              { id: 'assessments', label: `Quizzes & Exams (${assessments.length})` },
+              { id: 'assessments', label: `Assignments & Quizzes (${assessments.length})` },
               { id: 'reviews', label: `Learner Reviews (${reviewData.count})` },
               { id: 'instructor', label: 'Faculty & Institution' },
             ].map((tab) => (
@@ -1007,6 +1093,11 @@ const CourseDetail = () => {
                           )}
                         </div>
                         <div className="flex items-center gap-3 flex-shrink-0 ml-4">
+                          {mod.isLocked && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                              🔒 Locked
+                            </span>
+                          )}
                           <span className="text-xs font-mono font-semibold px-2.5 py-1 bg-surface-sand text-dark-700 rounded-md">
                             {mod.lessons?.length || 0} units
                           </span>
@@ -1048,7 +1139,10 @@ const CourseDetail = () => {
                                 {(les.isFreePreview || canManageOrPreview) && (
                                   <button
                                     type="button"
-                                    onClick={() => setPreviewLesson(les)}
+                                    onClick={() => {
+                                      trackCourseEvent(id, 'preview_play', 'detail');
+                                      setPreviewLesson(les);
+                                    }}
                                     className="px-2.5 py-1 rounded bg-primary-50 text-primary-700 hover:bg-primary-100 text-xs font-bold border border-primary-200 transition"
                                   >
                                     {les.isFreePreview ? 'Free Preview' : 'Watch Video / Unit'}
@@ -1081,68 +1175,125 @@ const CourseDetail = () => {
             </div>
           )}
 
-          {/* Tab 2: Assessments */}
+          {/* Tab 2: Assignments, Quizzes & Exams */}
           {activeTab === 'assessments' && (
             <div className="space-y-4">
-              {assessments.length > 0 ? (
-                assessments.map((a) => (
-                  <div
-                    key={a._id}
-                    className="bg-white rounded-xl border border-surface-border p-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 shadow-card"
+              {canManageOrPreview && (
+                <div className="flex flex-wrap items-center justify-between gap-2 p-4 rounded-xl bg-indigo-50/70 border border-indigo-200 text-xs">
+                  <span className="font-semibold text-indigo-900">
+                    Manage or generate new AI assignments &amp; quizzes for this course.
+                  </span>
+                  <Link
+                    to={`/edit-course/${course._id}#assessments`}
+                    className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold"
                   >
-                    <div>
-                      <span className="text-[10px] font-bold uppercase px-2.5 py-1 rounded bg-ai-50 text-ai-600 border border-ai-200">
-                        {a.type}
-                      </span>
-                      <h4 className="text-base font-bold text-dark-900 mt-2">{a.title}</h4>
-                      <p className="text-xs text-dark-500 mt-1 font-mono">
-                        Marks: {a.totalMarks} • Duration: {a.duration} mins • Passing: {a.passingMarks}
-                      </p>
-                    </div>
-                    {canManageOrPreview ? (
-                      <div className="flex items-center gap-2">
-                        <Link
-                          to={`/course/${course._id}/quiz/${a._id}`}
-                          className="btn-primary text-xs"
-                        >
-                          Preview Quiz →
-                        </Link>
-                        <Link
-                          to={`/edit-course/${course._id}`}
-                          className="px-3.5 py-2 rounded-lg border border-surface-border text-xs font-bold text-dark-700 hover:bg-surface-canvas"
-                        >
-                          Manage Quizzes
-                        </Link>
+                    + Create Assignment / Quiz (AI)
+                  </Link>
+                </div>
+              )}
+
+              {assessments.length > 0 ? (
+                assessments.map((a) => {
+                  const isAssign = a.type === 'assignment';
+                  const targetPath = `/course/${course._id}/${isAssign ? 'assignment' : 'quiz'}/${a._id}`;
+                  const isPastDue = Boolean(a.dueDate && new Date(a.dueDate) < new Date());
+                  return (
+                    <div
+                      key={a._id}
+                      className="bg-white rounded-xl border border-surface-border p-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 shadow-card"
+                    >
+                      <div className="space-y-1.5 flex-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded border ${
+                              isAssign
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : a.type === 'exam'
+                                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                : 'bg-ai-50 text-ai-600 border-ai-200'
+                            }`}
+                          >
+                            {a.type}
+                          </span>
+                          {a.afterModuleTitle && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-primary-50 text-primary-700 border border-primary-200">
+                              After: {a.afterModuleTitle}
+                            </span>
+                          )}
+                          {isAssign && a.unlocksNextModule && a.afterModuleTitle && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                              🔒 Unlocks Next Module
+                            </span>
+                          )}
+                          {isAssign && a.alreadyAttempted && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                              ✓ Submitted
+                            </span>
+                          )}
+                          {a.dueDate && (
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded ${
+                                isPastDue
+                                  ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                  : 'bg-amber-50 text-amber-800 border border-amber-200'
+                              }`}
+                            >
+                              {isPastDue ? 'Past Due: ' : 'Due: '}
+                              {new Date(a.dueDate).toLocaleDateString()}
+                            </span>
+                          )}
+                        </div>
+                        <h4 className="text-base font-bold text-dark-900">{a.title}</h4>
+                        {a.description && (
+                          <p className="text-xs text-dark-600 line-clamp-2">{a.description}</p>
+                        )}
+                        <p className="text-xs text-dark-500 font-mono">
+                          {a.questionCount ?? 0} {isAssign ? 'tasks' : 'questions'} • Marks: {a.totalMarks} (pass: {a.passingMarks})
+                          {a.duration > 0 ? ` • Duration: ${a.duration} mins` : isAssign ? ' • Untimed' : ''}
+                        </p>
                       </div>
-                    ) : isEnrolled ? (
-                      isAuditOnly ? (
-                        <button
-                          type="button"
-                          onClick={() => setCheckoutModalOpen(true)}
-                          className="px-4 py-2 rounded-lg bg-accent-600 text-white text-xs font-bold hover:bg-accent-700"
-                        >
-                          Upgrade to Unlock Graded Exam
-                        </button>
+                      {canManageOrPreview ? (
+                        <div className="flex items-center gap-2 shrink-0">
+                          <Link to={targetPath} className="btn-primary text-xs">
+                            {isAssign ? 'Preview Assignment →' : 'Preview Quiz →'}
+                          </Link>
+                          <Link
+                            to={`/edit-course/${course._id}#assessments`}
+                            className="px-3.5 py-2 rounded-lg border border-surface-border text-xs font-bold text-dark-700 hover:bg-surface-canvas"
+                          >
+                            Manage
+                          </Link>
+                        </div>
+                      ) : isEnrolled ? (
+                        isAuditOnly ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              trackCourseEvent(id, 'checkout_open', 'detail');
+                              setCheckoutModalOpen(true);
+                            }}
+                            className="px-4 py-2 rounded-lg bg-accent-600 text-white text-xs font-bold hover:bg-accent-700 shrink-0"
+                          >
+                            Upgrade to Unlock Graded {isAssign ? 'Assignment' : 'Exam'}
+                          </button>
+                        ) : (
+                          <Link to={targetPath} className="btn-primary text-xs shrink-0">
+                            {isAssign ? 'Open Assignment →' : 'Attempt Assessment →'}
+                          </Link>
+                        )
                       ) : (
-                        <Link
-                          to={`/course/${course._id}/quiz/${a._id}`}
-                          className="btn-primary text-xs"
-                        >
-                          Attempt Assessment →
-                        </Link>
-                      )
-                    ) : (
-                      <span className="text-xs text-dark-500 font-semibold">
-                        Enroll to attempt assessment
-                      </span>
-                    )}
-                  </div>
-                ))
+                        <span className="text-xs text-dark-500 font-semibold shrink-0">
+                          Enroll to access
+                        </span>
+                      )}
+                    </div>
+                  );
+                })
               ) : (
                 <div className="bg-white rounded-xl p-8 text-center text-dark-500 border border-surface-border">
                   {isAuthenticated
-                    ? 'No published assessments yet for this course.'
-                    : 'Sign in to inspect course quizzes and graded assignments.'}
+                    ? 'No published assignments or quizzes yet for this course.'
+                    : 'Sign in to inspect course assignments and quizzes.'}
                 </div>
               )}
             </div>
@@ -1215,14 +1366,31 @@ const CourseDetail = () => {
                     placeholder="Headline (optional)"
                     className="w-full px-3 py-2 border border-surface-border rounded-lg text-sm outline-none focus:border-primary-600"
                   />
-                  <textarea
-                    rows={3}
-                    required
-                    value={reviewForm.comment}
-                    onChange={(e) => setReviewForm({ ...reviewForm, comment: e.target.value })}
-                    placeholder="What helped you most in this course?"
-                    className="w-full px-3 py-2 border border-surface-border rounded-lg text-sm outline-none focus:border-primary-600"
-                  />
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-dark-600 uppercase">Your Review</span>
+                      <AIWriterButton
+                        size="xs"
+                        value={reviewForm.comment}
+                        onChange={(text) => setReviewForm({ ...reviewForm, comment: text })}
+                        fieldType="course_review"
+                        fieldLabel="Course Review"
+                        context={{
+                          courseTitle: course?.title,
+                          rating: reviewForm.rating,
+                          headline: reviewForm.title,
+                        }}
+                      />
+                    </div>
+                    <textarea
+                      rows={3}
+                      required
+                      value={reviewForm.comment}
+                      onChange={(e) => setReviewForm({ ...reviewForm, comment: e.target.value })}
+                      placeholder="What helped you most in this course?"
+                      className="w-full px-3 py-2 border border-surface-border rounded-lg text-sm outline-none focus:border-primary-600"
+                    />
+                  </div>
                   <button
                     type="submit"
                     disabled={submittingReview}
@@ -1486,11 +1654,130 @@ const CourseDetail = () => {
             )}
           </div>
 
+          {/* Use Course Reward Dollars Panel */}
+          {rewardConfig?.enabled &&
+            isStudent &&
+            subtotalBeforeReward > 0 &&
+            availableRewardCredit > 0 && (
+              <div className="p-3.5 rounded-xl bg-gradient-to-r from-gold-50 via-white to-secondary-50 border border-gold-200 space-y-2.5">
+                <div className="flex items-start justify-between gap-3">
+                  <label
+                    className={`flex items-start gap-2.5 text-xs ${
+                      rewardToggleBlockedByMergePolicy ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={useRewardCredit}
+                      disabled={rewardToggleBlockedByMergePolicy}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setUseRewardCredit(checked);
+                        if (checked) {
+                          const defaultAmt = allowMergeWithRealMoney
+                            ? maxUsableRewardCredit
+                            : subtotalBeforeReward;
+                          setRewardCreditInput(defaultAmt.toFixed(2));
+                        } else {
+                          setRewardCreditInput('');
+                        }
+                      }}
+                      className="mt-0.5 w-4 h-4 rounded border-gold-400 text-secondary-600 focus:ring-secondary-500"
+                    />
+                    <div>
+                      <span className="inline-flex items-center gap-1.5 font-bold text-dark-900">
+                        <HiOutlineGift className="w-4 h-4 text-gold-600" />
+                        <span>Use Course Reward Dollars</span>
+                      </span>
+                      <p className="text-[11px] text-dark-600 mt-0.5">
+                        Available:{' '}
+                        <strong className="font-mono text-secondary-700">
+                          {formatMoney(availableRewardCredit)}
+                        </strong>{' '}
+                        • Max for this order:{' '}
+                        <strong className="font-mono text-dark-900">
+                          {formatMoney(maxUsableRewardCredit)}
+                        </strong>
+                      </p>
+                    </div>
+                  </label>
+                  <Link
+                    to="/rewards"
+                    className="text-[11px] font-bold text-primary-700 hover:underline whitespace-nowrap"
+                  >
+                    Rewards Hub
+                  </Link>
+                </div>
+
+                {rewardToggleBlockedByMergePolicy && (
+                  <p className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                    Partial merging with real money is disabled by policy. You need at least{' '}
+                    <strong className="font-mono">{formatMoney(subtotalBeforeReward)}</strong> in
+                    reward dollars to cover this order 100%.
+                  </p>
+                )}
+
+                {useRewardCredit && allowMergeWithRealMoney && maxUsableRewardCredit > 0 && (
+                  <div className="flex items-center gap-2 pt-1">
+                    <div className="relative flex-1">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 font-mono text-xs font-bold text-dark-500">
+                        $
+                      </span>
+                      <input
+                        type="number"
+                        min="0"
+                        max={maxUsableRewardCredit}
+                        step="0.01"
+                        value={rewardCreditInput}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === '') {
+                            setRewardCreditInput('');
+                            return;
+                          }
+                          const num = Number(val);
+                          if (!Number.isFinite(num) || num < 0) return;
+                          setRewardCreditInput(
+                            num > maxUsableRewardCredit ? maxUsableRewardCredit.toFixed(2) : val
+                          );
+                        }}
+                        placeholder="0.00"
+                        className="w-full pl-7 pr-3 py-2 rounded-lg border border-gold-300 bg-white font-mono text-sm font-bold text-dark-900 outline-none focus:border-secondary-600 focus:ring-2 focus:ring-secondary-100"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setRewardCreditInput(maxUsableRewardCredit.toFixed(2))}
+                      className="px-3 py-2 rounded-lg bg-secondary-600 hover:bg-secondary-700 text-white text-xs font-bold whitespace-nowrap transition"
+                    >
+                      Use Max
+                    </button>
+                  </div>
+                )}
+
+                <p className="text-[11px] text-dark-500">
+                  {allowMergeWithRealMoney
+                    ? maxRewardPct < 100
+                      ? `Reward dollars can cover up to ${maxRewardPct}% of this course and merge smoothly with real money.`
+                      : 'Course-only reward dollars can cover up to 100% or merge smoothly with real money.'
+                    : 'This order can only be paid using reward dollars when covering 100% of the total.'}
+                </p>
+              </div>
+            )}
+
           {/* Itemized Order Breakdown */}
           <div className="p-3.5 rounded-xl bg-surface-canvas border border-surface-border space-y-2 text-xs">
-            <p className="font-bold uppercase tracking-wider text-dark-500 text-[11px]">
-              Order Breakdown
-            </p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-bold uppercase tracking-wider text-dark-500 text-[11px]">
+                Order Breakdown
+              </p>
+              {estimatedPointsToEarn > 0 && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gold-50 border border-gold-200 text-gold-800 font-mono text-[10px] font-bold">
+                  <HiOutlineGift className="w-3 h-3 text-gold-600" />
+                  <span>Earn +{estimatedPointsToEarn.toLocaleString()} Reward Points</span>
+                </span>
+              )}
+            </div>
             <div className="flex justify-between text-dark-700">
               <span>Regular Course Price</span>
               <span className="font-mono font-semibold">{formatMoney(basePrice)}</span>
@@ -1514,21 +1801,30 @@ const CourseDetail = () => {
                 <span className="font-mono font-semibold">-{formatMoney(couponDiscount)}</span>
               </div>
             )}
+            {rewardCreditApplied > 0 && (
+              <div className="flex justify-between text-secondary-700 font-semibold">
+                <span className="inline-flex items-center gap-1">
+                  <HiOutlineGift className="w-3.5 h-3.5 text-gold-600" />
+                  <span>Reward Dollars Applied</span>
+                </span>
+                <span className="font-mono font-bold">-{formatMoney(rewardCreditApplied)}</span>
+              </div>
+            )}
             <div className="pt-2 border-t border-surface-border flex justify-between items-center text-sm font-extrabold text-dark-900">
-              <span>Total Due</span>
+              <span>{rewardCreditApplied > 0 ? 'Real Money Due' : 'Total Due'}</span>
               <span className="font-mono text-primary-700">
-                {finalAmount === 0 ? 'Free ($0.00)' : formatMoney(finalAmount)}
+                {realMoneyDue === 0 ? 'Free ($0.00)' : formatMoney(realMoneyDue)}
               </span>
             </div>
           </div>
 
-          {finalAmount > 0 && settings && !settings.allowPaymentReceive && (
+          {realMoneyDue > 0 && settings && !settings.allowPaymentReceive && (
             <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold">
               Course payment receiving is currently turned OFF by the Admin.
             </div>
           )}
 
-          {finalAmount > 0 &&
+          {realMoneyDue > 0 &&
             settings?.requireAdminPaymentApproval &&
             settings?.allowPaymentReceive && (
               <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
@@ -1537,7 +1833,18 @@ const CourseDetail = () => {
               </div>
             )}
 
-          {finalAmount === 0 ? (
+          {realMoneyDue === 0 && rewardCreditApplied > 0 ? (
+            <div className="p-4 rounded-xl bg-secondary-50 border border-secondary-200 text-secondary-900 space-y-1">
+              <div className="flex items-center gap-2 font-bold text-sm">
+                <HiOutlineCheckCircle className="w-5 h-5 text-secondary-600 flex-shrink-0" />
+                <span>Covered 100% by Course Reward Dollars — Instant Verified Access</span>
+              </div>
+              <p className="text-xs text-secondary-800 pl-7">
+                {formatMoney(rewardCreditApplied)} will be deducted from your course-only reward
+                balance with no real-money charge.
+              </p>
+            </div>
+          ) : realMoneyDue === 0 ? (
             <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 space-y-1">
               <div className="flex items-center gap-2 font-bold text-sm">
                 <HiOutlineCheckCircle className="w-5 h-5 text-emerald-600 flex-shrink-0" />
@@ -1601,11 +1908,11 @@ const CourseDetail = () => {
                       <span>Gateway Charge</span>
                       <span className="font-mono text-sm">
                         {settings?.shurjopayCurrency === 'USD'
-                          ? `${formatMoney(finalAmount)} USD`
+                          ? `${formatMoney(realMoneyDue)} USD`
                           : `৳${Math.max(
                               1,
                               Math.round(
-                                finalAmount *
+                                realMoneyDue *
                                   Number(settings?.shurjopayExchangeRate || 120) *
                                   100
                               ) / 100
@@ -1668,9 +1975,9 @@ const CourseDetail = () => {
                     <span>Available Wallet Balance</span>
                     <span className="font-mono">${Number(user?.walletBalance || 0).toFixed(2)}</span>
                   </div>
-                  {Number(user?.walletBalance || 0) < finalAmount && (
+                  {Number(user?.walletBalance || 0) < realMoneyDue && (
                     <p className="text-rose-700 font-semibold">
-                      Insufficient wallet balance for this course ({formatMoney(finalAmount)} needed).
+                      Insufficient wallet balance for this course ({formatMoney(realMoneyDue)} needed).
                     </p>
                   )}
                 </div>
@@ -1713,38 +2020,40 @@ const CourseDetail = () => {
             type="submit"
             disabled={
               processingPayment ||
-              (finalAmount > 0 && settings && !settings.allowPaymentReceive) ||
-              (finalAmount > 0 &&
+              (realMoneyDue > 0 && settings && !settings.allowPaymentReceive) ||
+              (realMoneyDue > 0 &&
                 paymentMethod === 'shurjopay' &&
                 settings?.shurjopayEnabled === false) ||
-              (finalAmount > 0 &&
+              (realMoneyDue > 0 &&
                 paymentMethod === 'wallet' &&
-                Number(user?.walletBalance || 0) < finalAmount)
+                Number(user?.walletBalance || 0) < realMoneyDue)
             }
             className="btn-accent w-full py-3 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {processingPayment
-              ? finalAmount > 0 && paymentMethod === 'shurjopay'
+              ? realMoneyDue > 0 && paymentMethod === 'shurjopay'
                 ? 'Connecting to shurjoPay Gateway...'
                 : 'Processing Transaction...'
-              : finalAmount === 0
+              : realMoneyDue === 0 && rewardCreditApplied > 0
+              ? `Pay with Reward Dollars (${formatMoney(rewardCreditApplied)}) →`
+              : realMoneyDue === 0
               ? 'Complete Free Verified Enrollment →'
               : paymentMethod === 'shurjopay'
-              ? `Pay with shurjoPay (${
+              ? `Pay ${rewardCreditApplied > 0 ? 'Balance ' : ''}with shurjoPay (${
                   settings?.shurjopayCurrency === 'USD'
-                    ? formatMoney(finalAmount)
+                    ? formatMoney(realMoneyDue)
                     : `৳${Math.max(
                         1,
                         Math.round(
-                          finalAmount *
+                          realMoneyDue *
                             Number(settings?.shurjopayExchangeRate || 120) *
                             100
                         ) / 100
                       ).toLocaleString()} BDT`
                 }) →`
               : settings?.requireAdminPaymentApproval
-              ? `Submit Payment (${formatMoney(finalAmount)}) →`
-              : `Complete Checkout (${formatMoney(finalAmount)}) →`}
+              ? `Submit Payment (${formatMoney(realMoneyDue)}) →`
+              : `Complete Checkout (${formatMoney(realMoneyDue)}) →`}
           </button>
         </form>
       </Modal>

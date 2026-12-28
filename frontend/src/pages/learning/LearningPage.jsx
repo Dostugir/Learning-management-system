@@ -18,6 +18,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useParams, useSearchParams, Link } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import API from '../../api/axios';
+import AIWriterButton from '../../components/common/AIWriterButton';
 import { useAuth } from '../../context/AuthContext';
 import { useNavigation } from '../../context/NavigationContext';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -40,12 +41,21 @@ import {
   HiOutlineBadgeCheck,
   HiOutlineClipboardCheck,
   HiOutlineEyeOff,
+  HiOutlineClock,
 } from 'react-icons/hi';
+
+const formatStudyPill = (seconds = 0) => {
+  const safe = Math.max(0, Math.floor(Number(seconds) || 0));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  if (hrs > 0) return `${hrs}h ${mins}m`;
+  return `${mins}m`;
+};
 
 const LearningPage = () => {
   const { courseId } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { user, isAdmin, isStudent } = useAuth();
+  const { user, isAdmin, isStudent, refreshUser } = useAuth();
   const { saveRouteState, getRouteState, updateCurrentLabel } = useNavigation();
 
   const snapshotKey = `learning_${courseId}`;
@@ -113,6 +123,9 @@ const LearningPage = () => {
   const [noteContent, setNoteContent] = useState('');
   const [savingNote, setSavingNote] = useState(false);
 
+  // Daily active study tracking for student rewards
+  const [todayStudySeconds, setTodayStudySeconds] = useState(0);
+
   const fetchClassroomData = useCallback(
     async (preferredLessonId = null, { silent = false } = {}) => {
       try {
@@ -172,6 +185,59 @@ const LearningPage = () => {
   useEffect(() => {
     fetchClassroomData(null, { silent: Boolean(cachedClassroom?.course) });
   }, [fetchClassroomData, cachedClassroom]);
+
+  // Initialize today's study time on mount for students
+  useEffect(() => {
+    if (!isStudent) return;
+    let cancelled = false;
+    API.get('/rewards/me')
+      .then(({ data }) => {
+        if (!cancelled) {
+          setTodayStudySeconds(Math.max(0, Number(data?.studyLog?.secondsStudied || 0)));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isStudent]);
+
+  // Active 60s study heartbeat for students on unlocked lessons
+  useEffect(() => {
+    if (!isStudent || !courseId || !currentLesson?._id || currentLesson.locked) return;
+    const lessonId = currentLesson._id;
+
+    const timer = setInterval(async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const { data } = await API.post('/rewards/study-heartbeat', {
+          courseId,
+          lessonId,
+          seconds: 60,
+        });
+        if (typeof data?.secondsStudied === 'number') {
+          setTodayStudySeconds(data.secondsStudied);
+        } else {
+          setTodayStudySeconds((prev) => prev + 60);
+        }
+        if (Array.isArray(data?.newlyAwardedMilestones) && data.newlyAwardedMilestones.length > 0) {
+          const pts = Number(data?.pointsAwarded || 0);
+          toast.success(
+            pts > 0
+              ? `Daily study milestone reached! You earned +${pts.toLocaleString()} reward points!`
+              : 'Daily study milestone reached! Reward points added to your hub.',
+            { duration: 5000 }
+          );
+          refreshUser?.();
+          window.dispatchEvent(new CustomEvent('smartlearn:rewards-updated'));
+        }
+      } catch {
+        // Heartbeat failures should never interrupt studying
+      }
+    }, 60000);
+
+    return () => clearInterval(timer);
+  }, [isStudent, courseId, currentLesson?._id, currentLesson?.locked, refreshUser]);
 
   // Load personal note whenever current lesson changes
   useEffect(() => {
@@ -456,6 +522,16 @@ const LearningPage = () => {
               <span className="text-xs font-mono font-bold text-secondary-300">
                 {progress}% Done
               </span>
+              {isStudent && (
+                <Link
+                  to="/rewards"
+                  title="Today's tracked study time — view milestones & rewards"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-gold-500/20 border border-gold-400/40 text-gold-200 hover:bg-gold-500/30 font-mono text-[11px] font-bold transition"
+                >
+                  <HiOutlineClock className="w-3.5 h-3.5" />
+                  <span>Today: {formatStudyPill(todayStudySeconds)}</span>
+                </Link>
+              )}
             </div>
           )}
 
@@ -565,11 +641,38 @@ const LearningPage = () => {
 
                 {/* Video, Transcript & Inline Document/PDF/HTML Viewer */}
                 {currentLesson.locked ? (
-                  <LockedLectureCard
-                    lesson={currentLesson}
-                    isDark={isDark}
-                    onReleased={() => fetchClassroomData(currentLesson._id)}
-                  />
+                  currentLesson.lockReason === 'assignment_gate' && currentLesson.lockedByAssignment ? (
+                    <div
+                      className={`rounded-2xl border p-8 text-center space-y-4 ${
+                        isDark
+                          ? 'bg-[#142025] border-amber-500/40 text-slate-100'
+                          : 'bg-amber-50 border-amber-200 text-dark-900'
+                      }`}
+                    >
+                      <div className="w-12 h-12 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center mx-auto text-xl">
+                        🔒
+                      </div>
+                      <h3 className="font-display text-2xl font-semibold">
+                        Module Locked Until Assignment Is Submitted
+                      </h3>
+                      <p className="text-sm opacity-80 max-w-md mx-auto">
+                        To unlock this module and its lectures, submit the required assignment:{' '}
+                        <strong>{currentLesson.lockedByAssignment.title}</strong>
+                      </p>
+                      <Link
+                        to={`/course/${course._id}/assignment/${currentLesson.lockedByAssignment._id}`}
+                        className="btn-primary text-xs py-2.5 px-5 inline-flex"
+                      >
+                        Open Assignment to Unlock →
+                      </Link>
+                    </div>
+                  ) : (
+                    <LockedLectureCard
+                      lesson={currentLesson}
+                      isDark={isDark}
+                      onReleased={() => fetchClassroomData(currentLesson._id)}
+                    />
+                  )
                 ) : (
                   <>
                     <VideoTranscriptPlayer
@@ -842,6 +945,22 @@ const LearningPage = () => {
                   {/* Tab 3: Persistent Study Notes */}
                   {activeDockTab === 'notes' && (
                     <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-dark-500">
+                          Unit Study Notes
+                        </span>
+                        <AIWriterButton
+                          size="xs"
+                          value={noteContent}
+                          onChange={setNoteContent}
+                          fieldType="study_notes"
+                          fieldLabel="Study Notes"
+                          context={{
+                            courseTitle: course?.title,
+                            lessonTitle: currentLesson?.title,
+                          }}
+                        />
+                      </div>
                       <textarea
                         rows={5}
                         value={noteContent}
@@ -943,108 +1062,195 @@ const LearningPage = () => {
                     : 'space-y-3'
                 }
               >
-            {course.modules?.map((mod, modIdx) => (
-              <div
-                key={mod._id}
-                className={`rounded-xl border overflow-hidden ${
-                  isDark ? 'bg-[#142025] border-slate-800' : 'bg-surface-canvas border-surface-border'
-                }`}
-              >
-                <div className="px-3.5 py-2.5 text-xs font-bold border-b border-current/10">
-                  Module {modIdx + 1}: {mod.title}
-                </div>
-                <div className="divide-y divide-current/10">
-                  {mod.lessons?.map((les) => {
-                    const isActive = currentLesson?._id === les._id;
-                    const isDone = completedLessonIds.has(les._id);
-                    return (
-                      <button
-                        key={les._id}
-                        type="button"
-                        onClick={() => selectLesson(les)}
-                        className={`w-full text-left px-3.5 py-2.5 text-xs flex items-center justify-between gap-2 transition ${
-                          isActive
-                            ? 'bg-primary-600 text-white font-bold'
-                            : isDark
-                            ? 'hover:bg-slate-800 text-slate-300'
-                            : 'hover:bg-white text-dark-800'
+            {course.modules?.map((mod, modIdx) => {
+              const moduleGateAssignments = assessments.filter(
+                (a) => a.type === 'assignment' && String(a.afterModule || '') === String(mod._id)
+              );
+              const isAuditLocked = trackType === 'audit' && Number(course.price) > 0;
+              return (
+                <div
+                  key={mod._id}
+                  className={`rounded-xl border overflow-hidden ${
+                    mod.isLocked
+                      ? isDark
+                        ? 'bg-[#142025]/70 border-amber-700/50'
+                        : 'bg-amber-50/40 border-amber-200'
+                      : isDark
+                      ? 'bg-[#142025] border-slate-800'
+                      : 'bg-surface-canvas border-surface-border'
+                  }`}
+                >
+                  <div className="px-3.5 py-2.5 text-xs font-bold border-b border-current/10 flex items-center justify-between gap-2">
+                    <span className="truncate">Module {modIdx + 1}: {mod.title}</span>
+                    {mod.isLocked && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold shrink-0">
+                        🔒 Locked
+                      </span>
+                    )}
+                  </div>
+                  {mod.isLocked && mod.lockedByAssignment && (
+                    <div className="px-3.5 py-2 bg-amber-50 border-b border-amber-200 text-[11px] text-amber-900 flex items-center justify-between gap-2">
+                      <span className="truncate">
+                        Submit <strong>{mod.lockedByAssignment.title}</strong> to unlock
+                      </span>
+                      <Link
+                        to={`/course/${course._id}/assignment/${mod.lockedByAssignment._id}`}
+                        className="font-bold text-primary-700 underline shrink-0"
+                      >
+                        Open
+                      </Link>
+                    </div>
+                  )}
+                  <div className="divide-y divide-current/10">
+                    {mod.lessons?.map((les) => {
+                      const isActive = currentLesson?._id === les._id;
+                      const isDone = completedLessonIds.has(les._id);
+                      return (
+                        <button
+                          key={les._id}
+                          type="button"
+                          onClick={() => selectLesson(les)}
+                          className={`w-full text-left px-3.5 py-2.5 text-xs flex items-center justify-between gap-2 transition ${
+                            isActive
+                              ? 'bg-primary-600 text-white font-bold'
+                              : isDark
+                              ? 'hover:bg-slate-800 text-slate-300'
+                              : 'hover:bg-white text-dark-800'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            {isDone ? (
+                              <HiOutlineCheckCircle
+                                className={`w-4 h-4 flex-shrink-0 ${
+                                  isActive ? 'text-white' : 'text-secondary-500'
+                                }`}
+                              />
+                            ) : (
+                              <span className="w-2 h-2 rounded-full bg-current opacity-40 flex-shrink-0" />
+                            )}
+                            <span className="truncate">{les.title}</span>
+                          </div>
+                          <span className="text-[10px] font-mono opacity-70 flex-shrink-0">
+                            {les.locked && les.lockReason === 'scheduled' && les.releaseAt
+                              ? `🔒 ${new Date(les.releaseAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`
+                              : les.locked
+                              ? '🔒'
+                              : `${les.duration || 15}m`}
+                          </span>
+                        </button>
+                      );
+                    })}
+                    {/* Inline Gate Assignment(s) placed directly after this module */}
+                    {moduleGateAssignments.map((ga) => (
+                      <Link
+                        key={ga._id}
+                        to={isAuditLocked ? `/courses/${course._id}` : `/course/${course._id}/assignment/${ga._id}`}
+                        className={`block px-3.5 py-2.5 text-xs transition ${
+                          ga.alreadyAttempted
+                            ? 'bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100/70'
+                            : 'bg-indigo-50/70 text-indigo-900 hover:bg-indigo-100/70'
                         }`}
                       >
-                        <div className="flex items-center gap-2 min-w-0">
-                          {isDone ? (
-                            <HiOutlineCheckCircle
-                              className={`w-4 h-4 flex-shrink-0 ${
-                                isActive ? 'text-white' : 'text-secondary-500'
-                              }`}
-                            />
-                          ) : (
-                            <span className="w-2 h-2 rounded-full bg-current opacity-40 flex-shrink-0" />
-                          )}
-                          <span className="truncate">{les.title}</span>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold truncate">📝 {ga.title}</span>
+                          <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-white border border-current/15 shrink-0">
+                            {ga.alreadyAttempted ? '✓ Submitted' : ga.unlocksNextModule ? 'Unlock Gate' : 'Assignment'}
+                          </span>
                         </div>
-                        <span className="text-[10px] font-mono opacity-70 flex-shrink-0">
-                          {les.locked && les.lockReason === 'scheduled' && les.releaseAt
-                            ? `🔒 ${new Date(les.releaseAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`
-                            : les.locked
-                            ? '🔒'
-                            : `${les.duration || 15}m`}
-                        </span>
-                      </button>
-                    );
-                  })}
+                      </Link>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
-          {/* Course Assessments Shortcut */}
-          {assessments.length > 0 && (
-            <div className="mt-6 pt-5 border-t border-current/10">
-              <h4 className="text-xs font-bold uppercase tracking-wider opacity-70 mb-3 flex items-center gap-1.5">
-                <HiOutlineClipboardCheck className="w-4 h-4 text-gold-500" />
-                <span>Assessments &amp; Quizzes</span>
-              </h4>
-              <div className="space-y-2">
-                {assessments.map((a) => {
-                  const isAuditLocked = trackType === 'audit' && Number(course.price) > 0;
-                  return isAuditLocked ? (
+          {/* Course Assignments, Quizzes & Exams */}
+          {(assessments.length > 0 || canManageCourse) && (
+            <div className="mt-6 pt-5 border-t border-current/10 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-bold uppercase tracking-wider opacity-70 flex items-center gap-1.5">
+                  <HiOutlineClipboardCheck className="w-4 h-4 text-gold-500" />
+                  <span>Assignments &amp; Quizzes</span>
+                </h4>
+                {canManageCourse && (
+                  <Link
+                    to={`/edit-course/${course._id}#assessments`}
+                    className="text-[10px] font-bold text-primary-600 hover:underline"
+                  >
+                    + Manage
+                  </Link>
+                )}
+              </div>
+
+              {(() => {
+                const assignmentList = assessments.filter((a) => a.type === 'assignment');
+                const quizList = assessments.filter((a) => a.type !== 'assignment');
+                const isAuditLocked = trackType === 'audit' && Number(course.price) > 0;
+                const renderItem = (a) => {
+                  const isAssign = a.type === 'assignment';
+                  const toPath = isAuditLocked
+                    ? `/courses/${course._id}`
+                    : `/course/${course._id}/${isAssign ? 'assignment' : 'quiz'}/${a._id}`;
+                  return (
                     <Link
                       key={a._id}
-                      to={`/courses/${course._id}`}
-                      className={`block p-3 rounded-xl border text-xs font-semibold transition ${
-                        isDark
-                          ? 'bg-[#142025] border-slate-700 hover:border-accent-500'
-                          : 'bg-surface-canvas border-surface-border hover:border-accent-500'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold">{a.title}</span>
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-accent-50 text-accent-700 font-bold">
-                          Verified Only
-                        </span>
-                      </div>
-                      <div className="text-[11px] opacity-70 mt-0.5">
-                        Upgrade to Verified Track to attempt graded exams
-                      </div>
-                    </Link>
-                  ) : (
-                    <Link
-                      key={a._id}
-                      to={`/course/${course._id}/quiz/${a._id}`}
+                      to={toPath}
                       className={`block p-3 rounded-xl border text-xs font-semibold transition ${
                         isDark
                           ? 'bg-[#142025] border-slate-700 hover:border-primary-500'
                           : 'bg-surface-canvas border-surface-border hover:border-primary-500'
                       }`}
                     >
-                      <div className="font-bold">{a.title}</div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold truncate">{a.title}</span>
+                        {isAuditLocked ? (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-accent-50 text-accent-700 font-bold shrink-0">
+                            Verified
+                          </span>
+                        ) : (
+                          <span
+                            className={`text-[9px] px-1.5 py-0.5 rounded uppercase font-bold shrink-0 ${
+                              isAssign
+                                ? a.alreadyAttempted
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-emerald-50 text-emerald-700'
+                                : 'bg-indigo-50 text-indigo-700'
+                            }`}
+                          >
+                            {isAssign && a.alreadyAttempted ? '✓ Done' : a.type}
+                          </span>
+                        )}
+                      </div>
                       <div className="text-[11px] opacity-70 font-mono mt-0.5">
-                        {a.duration} mins • {a.totalMarks} pts
+                        {a.totalMarks} pts
+                        {a.duration > 0 ? ` • ${a.duration}m` : ''}
+                        {a.dueDate ? ` • Due ${new Date(a.dueDate).toLocaleDateString()}` : ''}
                       </div>
                     </Link>
                   );
-                })}
-              </div>
+                };
+
+                return (
+                  <div className="space-y-3">
+                    {assignmentList.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="text-[10px] font-bold uppercase opacity-60">Assignments ({assignmentList.length})</p>
+                        {assignmentList.map(renderItem)}
+                      </div>
+                    )}
+                    {quizList.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="text-[10px] font-bold uppercase opacity-60">Quizzes &amp; Exams ({quizList.length})</p>
+                        {quizList.map(renderItem)}
+                      </div>
+                    )}
+                    {assessments.length === 0 && (
+                      <p className="text-[11px] opacity-60 italic">No assignments or quizzes yet.</p>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           )}
             </div>

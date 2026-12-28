@@ -42,6 +42,9 @@ const authUser = (user) => ({
   bio: user.bio,
   emailVerified: Boolean(user.emailVerifiedAt),
   walletBalance: Number(user.walletBalance) || 0,
+  rewardPoints: Math.max(0, Math.round(Number(user.rewardPoints) || 0)),
+  lifetimeRewardPoints: Math.max(0, Math.round(Number(user.lifetimeRewardPoints) || 0)),
+  rewardCreditBalance: Math.round((Number(user.rewardCreditBalance) || 0) * 100) / 100,
   canCreateCourse: user.canCreateCourse !== false,
   canUploadModule: user.canUploadModule !== false,
   canReceivePayment: user.canReceivePayment !== false,
@@ -303,7 +306,8 @@ const login = async (req, res) => {
     }
 
     // Explicitly select password field since it is omitted by default in schema
-    const user = await User.findOne({ email: email.toLowerCase() }).select('+password');
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    const user = await User.findOne({ email: normalizedEmail }).select('+password');
 
     if (!user) {
       return res.status(401).json({
@@ -384,6 +388,9 @@ const login = async (req, res) => {
         avatar: user.avatar,
         bio: user.bio,
         walletBalance: Number(user.walletBalance) || 0,
+        rewardPoints: Math.max(0, Math.round(Number(user.rewardPoints) || 0)),
+        lifetimeRewardPoints: Math.max(0, Math.round(Number(user.lifetimeRewardPoints) || 0)),
+        rewardCreditBalance: Math.round((Number(user.rewardCreditBalance) || 0) * 100) / 100,
         canCreateCourse: user.canCreateCourse !== false,
         canUploadModule: user.canUploadModule !== false,
         canReceivePayment: user.canReceivePayment !== false,
@@ -425,6 +432,9 @@ const getMe = async (req, res) => {
         avatar: user.avatar,
         bio: user.bio,
         walletBalance: Number(user.walletBalance) || 0,
+        rewardPoints: Math.max(0, Math.round(Number(user.rewardPoints) || 0)),
+        lifetimeRewardPoints: Math.max(0, Math.round(Number(user.lifetimeRewardPoints) || 0)),
+        rewardCreditBalance: Math.round((Number(user.rewardCreditBalance) || 0) * 100) / 100,
         canCreateCourse: user.canCreateCourse !== false,
         canUploadModule: user.canUploadModule !== false,
         canReceivePayment: user.canReceivePayment !== false,
@@ -474,6 +484,9 @@ const updateProfile = async (req, res) => {
         avatar: user.avatar,
         bio: user.bio,
         walletBalance: Number(user.walletBalance) || 0,
+        rewardPoints: Math.max(0, Math.round(Number(user.rewardPoints) || 0)),
+        lifetimeRewardPoints: Math.max(0, Math.round(Number(user.lifetimeRewardPoints) || 0)),
+        rewardCreditBalance: Math.round((Number(user.rewardCreditBalance) || 0) * 100) / 100,
         canCreateCourse: user.canCreateCourse !== false,
         canUploadModule: user.canUploadModule !== false,
         canReceivePayment: user.canReceivePayment !== false,

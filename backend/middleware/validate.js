@@ -91,10 +91,54 @@ const rules = {
     body('startAt').isISO8601().withMessage('Start time must be a valid date/time.'),
     body('durationMinutes').optional().isInt({ min: 10, max: 480 }).withMessage('Duration must be 10–480 minutes.'),
     body('sessionType').optional().isIn(['live', 'premiere', 'office_hours']),
+    body('platform')
+      .optional({ checkFalsy: true })
+      .isIn(['zoom', 'google_meet', 'teams', 'jitsi', 'in_person', 'other'])
+      .withMessage('Invalid delivery platform.'),
     body('meetingUrl')
       .optional({ checkFalsy: true })
       .isURL({ protocols: ['http', 'https'], require_protocol: true })
       .withMessage('Meeting link must be a full http(s) URL.'),
+    body('meetingPasscode')
+      .optional({ checkFalsy: true })
+      .trim()
+      .isLength({ max: 80 })
+      .withMessage('Meeting passcode can be up to 80 characters.'),
+    body('roomLocation')
+      .optional({ checkFalsy: true })
+      .trim()
+      .isLength({ max: 160 })
+      .withMessage('Room location can be up to 160 characters.'),
+    body('agendaTopics')
+      .optional({ checkFalsy: true })
+      .trim()
+      .isLength({ max: 4000 })
+      .withMessage('Agenda / topics can be up to 4000 characters.'),
+    body('materialsUrl')
+      .optional({ checkFalsy: true })
+      .isURL({ protocols: ['http', 'https'], require_protocol: true })
+      .withMessage('Materials link must be a full http(s) URL.'),
+    body('recordingUrl')
+      .optional({ checkFalsy: true })
+      .isURL({ protocols: ['http', 'https'], require_protocol: true })
+      .withMessage('Recording link must be a full http(s) URL.'),
+    body('timezone')
+      .optional({ checkFalsy: true })
+      .trim()
+      .isLength({ max: 60 })
+      .withMessage('Timezone can be up to 60 characters.'),
+    body('reminderMinutes')
+      .optional()
+      .isInt({ min: 5, max: 180 })
+      .withMessage('Reminder lead time must be 5–180 minutes.'),
+    body('isMandatory')
+      .optional()
+      .isBoolean()
+      .withMessage('isMandatory must be true or false.'),
+    body('maxAttendees')
+      .optional()
+      .isInt({ min: 0, max: 5000 })
+      .withMessage('Max attendees must be 0–5000.'),
     body('repeatWeeks').optional().isInt({ min: 1, max: 16 }).withMessage('Repeat must be 1–16 weeks.'),
     handleValidation,
   ],

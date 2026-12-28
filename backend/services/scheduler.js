@@ -52,18 +52,23 @@ const releaseLectures = async (now) => {
 };
 
 const remindSessions = async (now) => {
-  const soon = new Date(now.getTime() + REMINDER_MIN * 60000);
+  const maxLeadWindow = new Date(now.getTime() + 180 * 60000);
   const upcoming = await LectureSession.find({
     status: 'scheduled',
-    startAt: { $gte: now, $lte: soon },
+    startAt: { $gte: now, $lte: maxLeadWindow },
     reminderSentAt: null,
   });
+  let sent = 0;
   for (const s of upcoming) {
+    const leadMin = Math.max(5, Math.min(180, Number(s.reminderMinutes || REMINDER_MIN)));
+    const msUntilStart = new Date(s.startAt).getTime() - now.getTime();
+    if (msUntilStart > leadMin * 60000) continue;
     s.reminderSentAt = now;
     await s.save();
+    sent += 1;
     const course = await Course.findById(s.course);
     const users = await enrolledUsers(s.course);
-    const mins = Math.max(1, Math.round((new Date(s.startAt) - now) / 60000));
+    const mins = Math.max(1, Math.round(msUntilStart / 60000));
     const msg = `"${s.title}" in "${course?.title || 'your course'}" starts in ${mins} minute(s).`;
     await Promise.all([...users, s.instructor].map((u) => createNotification(u, 'Lecture Starting Soon', msg, 'warning', '/schedule')));
     const people = await User.find({ _id: { $in: [...users, s.instructor] } });
@@ -77,7 +82,7 @@ const remindSessions = async (now) => {
       })
     );
   }
-  return upcoming.length;
+  return sent;
 };
 
 const advanceStatuses = async (now) => {

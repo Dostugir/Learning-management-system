@@ -120,11 +120,20 @@ body {
 
 @keyframes fadeIn {
   from { opacity: 0; transform: translateY(6px); }
-  to   { opacity: 1; transform: translateY(0); }
+  to   { opacity: 1; transform: none; }
 }
 
 .animate-fade-in {
-  animation: fadeIn 0.3s ease-out forwards;
+  animation: fadeIn 0.25s ease-out;
+}
+
+@keyframes modal-pop {
+  from { opacity: 0; transform: scale(0.96) translateY(8px); }
+  to   { opacity: 1; transform: none; }
+}
+
+.animate-modal-pop {
+  animation: modal-pop 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes pulse-ring {
@@ -134,4 +143,37 @@ body {
 
 .animate-pulse-ring {
   animation: pulse-ring 1.25s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+}
+
+/* ── Reward Points Dynamic Navbar Animations ──────────────── */
+@keyframes reward-pop-in {
+  0%   { opacity: 0; transform: scale(0.6) translateY(-4px); }
+  65%  { opacity: 1; transform: scale(1.1) translateY(0); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes reward-bump {
+  0%   { transform: scale(1); box-shadow: 0 0 0 0 rgba(201, 138, 22, 0.45); }
+  35%  { transform: scale(1.12); box-shadow: 0 0 0 6px rgba(201, 138, 22, 0); }
+  70%  { transform: scale(0.97); }
+  100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(201, 138, 22, 0); }
+}
+
+@keyframes reward-float-up {
+  0%   { opacity: 0; transform: translate(-50%, 6px) scale(0.85); }
+  20%  { opacity: 1; transform: translate(-50%, -4px) scale(1.05); }
+  80%  { opacity: 1; transform: translate(-50%, -18px) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -26px) scale(0.9); }
+}
+
+.animate-reward-pop-in {
+  animation: reward-pop-in 0.45s cubic-bezier(0.22, 1.35, 0.36, 1) both;
+}
+
+.animate-reward-bump {
+  animation: reward-bump 0.75s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animate-reward-float {
+  animation: reward-float-up 1.7s ease-out forwards;
 }

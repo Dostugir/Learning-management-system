@@ -11,6 +11,7 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import API from '../../api/axios';
+import AIWriterButton from '../../components/common/AIWriterButton';
 import { useAuth } from '../../context/AuthContext';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import Modal from '../../components/common/Modal';
@@ -247,7 +248,17 @@ const Discussions = () => {
             />
           </div>
           <div>
-            <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Details / Question</label>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="block text-xs font-bold text-gray-700 uppercase">Details / Question</label>
+              <AIWriterButton
+                size="xs"
+                value={newContent}
+                onChange={setNewContent}
+                fieldType="discussion_post"
+                fieldLabel="Discussion Post"
+                context={{ title: newTitle }}
+              />
+            </div>
             <textarea
               rows={4}
               required

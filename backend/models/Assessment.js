@@ -14,10 +14,11 @@ class AssessmentModel extends BaseModel {
   constructor() {
     super('assessments', {
       modelName: 'Assessment',
-      booleanFields: ['isPublished'],
+      booleanFields: ['isPublished', 'allowFileSubmission', 'unlocksNextModule'],
       numericFields: ['totalMarks', 'passingMarks', 'duration'],
       relations: {
         course: 'Course',
+        afterModule: 'Module',
       },
     });
   }

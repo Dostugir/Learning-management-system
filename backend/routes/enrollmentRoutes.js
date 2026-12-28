@@ -10,6 +10,7 @@ const {
   enrollInCourse,
   getMyEnrollments,
   getCourseEnrollments,
+  getInstructorRoster,
   updateProgress,
   updateStudyGoal,
   getLessonNote,
@@ -31,6 +32,7 @@ router.use(protect);
 router.post('/enroll', authorize('student'), enrollInCourse);
 router.get('/my-enrollments', getMyEnrollments);
 router.get('/my-certificates', authorize('student'), getMyCertificates);
+router.get('/instructor/roster', authorize('instructor', 'admin'), getInstructorRoster);
 router.get('/course/:courseId', authorize('instructor', 'admin'), getCourseEnrollments);
 router.put('/progress', authorize('student'), updateProgress);
 router.put('/goal', authorize('student'), updateStudyGoal);

@@ -13,6 +13,7 @@ const express = require('express');
 const router = express.Router();
 const {
   getDashboardStats,
+  getAdminAnalytics,
   getAllUsers,
   updateUserRole,
   toggleUserStatus,
@@ -39,6 +40,7 @@ const { auditRoute } = require('../utils/audit');
 router.use(protect, authorize('admin'));
 
 router.get('/dashboard', getDashboardStats);
+router.get('/analytics', getAdminAnalytics);
 router.get('/operations', getOperationsOverview);
 router.get('/settings', getAdminSettings);
 router.put('/settings', updateAdminSettings); // audited inside the handler

@@ -247,6 +247,14 @@ const updateProgress = async (req, res) => {
     if (progressLesson.releaseAt && new Date(progressLesson.releaseAt) > new Date()) {
       return res.status(403).json({ success: false, message: 'This lecture has not been released yet.' });
     }
+    const { isModuleLockedForUser } = require('../utils/moduleUnlock');
+    const lockCheck = await isModuleLockedForUser({ user: req.user, courseId, moduleId: progressModule._id });
+    if (lockCheck.isLocked) {
+      return res.status(403).json({
+        success: false,
+        message: `Complete "${lockCheck.lockedByAssignment?.title || 'the required assignment'}" to unlock this module.`,
+      });
+    }
 
     const completedSet = new Set((enrollment.completedLessons || []).map((id) => id.toString()));
     completedSet.add(lessonId.toString());
@@ -587,10 +595,185 @@ const getLeaderboard = async (req, res) => {
   }
 };
 
+/**
+ * Instructor / Admin unified student roster across courses
+ * @route GET /api/enrollments/instructor/roster?courseId=&status=&search=
+ * @access Private (Instructor / Admin)
+ */
+const getInstructorRoster = async (req, res) => {
+  try {
+    const courseFilter = req.user.role === 'admin' ? {} : { instructor: req.user._id };
+    const ownedCourses = await Course.find(courseFilter).sort({ createdAt: -1 });
+
+    const requestedCourseId = req.query.courseId ? String(req.query.courseId) : '';
+    let targetCourses = ownedCourses;
+    if (requestedCourseId) {
+      const match = ownedCourses.find((c) => String(c._id) === requestedCourseId);
+      if (!match) {
+        return res.status(403).json({
+          success: false,
+          message: 'Course not found or you do not have access to its roster.',
+        });
+      }
+      targetCourses = [match];
+    }
+
+    const courseIds = targetCourses.map((c) => c._id);
+    const coursesSummary = ownedCourses.map((c) => ({
+      _id: c._id,
+      title: c.title,
+      category: c.category,
+      price: c.price,
+      status: c.status,
+      enrollmentCount: c.enrollmentCount || 0,
+    }));
+
+    if (courseIds.length === 0) {
+      return res.status(200).json({
+        success: true,
+        courses: coursesSummary,
+        summary: {
+          totalEnrollments: 0,
+          uniqueStudents: 0,
+          activeCount: 0,
+          completedCount: 0,
+          droppedCount: 0,
+          averageProgress: 0,
+          certificatesIssued: 0,
+        },
+        roster: [],
+      });
+    }
+
+    const [enrollments, certificates, modules] = await Promise.all([
+      Enrollment.find({ course: { $in: courseIds } })
+        .populate('user', 'firstName lastName email phone avatar lastLoginAt')
+        .populate('course', 'title category price')
+        .sort({ createdAt: -1 }),
+      Certificate.find({ course: { $in: courseIds } }),
+      Module.find({ course: { $in: courseIds } }),
+    ]);
+
+    const moduleIds = modules.map((m) => m._id);
+    const lessons =
+      moduleIds.length > 0 ? await Lesson.find({ module: { $in: moduleIds } }) : [];
+
+    const courseByModule = new Map(modules.map((m) => [String(m._id), String(m.course)]));
+    const lessonCountByCourse = new Map();
+    lessons.forEach((l) => {
+      const cid = courseByModule.get(String(l.module));
+      if (!cid) return;
+      lessonCountByCourse.set(cid, (lessonCountByCourse.get(cid) || 0) + 1);
+    });
+
+    const certByUserCourse = new Map();
+    certificates.forEach((cert) => {
+      certByUserCourse.set(`${String(cert.user)}:${String(cert.course)}`, cert.certificateNumber);
+    });
+
+    const allRows = enrollments.map((e) => {
+      const studentObj =
+        e.user && typeof e.user === 'object'
+          ? {
+              _id: e.user._id,
+              firstName: e.user.firstName || '',
+              lastName: e.user.lastName || '',
+              email: e.user.email || '',
+              phone: e.user.phone || '',
+              avatar: e.user.avatar || '',
+              lastLoginAt: e.user.lastLoginAt || null,
+            }
+          : { _id: e.user, firstName: '', lastName: '', email: '', phone: '' };
+
+      const courseObj =
+        e.course && typeof e.course === 'object'
+          ? {
+              _id: e.course._id,
+              title: e.course.title || '',
+              category: e.course.category || '',
+              price: e.course.price || 0,
+            }
+          : { _id: e.course, title: '', category: '', price: 0 };
+
+      const completedLessonsCount = Array.isArray(e.completedLessons)
+        ? e.completedLessons.length
+        : 0;
+      const totalLessons = lessonCountByCourse.get(String(courseObj._id)) || 0;
+      const certificateNumber =
+        certByUserCourse.get(`${String(studentObj._id)}:${String(courseObj._id)}`) || null;
+
+      return {
+        _id: e._id,
+        student: studentObj,
+        course: courseObj,
+        status: e.status || 'active',
+        trackType: e.trackType || 'verified',
+        progress: Math.min(100, Math.max(0, Number(e.progress || 0))),
+        completedLessonsCount,
+        totalLessons,
+        certificateNumber,
+        enrolledAt: e.createdAt,
+        updatedAt: e.updatedAt,
+      };
+    });
+
+    const statusFilter = String(req.query.status || '').toLowerCase().trim();
+    const search = String(req.query.search || '').toLowerCase().trim();
+
+    const filteredRows = allRows.filter((row) => {
+      if (statusFilter && statusFilter !== 'all' && row.status !== statusFilter) return false;
+      if (search) {
+        const fullName = `${row.student.firstName} ${row.student.lastName}`.toLowerCase();
+        const email = String(row.student.email || '').toLowerCase();
+        const courseTitle = String(row.course.title || '').toLowerCase();
+        if (!fullName.includes(search) && !email.includes(search) && !courseTitle.includes(search)) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    const uniqueStudentIds = new Set(allRows.map((r) => String(r.student._id)));
+    const activeCount = allRows.filter((r) => r.status === 'active').length;
+    const completedCount = allRows.filter((r) => r.status === 'completed').length;
+    const droppedCount = allRows.filter((r) => r.status === 'dropped').length;
+    const nonDropped = allRows.filter((r) => r.status !== 'dropped');
+    const averageProgress =
+      nonDropped.length > 0
+        ? Math.round(
+            nonDropped.reduce((sum, r) => sum + Number(r.progress || 0), 0) / nonDropped.length
+          )
+        : 0;
+    const certificatesIssued = allRows.filter((r) => Boolean(r.certificateNumber)).length;
+
+    res.status(200).json({
+      success: true,
+      courses: coursesSummary,
+      summary: {
+        totalEnrollments: allRows.length,
+        uniqueStudents: uniqueStudentIds.size,
+        activeCount,
+        completedCount,
+        droppedCount,
+        averageProgress,
+        certificatesIssued,
+      },
+      roster: filteredRows,
+    });
+  } catch (error) {
+    console.error('Error in getInstructorRoster:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to retrieve instructor student roster.',
+    });
+  }
+};
+
 module.exports = {
   enrollInCourse,
   getMyEnrollments,
   getCourseEnrollments,
+  getInstructorRoster,
   updateProgress,
   updateStudyGoal,
   getLessonNote,

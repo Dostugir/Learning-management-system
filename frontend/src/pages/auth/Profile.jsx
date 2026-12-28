@@ -11,6 +11,7 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import API from '../../api/axios';
+import AIWriterButton from '../../components/common/AIWriterButton';
 import toast from 'react-hot-toast';
 import { HiOutlineUser, HiOutlineLockClosed } from 'react-icons/hi';
 
@@ -116,7 +117,20 @@ const Profile = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">Bio</label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-xs font-semibold text-gray-700">Bio</label>
+                  <AIWriterButton
+                    size="xs"
+                    value={profileData.bio}
+                    onChange={(text) => setProfileData({ ...profileData, bio: text })}
+                    fieldType="profile_bio"
+                    fieldLabel="Profile Bio"
+                    context={{
+                      name: `${profileData.firstName || ''} ${profileData.lastName || ''}`.trim(),
+                      role: user?.role,
+                    }}
+                  />
+                </div>
                 <textarea
                   rows={3}
                   value={profileData.bio}

@@ -47,6 +47,9 @@ const tableSchemas = [
     status ENUM('draft', 'published', 'archived') DEFAULT 'draft',
     price DECIMAL(10,2) DEFAULT 0.00,
     enrollmentCount INT DEFAULT 0,
+    impressionsCount INT DEFAULT 0,
+    reachCount INT DEFAULT 0,
+    viewsCount INT DEFAULT 0,
     rating DECIMAL(3,2) DEFAULT 0.00,
     level VARCHAR(40) DEFAULT 'Introductory',
     durationWeeks INT DEFAULT 4,
@@ -117,6 +120,11 @@ const tableSchemas = [
     passingMarks INT NOT NULL DEFAULT 50,
     duration INT DEFAULT 0,
     dueDate DATETIME NULL,
+    rubric TEXT,
+    submissionInstructions TEXT,
+    allowFileSubmission TINYINT(1) DEFAULT 1,
+    afterModule VARCHAR(36) NULL,
+    unlocksNextModule TINYINT(1) DEFAULT 0,
     isPublished TINYINT(1) DEFAULT 0,
     createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
     updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -595,6 +603,16 @@ const tableSchemas = [
     status ENUM('scheduled', 'live', 'completed', 'cancelled') DEFAULT 'scheduled',
     seriesId VARCHAR(36) NULL,
     recordingLesson VARCHAR(36) NULL,
+    platform VARCHAR(40) DEFAULT 'zoom',
+    meetingPasscode VARCHAR(80) DEFAULT '',
+    roomLocation VARCHAR(160) DEFAULT '',
+    agendaTopics TEXT,
+    materialsUrl VARCHAR(500) DEFAULT '',
+    recordingUrl VARCHAR(500) DEFAULT '',
+    timezone VARCHAR(60) DEFAULT 'Asia/Dhaka',
+    reminderMinutes INT DEFAULT 15,
+    isMandatory TINYINT(1) DEFAULT 0,
+    maxAttendees INT DEFAULT 0,
     reminderSentAt DATETIME NULL,
     createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
     updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -797,6 +815,86 @@ const tableSchemas = [
     CONSTRAINT fk_redemption_course FOREIGN KEY (course) REFERENCES courses(_id) ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT fk_redemption_order FOREIGN KEY (\`order\`) REFERENCES orders(_id) ON DELETE SET NULL ON UPDATE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  // ───────────────────────── 39. REWARD_SETTINGS (Admin-Managed Rewards & Study Milestones) ─────────────────────────
+  `CREATE TABLE IF NOT EXISTS reward_settings (
+    _id VARCHAR(36) PRIMARY KEY,
+    settingKey VARCHAR(40) NOT NULL UNIQUE DEFAULT 'global',
+    enabled TINYINT(1) DEFAULT 1,
+    allowRedemption TINYINT(1) DEFAULT 1,
+    allowMergeWithRealMoney TINYINT(1) DEFAULT 1,
+    pointsPerDollarSpent DECIMAL(10,2) DEFAULT 10.00,
+    purchaseBonusPoints INT DEFAULT 50,
+    dailyCheckInPoints INT DEFAULT 1,
+    pointsPerDollar INT DEFAULT 100,
+    minRedeemPoints INT DEFAULT 100,
+    maxRewardCreditPercentPerOrder INT DEFAULT 100,
+    dailyMilestones LONGTEXT,
+    updatedBy VARCHAR(36) NULL,
+    createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_reward_settings_updated_by FOREIGN KEY (updatedBy) REFERENCES users(_id) ON DELETE SET NULL ON UPDATE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  // ───────────────────────── 40. REWARD_TRANSACTIONS (Points & Course-Credit Ledger) ─────────────────────────
+  `CREATE TABLE IF NOT EXISTS reward_transactions (
+    _id VARCHAR(36) PRIMARY KEY,
+    \`user\` VARCHAR(36) NOT NULL,
+    \`type\` ENUM('purchase_earn', 'study_milestone', 'daily_checkin', 'redeem', 'credit_spend', 'credit_refund', 'points_clawback', 'admin_adjust') NOT NULL,
+    pointsDelta INT DEFAULT 0,
+    creditDelta DECIMAL(10,2) DEFAULT 0.00,
+    pointsBalanceAfter INT DEFAULT 0,
+    creditBalanceAfter DECIMAL(10,2) DEFAULT 0.00,
+    course VARCHAR(36) NULL,
+    \`order\` VARCHAR(36) NULL,
+    referenceKey VARCHAR(120) NULL UNIQUE,
+    description VARCHAR(255) DEFAULT '',
+    meta LONGTEXT,
+    createdBy VARCHAR(36) NULL,
+    createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_reward_tx_user (\`user\`, createdAt),
+    INDEX idx_reward_tx_order (\`order\`),
+    INDEX idx_reward_tx_type (\`type\`),
+    CONSTRAINT fk_reward_tx_user FOREIGN KEY (\`user\`) REFERENCES users(_id) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT fk_reward_tx_course FOREIGN KEY (course) REFERENCES courses(_id) ON DELETE SET NULL ON UPDATE CASCADE,
+    CONSTRAINT fk_reward_tx_order FOREIGN KEY (\`order\`) REFERENCES orders(_id) ON DELETE SET NULL ON UPDATE CASCADE,
+    CONSTRAINT fk_reward_tx_created_by FOREIGN KEY (createdBy) REFERENCES users(_id) ON DELETE SET NULL ON UPDATE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  // ───────────────────────── 41. STUDY_DAILY_LOGS (Daily Study-Hour Milestone Tracking) ─────────────────────────
+  `CREATE TABLE IF NOT EXISTS study_daily_logs (
+    _id VARCHAR(36) PRIMARY KEY,
+    \`user\` VARCHAR(36) NOT NULL,
+    studyDate VARCHAR(10) NOT NULL,
+    secondsStudied INT DEFAULT 0,
+    milestonesClaimed LONGTEXT,
+    lastPingAt DATETIME NULL,
+    lastLesson VARCHAR(36) NULL,
+    createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_study_user_date (\`user\`, studyDate),
+    INDEX idx_study_date (studyDate),
+    CONSTRAINT fk_study_log_user FOREIGN KEY (\`user\`) REFERENCES users(_id) ON DELETE CASCADE ON UPDATE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
+
+  // ───────────────────────── 42. COURSE_ANALYTICS_EVENTS (Impressions, Reach, Views & Funnel) ─────────────────────────
+  `CREATE TABLE IF NOT EXISTS course_analytics_events (
+    _id VARCHAR(36) PRIMARY KEY,
+    course VARCHAR(36) NOT NULL,
+    eventType ENUM('impression', 'view', 'preview_play', 'checkout_open') NOT NULL DEFAULT 'impression',
+    visitorKey VARCHAR(96) NOT NULL,
+    \`user\` VARCHAR(36) NULL,
+    source VARCHAR(40) DEFAULT 'catalog',
+    eventDate VARCHAR(10) NOT NULL,
+    createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updatedAt DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_cae_course_type_date (course, eventType, eventDate),
+    INDEX idx_cae_course_visitor (course, visitorKey),
+    INDEX idx_cae_date (eventDate),
+    CONSTRAINT fk_cae_course FOREIGN KEY (course) REFERENCES courses(_id) ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT fk_cae_user FOREIGN KEY (\`user\`) REFERENCES users(_id) ON DELETE SET NULL ON UPDATE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`,
 ];
 
 const columnPatches = [
@@ -891,6 +989,41 @@ const columnPatches = [
 
   // Platform Governance Toggle for Instructor Coupons
   { table: 'platform_settings', column: 'allowInstructorCoupons', sql: 'ALTER TABLE `platform_settings` ADD COLUMN `allowInstructorCoupons` TINYINT(1) DEFAULT 1;' },
+
+  // Reward Points & Course-Only Reward Dollars (Hybrid Checkout)
+  { table: 'users', column: 'rewardPoints', sql: 'ALTER TABLE `users` ADD COLUMN `rewardPoints` INT DEFAULT 0;' },
+  { table: 'users', column: 'lifetimeRewardPoints', sql: 'ALTER TABLE `users` ADD COLUMN `lifetimeRewardPoints` INT DEFAULT 0;' },
+  { table: 'users', column: 'rewardCreditBalance', sql: 'ALTER TABLE `users` ADD COLUMN `rewardCreditBalance` DECIMAL(10,2) DEFAULT 0.00;' },
+  { table: 'orders', column: 'rewardCreditUsed', sql: 'ALTER TABLE `orders` ADD COLUMN `rewardCreditUsed` DECIMAL(10,2) DEFAULT 0.00;' },
+  { table: 'orders', column: 'rewardCreditDeducted', sql: 'ALTER TABLE `orders` ADD COLUMN `rewardCreditDeducted` TINYINT(1) DEFAULT 0;' },
+  { table: 'orders', column: 'rewardPointsEarned', sql: 'ALTER TABLE `orders` ADD COLUMN `rewardPointsEarned` INT DEFAULT 0;' },
+  { table: 'reward_settings', column: 'dailyCheckInPoints', sql: 'ALTER TABLE `reward_settings` ADD COLUMN `dailyCheckInPoints` INT DEFAULT 1;' },
+
+  // v4: extended lecture session fields for lecturers
+  { table: 'lecture_sessions', column: 'platform', sql: "ALTER TABLE `lecture_sessions` ADD COLUMN `platform` VARCHAR(40) DEFAULT 'zoom';" },
+  { table: 'lecture_sessions', column: 'meetingPasscode', sql: "ALTER TABLE `lecture_sessions` ADD COLUMN `meetingPasscode` VARCHAR(80) DEFAULT '';" },
+  { table: 'lecture_sessions', column: 'roomLocation', sql: "ALTER TABLE `lecture_sessions` ADD COLUMN `roomLocation` VARCHAR(160) DEFAULT '';" },
+  { table: 'lecture_sessions', column: 'agendaTopics', sql: 'ALTER TABLE `lecture_sessions` ADD COLUMN `agendaTopics` TEXT;' },
+  { table: 'lecture_sessions', column: 'materialsUrl', sql: "ALTER TABLE `lecture_sessions` ADD COLUMN `materialsUrl` VARCHAR(500) DEFAULT '';" },
+  { table: 'lecture_sessions', column: 'recordingUrl', sql: "ALTER TABLE `lecture_sessions` ADD COLUMN `recordingUrl` VARCHAR(500) DEFAULT '';" },
+  { table: 'lecture_sessions', column: 'timezone', sql: "ALTER TABLE `lecture_sessions` ADD COLUMN `timezone` VARCHAR(60) DEFAULT 'Asia/Dhaka';" },
+  { table: 'lecture_sessions', column: 'reminderMinutes', sql: 'ALTER TABLE `lecture_sessions` ADD COLUMN `reminderMinutes` INT DEFAULT 15;' },
+  { table: 'lecture_sessions', column: 'isMandatory', sql: 'ALTER TABLE `lecture_sessions` ADD COLUMN `isMandatory` TINYINT(1) DEFAULT 0;' },
+  { table: 'lecture_sessions', column: 'maxAttendees', sql: 'ALTER TABLE `lecture_sessions` ADD COLUMN `maxAttendees` INT DEFAULT 0;' },
+
+  // v5: course impressions, unique reach & detail views counters
+  { table: 'courses', column: 'impressionsCount', sql: 'ALTER TABLE `courses` ADD COLUMN `impressionsCount` INT DEFAULT 0;' },
+  { table: 'courses', column: 'reachCount', sql: 'ALTER TABLE `courses` ADD COLUMN `reachCount` INT DEFAULT 0;' },
+  { table: 'courses', column: 'viewsCount', sql: 'ALTER TABLE `courses` ADD COLUMN `viewsCount` INT DEFAULT 0;' },
+
+  // v6: rich assignment fields (rubric, submission instructions, file submission toggle)
+  { table: 'assessments', column: 'rubric', sql: 'ALTER TABLE `assessments` ADD COLUMN `rubric` TEXT;' },
+  { table: 'assessments', column: 'submissionInstructions', sql: 'ALTER TABLE `assessments` ADD COLUMN `submissionInstructions` TEXT;' },
+  { table: 'assessments', column: 'allowFileSubmission', sql: 'ALTER TABLE `assessments` ADD COLUMN `allowFileSubmission` TINYINT(1) DEFAULT 1;' },
+
+  // v7: assignment module placement & sequential unlock gating
+  { table: 'assessments', column: 'afterModule', sql: 'ALTER TABLE `assessments` ADD COLUMN `afterModule` VARCHAR(36) NULL;' },
+  { table: 'assessments', column: 'unlocksNextModule', sql: 'ALTER TABLE `assessments` ADD COLUMN `unlocksNextModule` TINYINT(1) DEFAULT 0;' },
 ];
 
 const constraintPatches = [
@@ -997,6 +1130,20 @@ const initMySQL = async () => {
           // Ignore if concurrently added
         }
       }
+    }
+
+    // Ensure reward_transactions.type ENUM includes 'daily_checkin' on existing databases
+    const [txTypeRows] = await pool.query(
+      `SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'reward_transactions' AND COLUMN_NAME = 'type'`,
+      [database]
+    );
+    if (
+      txTypeRows.length > 0 &&
+      !String(txTypeRows[0].COLUMN_TYPE || '').includes("'daily_checkin'")
+    ) {
+      await pool.query(
+        "ALTER TABLE `reward_transactions` MODIFY COLUMN `type` ENUM('purchase_earn', 'study_milestone', 'daily_checkin', 'redeem', 'credit_spend', 'credit_refund', 'points_clawback', 'admin_adjust') NOT NULL;"
+      );
     }
 
     // Apply only genuinely missing constraints

@@ -47,6 +47,8 @@ import {
   HiOutlineCalendar,
   HiOutlineClipboardCheck,
   HiOutlineLockClosed,
+  HiOutlineGift,
+  HiOutlineCheckCircle,
 } from 'react-icons/hi';
 
 const EXPLORE_SUBJECTS = [
@@ -111,7 +113,7 @@ const DISCOVER_ITEMS = [
 ];
 
 const Navbar = () => {
-  const { user, isAuthenticated, isAdmin, isInstructor, isStudent, logout } = useAuth();
+  const { user, isAuthenticated, isAdmin, isInstructor, isStudent, logout, refreshUser } = useAuth();
   const {
     canGoBack,
     canGoForward,
@@ -129,6 +131,24 @@ const Navbar = () => {
   const [openMenu, setOpenMenu] = useState(null);
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
+
+  // Student reward points & daily check-in state (live animated)
+  const rewardPoints = isStudent ? Math.max(0, Math.round(Number(user?.rewardPoints || 0))) : 0;
+  const rewardCreditBalance = isStudent ? Math.max(0, Number(user?.rewardCreditBalance || 0)) : 0;
+  const [displayPoints, setDisplayPoints] = useState(rewardPoints);
+  const [pointsDelta, setPointsDelta] = useState(0);
+  const [isPointsBumping, setIsPointsBumping] = useState(false);
+  const [checkIn, setCheckIn] = useState({
+    loaded: false,
+    enabled: true,
+    checkedInToday: false,
+    points: 1,
+    streak: 0,
+  });
+  const [claimingCheckIn, setClaimingCheckIn] = useState(false);
+  const prevPointsRef = useRef(rewardPoints);
+  const deltaTimerRef = useRef(null);
+  const bumpTimerRef = useRef(null);
 
   // Global predictive search
   const [searchQuery, setSearchQuery] = useState('');
@@ -246,13 +266,145 @@ const Navbar = () => {
     fetchNotifs();
   }, [isAuthenticated, location.pathname]);
 
-  // Live push: new notifications arrive over Socket.io without a page refresh
-  const onLiveNotification = useCallback((n) => {
-    setNotifications((prev) => [n, ...prev.filter((p) => p._id !== n._id)].slice(0, 5));
-    setUnreadCount((c) => c + 1);
-    const show = n.type === 'error' ? toast.error : n.type === 'success' ? toast.success : toast;
-    show(`${n.title}: ${n.message}`, { duration: 5000, id: n._id });
+  const fetchCheckInStatus = useCallback(async () => {
+    if (!isAuthenticated || !isStudent) return;
+    try {
+      const { data } = await API.get('/rewards/me');
+      if (data?.checkIn) {
+        setCheckIn({
+          loaded: true,
+          enabled: Boolean(data.checkIn.enabled),
+          checkedInToday: Boolean(data.checkIn.checkedInToday),
+          points: Math.max(0, Math.round(Number(data.checkIn.points ?? 1))),
+          streak: Math.max(0, Math.round(Number(data.checkIn.streak || 0))),
+        });
+      }
+    } catch {
+      // Non-blocking in navbar
+    }
+  }, [isAuthenticated, isStudent]);
+
+  useEffect(() => {
+    fetchCheckInStatus();
+  }, [fetchCheckInStatus]);
+
+  // Smooth count-up + bump + floating +N animation whenever reward points change
+  useEffect(() => {
+    const from = prevPointsRef.current;
+    const to = rewardPoints;
+    if (from === to) {
+      setDisplayPoints(to);
+      return;
+    }
+
+    prevPointsRef.current = to;
+    const diff = to - from;
+    if (diff > 0) {
+      setPointsDelta(diff);
+      setIsPointsBumping(true);
+      if (deltaTimerRef.current) clearTimeout(deltaTimerRef.current);
+      if (bumpTimerRef.current) clearTimeout(bumpTimerRef.current);
+      deltaTimerRef.current = setTimeout(() => setPointsDelta(0), 1750);
+      bumpTimerRef.current = setTimeout(() => setIsPointsBumping(false), 900);
+    }
+
+    const duration = Math.min(650, Math.max(220, Math.abs(diff) * 45));
+    const startTime = performance.now();
+    let rafId = null;
+
+    const tick = (now) => {
+      const progress = Math.min(1, (now - startTime) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      setDisplayPoints(Math.round(from + diff * eased));
+      if (progress < 1) {
+        rafId = requestAnimationFrame(tick);
+      } else {
+        setDisplayPoints(to);
+      }
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [rewardPoints]);
+
+  useEffect(() => {
+    return () => {
+      if (deltaTimerRef.current) clearTimeout(deltaTimerRef.current);
+      if (bumpTimerRef.current) clearTimeout(bumpTimerRef.current);
+    };
   }, []);
+
+  // Sync rewards across Navbar, RewardsHub & LearningPage
+  useEffect(() => {
+    if (!isAuthenticated || !isStudent) return;
+    const onRewardsUpdated = (evt) => {
+      const detail = evt?.detail;
+      if (detail && typeof detail.checkInStreak === 'number') {
+        setCheckIn((prev) => ({
+          ...prev,
+          loaded: true,
+          checkedInToday: true,
+          streak: detail.checkInStreak,
+        }));
+      }
+      fetchCheckInStatus();
+    };
+    window.addEventListener('smartlearn:rewards-updated', onRewardsUpdated);
+    return () => window.removeEventListener('smartlearn:rewards-updated', onRewardsUpdated);
+  }, [isAuthenticated, isStudent, fetchCheckInStatus]);
+
+  const handleQuickCheckIn = async (e) => {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    if (claimingCheckIn || !isStudent) return;
+    try {
+      setClaimingCheckIn(true);
+      const { data } = await API.post('/rewards/check-in');
+      const nextStreak = Math.max(0, Math.round(Number(data?.checkInStreak || 0)));
+      setCheckIn((prev) => ({
+        ...prev,
+        loaded: true,
+        checkedInToday: true,
+        streak: nextStreak,
+      }));
+      await refreshUser?.();
+      window.dispatchEvent(new CustomEvent('smartlearn:rewards-updated', { detail: data }));
+      if (data?.alreadyCheckedIn) {
+        toast.success(data?.message || "Today's daily check-in is already claimed.");
+      } else {
+        const pts = Math.max(1, Math.round(Number(data?.pointsAwarded || checkIn.points || 1)));
+        toast.success(
+          `Daily check-in claimed! +${pts} ${pts === 1 ? 'pt' : 'pts'} (${nextStreak}-day streak)`
+        );
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Could not claim daily check-in.');
+    } finally {
+      setClaimingCheckIn(false);
+    }
+  };
+
+  // Live push: new notifications arrive over Socket.io without a page refresh
+  const onLiveNotification = useCallback(
+    (n) => {
+      setNotifications((prev) => [n, ...prev.filter((p) => p._id !== n._id)].slice(0, 5));
+      setUnreadCount((c) => c + 1);
+      const show = n.type === 'error' ? toast.error : n.type === 'success' ? toast.success : toast;
+      show(`${n.title}: ${n.message}`, { duration: 5000, id: n._id });
+      if (
+        isStudent &&
+        (n?.link === '/rewards' || /reward|check-in|milestone/i.test(String(n?.title || '')))
+      ) {
+        refreshUser?.();
+        fetchCheckInStatus();
+      }
+    },
+    [isStudent, refreshUser, fetchCheckInStatus]
+  );
   useLiveEvent(isAuthenticated, 'notification:new', onLiveNotification);
 
   const handleMarkAllRead = async () => {
@@ -348,6 +500,12 @@ const Navbar = () => {
           icon: HiOutlineBadgeCheck,
         },
         {
+          to: '/rewards',
+          label: 'Rewards & Points',
+          desc: 'Earn points & redeem course dollars',
+          icon: HiOutlineGift,
+        },
+        {
           to: '/schedule',
           label: 'Lecture Schedule',
           desc: 'Live classes, premieres & releases',
@@ -393,6 +551,18 @@ const Navbar = () => {
           label: 'Lecture Scheduler',
           desc: 'Plan live classes & release dates',
           icon: HiOutlineCalendar,
+        },
+        {
+          to: '/instructor/students',
+          label: 'Students & Announcements',
+          desc: 'Roster, progress, broadcasts & reviews',
+          icon: HiOutlineUserGroup,
+        },
+        {
+          to: '/instructor/analytics',
+          label: 'Course Analytics',
+          desc: 'Impressions, reach, CTR & funnel trends',
+          icon: HiOutlineChartBar,
         }
       );
     }
@@ -405,10 +575,22 @@ const Navbar = () => {
           icon: HiOutlineCog,
         },
         {
+          to: '/admin?tab=analytics',
+          label: 'Platform Analytics',
+          desc: 'Revenue, growth & reach trend graphs',
+          icon: HiOutlineChartBar,
+        },
+        {
           to: '/schedule',
           label: 'Lecture Schedule',
           desc: 'All scheduled sessions & releases',
           icon: HiOutlineCalendar,
+        },
+        {
+          to: '/instructor/students',
+          label: 'Student Roster',
+          desc: 'Enrollments, broadcasts & reviews',
+          icon: HiOutlineUserGroup,
         },
         {
           to: '/admin/users',
@@ -821,6 +1003,40 @@ const Navbar = () => {
 
             {isAuthenticated ? (
               <div className="flex items-center gap-1.5 sm:gap-2">
+                {/* Dynamic Animated Reward Points Pill — ONLY shown when student has >= 1 pt */}
+                {isStudent && rewardPoints >= 1 && (
+                  <Link
+                    to="/rewards"
+                    title={`Reward Points: ${rewardPoints.toLocaleString()} pts${
+                      rewardCreditBalance > 0 ? ` • $${rewardCreditBalance.toFixed(2)} course credit` : ''
+                    } — Click to open Rewards Hub`}
+                    aria-label={`${rewardPoints.toLocaleString()} reward points`}
+                    className={`relative inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border border-gold-300 bg-gradient-to-r from-gold-50 via-amber-50 to-gold-100 text-gold-800 hover:from-gold-100 hover:to-amber-100 shadow-sm transition-colors animate-reward-pop-in ${
+                      isPointsBumping ? 'animate-reward-bump ring-2 ring-gold-300/60' : ''
+                    }`}
+                  >
+                    <HiOutlineSparkles
+                      className={`w-3.5 h-3.5 text-gold-600 flex-shrink-0 ${
+                        isPointsBumping ? 'animate-spin' : ''
+                      }`}
+                    />
+                    <span className="font-mono tabular-nums text-[clamp(0.7rem,0.82vw,0.78rem)] font-extrabold leading-none">
+                      {displayPoints.toLocaleString()}
+                    </span>
+                    <span className="hidden xl:inline text-[10px] font-bold uppercase tracking-wide text-gold-700 leading-none">
+                      pts
+                    </span>
+                    {pointsDelta > 0 && (
+                      <span
+                        key={`${rewardPoints}-${pointsDelta}`}
+                        className="pointer-events-none absolute -top-2 left-1/2 px-1.5 py-0.5 rounded-full bg-gold-600 text-white font-mono text-[10px] font-extrabold shadow-md animate-reward-float whitespace-nowrap z-50"
+                      >
+                        +{pointsDelta.toLocaleString()}
+                      </span>
+                    )}
+                  </Link>
+                )}
+
                 {/* Notification Bell (Hover + Click) */}
                 <div
                   className="relative"
@@ -915,7 +1131,7 @@ const Navbar = () => {
 
                   {openMenu === 'account' && (
                     <div className="absolute right-0 top-full pt-2.5 z-50">
-                      <div className="w-60 bg-white rounded-xl shadow-modal border border-surface-border py-2 animate-fade-in">
+                      <div className="w-64 bg-white rounded-xl shadow-modal border border-surface-border py-2 animate-fade-in">
                         <div className="px-4 py-2.5 border-b border-surface-border">
                           <p className="text-xs font-bold text-dark-900">
                             {user?.firstName} {user?.lastName}
@@ -925,6 +1141,62 @@ const Navbar = () => {
                             {user?.role}
                           </span>
                         </div>
+
+                        {isStudent && (
+                          <div className="px-3 py-2.5 border-b border-surface-border bg-gradient-to-br from-gold-50/70 via-white to-amber-50/50 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-gold-700">
+                                <HiOutlineGift className="w-3.5 h-3.5 text-gold-600" />
+                                Rewards
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className={`font-mono tabular-nums text-xs font-extrabold transition-transform ${
+                                    isPointsBumping ? 'scale-110 text-gold-700' : 'text-dark-900'
+                                  }`}
+                                >
+                                  {displayPoints.toLocaleString()} pts
+                                </span>
+                                {rewardCreditBalance > 0 && (
+                                  <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-secondary-50 text-secondary-700 border border-secondary-200">
+                                    ${rewardCreditBalance.toFixed(2)}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            {checkIn.enabled &&
+                              (!checkIn.checkedInToday ? (
+                                <button
+                                  type="button"
+                                  onClick={handleQuickCheckIn}
+                                  disabled={claimingCheckIn}
+                                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-gold-500 to-amber-500 hover:from-gold-600 hover:to-amber-600 text-white text-[11px] font-bold shadow-sm transition disabled:opacity-60"
+                                >
+                                  <HiOutlineSparkles className="w-3.5 h-3.5 flex-shrink-0" />
+                                  <span>
+                                    {claimingCheckIn
+                                      ? 'Claiming...'
+                                      : `Daily Check-In (+${checkIn.points} ${
+                                          checkIn.points === 1 ? 'pt' : 'pts'
+                                        })`}
+                                  </span>
+                                </button>
+                              ) : (
+                                <div className="w-full inline-flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg bg-secondary-50 border border-secondary-200 text-secondary-800 text-[11px] font-semibold">
+                                  <span className="inline-flex items-center gap-1">
+                                    <HiOutlineCheckCircle className="w-3.5 h-3.5 text-secondary-600" />
+                                    Checked in today
+                                  </span>
+                                  {checkIn.streak > 0 && (
+                                    <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-white text-secondary-700 border border-secondary-200">
+                                      {checkIn.streak}d streak
+                                    </span>
+                                  )}
+                                </div>
+                              ))}
+                          </div>
+                        )}
 
                         <div className="py-1">
                           <Link
@@ -949,6 +1221,109 @@ const Navbar = () => {
                               >
                                 <HiOutlineBadgeCheck className="w-4 h-4 text-gold-500" />
                                 <span>Grades &amp; Credentials</span>
+                              </Link>
+                              <Link
+                                to="/rewards"
+                                className="flex items-center justify-between gap-2.5 px-4 py-2 text-xs font-medium text-dark-700 hover:bg-surface-canvas"
+                              >
+                                <span className="flex items-center gap-2.5">
+                                  <HiOutlineGift className="w-4 h-4 text-gold-600" />
+                                  <span>Rewards &amp; Points</span>
+                                </span>
+                                <span
+                                  className={`font-mono tabular-nums text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                                    rewardPoints >= 1
+                                      ? 'bg-gold-50 text-gold-700 border-gold-200'
+                                      : 'bg-surface-canvas text-dark-500 border-surface-border'
+                                  }`}
+                                >
+                                  {displayPoints.toLocaleString()} pts
+                                </span>
+                              </Link>
+                            </>
+                          )}
+                          {isInstructor && (
+                            <>
+                              <Link
+                                to="/manage-courses"
+                                className="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-dark-700 hover:bg-surface-canvas"
+                              >
+                                <HiOutlineCollection className="w-4 h-4 text-primary-600" />
+                                <span>Course Studio</span>
+                              </Link>
+                              <Link
+                                to="/schedule"
+                                className="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-dark-700 hover:bg-surface-canvas"
+                              >
+                                <HiOutlineCalendar className="w-4 h-4 text-primary-600" />
+                                <span>Lecture Schedule</span>
+                              </Link>
+                              <Link
+                                to="/instructor/students"
+                                className="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-dark-700 hover:bg-surface-canvas"
+                              >
+                                <HiOutlineUserGroup className="w-4 h-4 text-primary-600" />
+                                <span>Students &amp; Announcements</span>
+                              </Link>
+                              <Link
+                                to="/instructor/analytics"
+                                className="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-dark-700 hover:bg-surface-canvas"
+                              >
+                                <HiOutlineChartBar className="w-4 h-4 text-indigo-600" />
+                                <span>Course Analytics</span>
+                              </Link>
+                              <Link
+                                to="/instructor/grading"
+                                className="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-dark-700 hover:bg-surface-canvas"
+                              >
+                                <HiOutlineClipboardCheck className="w-4 h-4 text-primary-600" />
+                                <span>Grading Queue</span>
+                              </Link>
+                              <Link
+                                to="/instructor/earnings"
+                                className="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-dark-700 hover:bg-surface-canvas"
+                              >
+                                <HiOutlineCurrencyDollar className="w-4 h-4 text-emerald-600" />
+                                <span>Earnings &amp; Payouts</span>
+                              </Link>
+                              <Link
+                                to="/ai-grader"
+                                className="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-dark-700 hover:bg-surface-canvas"
+                              >
+                                <HiOutlineSparkles className="w-4 h-4 text-ai-600" />
+                                <span>AI Essay Grader</span>
+                              </Link>
+                            </>
+                          )}
+                          {isAdmin && (
+                            <>
+                              <Link
+                                to="/admin"
+                                className="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-dark-700 hover:bg-surface-canvas"
+                              >
+                                <HiOutlineCog className="w-4 h-4 text-primary-600" />
+                                <span>Admin Control Center</span>
+                              </Link>
+                              <Link
+                                to="/admin?tab=analytics"
+                                className="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-dark-700 hover:bg-surface-canvas"
+                              >
+                                <HiOutlineChartBar className="w-4 h-4 text-indigo-600" />
+                                <span>Platform Analytics</span>
+                              </Link>
+                              <Link
+                                to="/schedule"
+                                className="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-dark-700 hover:bg-surface-canvas"
+                              >
+                                <HiOutlineCalendar className="w-4 h-4 text-primary-600" />
+                                <span>Lecture Schedule</span>
+                              </Link>
+                              <Link
+                                to="/admin/users"
+                                className="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-dark-700 hover:bg-surface-canvas"
+                              >
+                                <HiOutlineUserGroup className="w-4 h-4 text-primary-600" />
+                                <span>Manage Users</span>
                               </Link>
                             </>
                           )}
@@ -1048,6 +1423,36 @@ const Navbar = () => {
               );
             })}
           </div>
+
+          {isAuthenticated && isStudent && (
+            <div className="p-3 rounded-xl bg-gradient-to-r from-gold-50 to-amber-50 border border-gold-200 flex items-center justify-between gap-3">
+              <Link to="/rewards" className="flex items-center gap-2 min-w-0">
+                <HiOutlineGift className="w-4 h-4 text-gold-600 flex-shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold text-dark-900 truncate">Rewards &amp; Points</p>
+                  <p className="font-mono text-[10px] font-bold text-gold-700">
+                    {displayPoints.toLocaleString()} pts
+                    {rewardCreditBalance > 0 ? ` • $${rewardCreditBalance.toFixed(2)}` : ''}
+                  </p>
+                </div>
+              </Link>
+              {checkIn.enabled &&
+                (!checkIn.checkedInToday ? (
+                  <button
+                    type="button"
+                    onClick={handleQuickCheckIn}
+                    disabled={claimingCheckIn}
+                    className="px-2.5 py-1.5 rounded-lg bg-gold-600 hover:bg-gold-700 text-white text-[11px] font-bold whitespace-nowrap disabled:opacity-60"
+                  >
+                    {claimingCheckIn ? '...' : `Check In +${checkIn.points}`}
+                  </button>
+                ) : (
+                  <span className="px-2.5 py-1 rounded-lg bg-secondary-50 border border-secondary-200 text-secondary-700 text-[10px] font-bold whitespace-nowrap">
+                    Checked in ✓
+                  </span>
+                ))}
+            </div>
+          )}
 
           {roleLinks.length > 0 && (
             <div className="pt-2 border-t border-surface-border space-y-1">

@@ -16,6 +16,7 @@ import { Toaster } from 'react-hot-toast';
 import Navbar from './components/layout/Navbar';
 import Footer from './components/layout/Footer';
 import ProtectedRoute from './components/layout/ProtectedRoute';
+import GuestRoute from './components/layout/GuestRoute';
 
 /* ── Public & Legal Pages ────────────────────────────────────── */
 import Home from './pages/public/Home';
@@ -44,6 +45,7 @@ import LearningPage from './pages/learning/LearningPage';
 import TakeQuiz from './pages/learning/TakeQuiz';
 import ShurjoPayCallback from './pages/learning/ShurjoPayCallback';
 import Grades from './pages/learning/Grades';
+import RewardsHub from './pages/learning/RewardsHub';
 import Discussions from './pages/learning/Discussions';
 import Schedule from './pages/learning/Schedule';
 
@@ -57,6 +59,8 @@ import EditCourse from './pages/instructor/EditCourse';
 import ManageCourses from './pages/instructor/ManageCourses';
 import InstructorEarnings from './pages/instructor/InstructorEarnings';
 import InstructorGrading from './pages/instructor/InstructorGrading';
+import InstructorStudentsHub from './pages/instructor/InstructorStudentsHub';
+import InstructorAnalytics from './pages/instructor/InstructorAnalytics';
 
 /* ── Admin Oversight & User Management ───────────────────────── */
 import AdminPanel from './pages/admin/AdminPanel';
@@ -84,10 +88,31 @@ const App = () => {
         <Routes>
           {/* Public Discovery Routes */}
           <Route path="/" element={<Home />} />
-          <Route path="/login" element={<Login />} />
-          <Route path="/register" element={<Register />} />
+          <Route
+            path="/login"
+            element={
+              <GuestRoute>
+                <Login />
+              </GuestRoute>
+            }
+          />
+          <Route
+            path="/register"
+            element={
+              <GuestRoute>
+                <Register />
+              </GuestRoute>
+            }
+          />
           <Route path="/reset-password/*" element={<Navigate to="/forgot-password" replace />} />
-          <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route
+            path="/forgot-password"
+            element={
+              <GuestRoute>
+                <ForgotPassword />
+              </GuestRoute>
+            }
+          />
           <Route path="/courses" element={<CourseList />} />
           <Route path="/courses/:id" element={<CourseDetail />} />
           <Route path="/programs" element={<Programs />} />
@@ -139,6 +164,22 @@ const App = () => {
             }
           />
           <Route
+            path="/instructor/students"
+            element={
+              <ProtectedRoute allowedRoles={['instructor', 'admin']}>
+                <InstructorStudentsHub />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/instructor/analytics"
+            element={
+              <ProtectedRoute allowedRoles={['instructor', 'admin']}>
+                <InstructorAnalytics />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/ai-chat"
             element={
               <ProtectedRoute>
@@ -166,6 +207,14 @@ const App = () => {
           />
           <Route
             path="/course/:courseId/quiz/:assessmentId"
+            element={
+              <ProtectedRoute>
+                <TakeQuiz />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/course/:courseId/assignment/:assessmentId"
             element={
               <ProtectedRoute>
                 <TakeQuiz />
@@ -201,6 +250,14 @@ const App = () => {
             element={
               <ProtectedRoute allowedRoles={['student']}>
                 <Grades />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/rewards"
+            element={
+              <ProtectedRoute allowedRoles={['student']}>
+                <RewardsHub />
               </ProtectedRoute>
             }
           />

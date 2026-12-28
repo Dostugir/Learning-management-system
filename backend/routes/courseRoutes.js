@@ -28,6 +28,11 @@ const {
   uploadLessonDocument,
   previewLessonDocument,
 } = require('../controllers/courseController');
+const {
+  recordImpressions,
+  recordCourseEvent,
+  getInstructorCourseAnalytics,
+} = require('../controllers/courseAnalyticsController');
 const { protect, authorize, optionalProtect } = require('../middleware/auth');
 const upload = require('../middleware/upload');
 
@@ -57,7 +62,10 @@ const handleDocumentMulter = (req, res, next) => {
 
 // Public endpoints
 router.get('/', getAllCourses);
+router.post('/analytics/impressions', optionalProtect, recordImpressions);
+router.get('/instructor/analytics', protect, authorize('instructor', 'admin'), getInstructorCourseAnalytics);
 router.get('/media/preview-document', optionalProtect, previewLessonDocument);
+router.post('/:id/analytics/event', optionalProtect, recordCourseEvent);
 router.get('/:id', optionalProtect, getCourseById);
 
 // Media upload endpoints (raw video -> `backend/media/`, docs/pdf/html -> `backend/uploads/`)

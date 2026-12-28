@@ -4,7 +4,7 @@
  * ============================================================
  *
  * Represents course purchases, commercial transactions, applied discounts/coupons,
- * and instructor revenue stored in the `orders` table in MySQL / MariaDB.
+ * reward credits/points, and instructor revenue stored in `orders`.
  *
  * @module models/Order
  */
@@ -15,12 +15,14 @@ class OrderModel extends BaseModel {
   constructor() {
     super('orders', {
       modelName: 'Order',
-      booleanFields: ['collectedToAdmin', 'settledToInstructor'],
+      booleanFields: ['collectedToAdmin', 'settledToInstructor', 'rewardCreditDeducted'],
       numericFields: [
         'amount',
         'originalAmount',
         'courseDiscountAmount',
         'couponDiscountAmount',
+        'rewardCreditUsed',
+        'rewardPointsEarned',
         'instructorEarnings',
         'platformFee',
         'gatewayAmount',

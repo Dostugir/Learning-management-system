@@ -7,11 +7,20 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { HiOutlineAcademicCap, HiOutlineMail, HiOutlineLockClosed } from 'react-icons/hi';
+import {
+  HiOutlineAcademicCap,
+  HiOutlineMail,
+  HiOutlineLockClosed,
+  HiOutlineEye,
+  HiOutlineEyeOff,
+  HiOutlineExclamationCircle,
+} from 'react-icons/hi';
 
 const Login = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const { login } = useAuth();
@@ -22,14 +31,18 @@ const Login = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!email || !password) return;
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !password) return;
 
+    setErrorMsg('');
     setIsSubmitting(true);
-    const result = await login(email, password);
+    const result = await login(cleanEmail, password);
     setIsSubmitting(false);
 
     if (result.success) {
       navigate(redirectPath, { replace: true });
+    } else if (result.message) {
+      setErrorMsg(result.message);
     }
   };
 
@@ -83,15 +96,36 @@ const Login = () => {
                   <HiOutlineLockClosed className="w-5 h-5" />
                 </div>
                 <input
-                  type="password"
+                  type={showPassword ? 'text' : 'password'}
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="block w-full pl-10 pr-3.5 py-2.5 border border-surface-border rounded-lg text-sm focus:ring-2 focus:ring-primary-100 focus:border-primary-600 outline-none transition"
+                  autoComplete="current-password"
+                  className="block w-full pl-10 pr-10 py-2.5 border border-surface-border rounded-lg text-sm focus:ring-2 focus:ring-primary-100 focus:border-primary-600 outline-none transition"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute inset-y-0 right-0 pr-3 flex items-center text-dark-400 hover:text-dark-700"
+                >
+                  {showPassword ? <HiOutlineEyeOff className="w-5 h-5" /> : <HiOutlineEye className="w-5 h-5" />}
+                </button>
               </div>
             </div>
+
+            {errorMsg && (
+              <div className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-rose-800 text-xs flex items-start gap-2">
+                <HiOutlineExclamationCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                <div className="space-y-1">
+                  <p className="font-semibold">{errorMsg}</p>
+                  <Link to="/forgot-password" className="inline-block font-bold text-rose-700 underline hover:text-rose-900">
+                    Reset password →
+                  </Link>
+                </div>
+              </div>
+            )}
 
             <button
               type="submit"

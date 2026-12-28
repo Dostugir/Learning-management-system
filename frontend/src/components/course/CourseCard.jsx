@@ -7,9 +7,10 @@
  * pricing/audit badges, rating) and handles authenticated bookmark toggling.
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import API from '../../api/axios';
+import { queueCourseImpression } from '../../utils/courseTracker';
 import { useAuth } from '../../context/AuthContext';
 import toast from 'react-hot-toast';
 import {
@@ -23,9 +24,10 @@ import {
 import { truncateText, getCategoryColor, getLevelBadgeStyle } from '../../utils/helpers';
 import { computeCoursePricing, formatMoney } from '../../utils/pricing';
 
-const CourseCard = ({ course, initialBookmarked = false, onBookmarkChange }) => {
+const CourseCard = ({ course, initialBookmarked = false, onBookmarkChange, trackingSource = 'catalog' }) => {
   const { isAuthenticated } = useAuth();
   const navigate = useNavigate();
+  const cardRef = useRef(null);
 
   const {
     _id,
@@ -49,6 +51,27 @@ const CourseCard = ({ course, initialBookmarked = false, onBookmarkChange }) => 
 
   const [bookmarked, setBookmarked] = useState(initialBookmarked);
   const [savingBookmark, setSavingBookmark] = useState(false);
+
+  // Track real viewport impression once the card enters the screen
+  useEffect(() => {
+    if (!_id || !cardRef.current) return undefined;
+    if (typeof IntersectionObserver === 'undefined') {
+      queueCourseImpression(_id, trackingSource);
+      return undefined;
+    }
+    const el = cardRef.current;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          queueCourseImpression(_id, trackingSource);
+          observer.disconnect();
+        }
+      },
+      { threshold: 0.35 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [_id, trackingSource]);
 
   const displayRating =
     Number(averageRating !== undefined && averageRating !== null ? averageRating : rating) || 4.8;
@@ -82,6 +105,7 @@ const CourseCard = ({ course, initialBookmarked = false, onBookmarkChange }) => 
 
   return (
     <Link
+      ref={cardRef}
       to={`/courses/${_id}`}
       className="group flex flex-col bg-white rounded-xl border border-surface-border shadow-card hover:shadow-card-hover hover:border-primary-300 transition-all duration-200 overflow-hidden"
     >

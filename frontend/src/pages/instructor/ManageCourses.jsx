@@ -17,6 +17,10 @@ import {
   HiOutlineTrash,
   HiOutlineBookOpen,
   HiOutlinePlay,
+  HiOutlineCalendar,
+  HiOutlineUserGroup,
+  HiOutlineChatAlt2,
+  HiOutlineChartBar,
 } from 'react-icons/hi';
 
 const ManageCourses = () => {
@@ -67,13 +71,36 @@ const ManageCourses = () => {
             Watch raw course videos &amp; transcripts, or edit courses, modules, lessons, and quizzes
           </p>
         </div>
-        <Link
-          to="/create-course"
-          className="inline-flex items-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow transition"
-        >
-          <HiOutlinePlus className="w-4 h-4" />
-          <span>New Course</span>
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            to="/instructor/analytics"
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 font-bold text-xs rounded-xl shadow-sm transition"
+          >
+            <HiOutlineChartBar className="w-4 h-4 text-indigo-600" />
+            <span>Course Analytics</span>
+          </Link>
+          <Link
+            to="/schedule"
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-white hover:bg-gray-50 text-gray-800 border border-gray-300 font-bold text-xs rounded-xl shadow-sm transition"
+          >
+            <HiOutlineCalendar className="w-4 h-4 text-primary-600" />
+            <span>Lecture Schedule</span>
+          </Link>
+          <Link
+            to="/instructor/students"
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-white hover:bg-gray-50 text-gray-800 border border-gray-300 font-bold text-xs rounded-xl shadow-sm transition"
+          >
+            <HiOutlineUserGroup className="w-4 h-4 text-emerald-600" />
+            <span>Students &amp; Announcements</span>
+          </Link>
+          <Link
+            to="/create-course"
+            className="inline-flex items-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow transition"
+          >
+            <HiOutlinePlus className="w-4 h-4" />
+            <span>New Course</span>
+          </Link>
+        </div>
       </div>
 
       {courses.length > 0 ? (
@@ -86,6 +113,7 @@ const ManageCourses = () => {
                 <th className="px-6 py-4">Category</th>
                 <th className="px-6 py-4">Status</th>
                 <th className="px-6 py-4">Students</th>
+                <th className="px-6 py-4">Impr. / Reach</th>
                 <th className="px-6 py-4 text-right">Actions</th>
               </tr>
             </thead>
@@ -137,8 +165,24 @@ const ManageCourses = () => {
                     </div>
                   </td>
                   <td className="px-6 py-4 text-gray-600 font-semibold">{c.enrollmentCount || 0}</td>
+                  <td className="px-6 py-4 whitespace-nowrap">
+                    <div className="text-[11px] font-mono font-bold text-indigo-700">
+                      {Number(c.impressionsCount || 0).toLocaleString()} impr
+                    </div>
+                    <div className="text-[10px] font-mono text-primary-700">
+                      {Number(c.reachCount || 0).toLocaleString()} reach · {Number(c.viewsCount || 0).toLocaleString()} views
+                    </div>
+                  </td>
                   <td className="px-6 py-4 text-right whitespace-nowrap">
                     <div className="inline-flex items-center gap-1.5">
+                      <Link
+                        to={`/instructor/analytics?course=${c._id}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg text-xs font-bold transition"
+                        title="View Course Impressions, Reach & Analytics"
+                      >
+                        <HiOutlineChartBar className="w-4 h-4" />
+                        <span>Insights</span>
+                      </Link>
                       <Link
                         to={`/course/${c._id}/learn`}
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg text-xs font-bold transition"
@@ -154,6 +198,29 @@ const ManageCourses = () => {
                       >
                         <HiOutlinePencilAlt className="w-4 h-4" />
                         <span>Edit All</span>
+                      </Link>
+                      <Link
+                        to={`/schedule?course=${c._id}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-primary-700 bg-primary-50 hover:bg-primary-100 rounded-lg text-xs font-bold transition"
+                        title="Schedule Live Lectures for This Course"
+                      >
+                        <HiOutlineCalendar className="w-4 h-4" />
+                        <span>Schedule</span>
+                      </Link>
+                      <Link
+                        to={`/instructor/students?course=${c._id}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-purple-700 bg-purple-50 hover:bg-purple-100 rounded-lg text-xs font-bold transition"
+                        title="View Enrolled Students & Send Announcements"
+                      >
+                        <HiOutlineUserGroup className="w-4 h-4" />
+                        <span>Students</span>
+                      </Link>
+                      <Link
+                        to={`/course/${c._id}/discussions`}
+                        className="p-2 text-gray-600 hover:bg-gray-100 rounded-lg inline-block transition"
+                        title="Course Discussion Forum"
+                      >
+                        <HiOutlineChatAlt2 className="w-4 h-4" />
                       </Link>
                       <button
                         onClick={() => handleDelete(c._id)}

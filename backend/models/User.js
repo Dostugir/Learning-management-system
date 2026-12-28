@@ -2,10 +2,10 @@
  * ============================================================
  * SmartLearn LMS - User Model (MySQL XAMPP)
  * ============================================================
- * 
+ *
  * Represents users across all roles (Student, Instructor, Admin)
  * stored in the `users` table in MySQL / MariaDB.
- * 
+ *
  * @module models/User
  */
 
@@ -16,7 +16,13 @@ class UserModel extends BaseModel {
     super('users', {
       modelName: 'User',
       booleanFields: ['isActive', 'canCreateCourse', 'canUploadModule', 'canReceivePayment'],
-      numericFields: ['walletBalance', 'failedLoginAttempts'],
+      numericFields: [
+        'walletBalance',
+        'rewardPoints',
+        'lifetimeRewardPoints',
+        'rewardCreditBalance',
+        'failedLoginAttempts',
+      ],
     });
   }
 }

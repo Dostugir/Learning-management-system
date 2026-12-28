@@ -527,8 +527,423 @@ const testShurjoPayGateway = async (req, res) => {
   }
 };
 
+/**
+ * Comprehensive Admin trend graphs & analytics across revenue, growth,
+ * reach/impressions, categories, payment methods, AI usage, and rewards.
+ * @route GET /api/admin/analytics?days=30
+ * @access Private (Admin)
+ */
+const getAdminAnalytics = async (req, res) => {
+  try {
+    const AIUsageLog = require('../models/AIUsageLog');
+    const RewardTransaction = require('../models/RewardTransaction');
+    const Certificate = require('../models/Certificate');
+    const CourseAnalyticsEvent = require('../models/CourseAnalyticsEvent');
+
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const rawDays = Number(req.query.days) || 30;
+    const days = [7, 14, 30, 90].includes(rawDays) ? rawDays : 30;
+
+    const round1 = (v) => Math.round((Number(v) || 0) * 10) / 10;
+    const utcKey = (date) => new Date(date).toISOString().slice(0, 10);
+    const labelOf = (iso) =>
+      new Date(`${iso}T00:00:00.000Z`).toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        timeZone: 'UTC',
+      });
+    const deltaPct = (cur, prev) => {
+      const c = Number(cur || 0);
+      const p = Number(prev || 0);
+      if (p <= 0) return c > 0 ? 100 : 0;
+      return round1(((c - p) / p) * 100);
+    };
+
+    const todayUtc = new Date();
+    todayUtc.setUTCHours(0, 0, 0, 0);
+    const currentStart = new Date(todayUtc.getTime() - (days - 1) * DAY_MS);
+    const prevStart = new Date(currentStart.getTime() - days * DAY_MS);
+
+    const dayKeys = [];
+    const revMap = new Map();
+    const growthMap = new Map();
+    const engageMap = new Map();
+
+    for (let i = 0; i < days; i += 1) {
+      const d = new Date(currentStart.getTime() + i * DAY_MS);
+      const key = utcKey(d);
+      const label = labelOf(key);
+      dayKeys.push(key);
+      revMap.set(key, { date: key, label, grossRevenue: 0, adminEarnings: 0, instructorShare: 0, orders: 0, refunds: 0 });
+      growthMap.set(key, { date: key, label, newUsers: 0, newStudents: 0, newInstructors: 0, enrollments: 0, completions: 0 });
+      engageMap.set(key, { date: key, label, impressions: 0, reachSet: new Set(), views: 0, aiCalls: 0, checkIns: 0 });
+    }
+
+    const [
+      users,
+      courses,
+      orders,
+      enrollments,
+      withdrawals,
+      events,
+      aiLogs,
+      rewardTxs,
+      certificatesCount,
+    ] = await Promise.all([
+      User.find({}),
+      Course.find({}),
+      Order.find({}),
+      Enrollment.find({}),
+      WithdrawalRequest.find({}),
+      CourseAnalyticsEvent.find({}),
+      AIUsageLog.find({}),
+      RewardTransaction.find({}),
+      Certificate.countDocuments(),
+    ]);
+
+    // Period delta counters
+    let curRevenue = 0;
+    let prevRevenue = 0;
+    let curUsers = 0;
+    let prevUsers = 0;
+    let curEnrollments = 0;
+    let prevEnrollments = 0;
+    let curImpressions = 0;
+    let prevImpressions = 0;
+    let curAiCalls = 0;
+    let prevAiCalls = 0;
+
+    // 1. Users & roles
+    const roleCounts = { student: 0, instructor: 0, admin: 0 };
+    users.forEach((u) => {
+      if (roleCounts[u.role] !== undefined) roleCounts[u.role] += 1;
+      const d = u.createdAt ? new Date(u.createdAt) : null;
+      if (!d) return;
+      if (d >= currentStart) curUsers += 1;
+      else if (d >= prevStart && d < currentStart) prevUsers += 1;
+      const g = growthMap.get(utcKey(d));
+      if (g) {
+        g.newUsers += 1;
+        if (u.role === 'student') g.newStudents += 1;
+        if (u.role === 'instructor') g.newInstructors += 1;
+      }
+    });
+
+    // 2. Courses lookup & category map
+    const courseById = new Map();
+    const categoryMap = new Map();
+    const courseStatusCounts = { published: 0, draft: 0, pending: 0 };
+    const topCourseMap = new Map();
+    let ratingSum = 0;
+    let ratedCourses = 0;
+
+    courses.forEach((c) => {
+      courseById.set(String(c._id), c);
+      if (c.approvalStatus === 'pending') courseStatusCounts.pending += 1;
+      else if (c.status === 'published') courseStatusCounts.published += 1;
+      else courseStatusCounts.draft += 1;
+
+      const r = Number(c.rating || 0);
+      if (r > 0) {
+        ratingSum += r;
+        ratedCourses += 1;
+      }
+
+      const cat = c.category || 'Other';
+      if (!categoryMap.has(cat)) {
+        categoryMap.set(cat, { category: cat, courses: 0, enrollments: 0, revenue: 0, impressions: 0, reachSet: new Set() });
+      }
+      categoryMap.get(cat).courses += 1;
+
+      topCourseMap.set(String(c._id), {
+        _id: c._id,
+        title: c.title,
+        category: cat,
+        price: Number(c.price || 0),
+        impressions: 0,
+        reachSet: new Set(),
+        views: 0,
+        enrollments: 0,
+        revenue: 0,
+        rating: round1(c.rating || 0),
+      });
+    });
+
+    // 3. Orders & Payment methods
+    const methodLabels = {
+      card: 'Card',
+      bkash: 'bKash',
+      nagad: 'Nagad',
+      stripe: 'Stripe',
+      shurjopay: 'shurjoPay',
+      wallet: 'Wallet',
+      free: 'Free / Coupon',
+    };
+    const paymentMethodMap = new Map();
+
+    orders.forEach((o) => {
+      if (o.status !== 'completed') return;
+      const amt = Number(o.amount || 0);
+      const adminFee = Number(o.platformFee || 0);
+      const instShare = Number(o.instructorEarnings || 0);
+      const d = o.createdAt ? new Date(o.createdAt) : null;
+
+      if (d) {
+        if (d >= currentStart) curRevenue += amt;
+        else if (d >= prevStart && d < currentStart) prevRevenue += amt;
+        const r = revMap.get(utcKey(d));
+        if (r) {
+          r.grossRevenue = round2(r.grossRevenue + amt);
+          r.adminEarnings = round2(r.adminEarnings + adminFee);
+          r.instructorShare = round2(r.instructorShare + instShare);
+          r.orders += 1;
+        }
+      }
+
+      const pm = o.paymentMethod || 'card';
+      if (!paymentMethodMap.has(pm)) {
+        paymentMethodMap.set(pm, { method: pm, label: methodLabels[pm] || pm, orders: 0, revenue: 0 });
+      }
+      const pmEntry = paymentMethodMap.get(pm);
+      pmEntry.orders += 1;
+      pmEntry.revenue = round2(pmEntry.revenue + amt);
+
+      const crs = courseById.get(String(o.course));
+      if (crs) {
+        const catEntry = categoryMap.get(crs.category || 'Other');
+        if (catEntry) catEntry.revenue = round2(catEntry.revenue + amt);
+      }
+      const tc = topCourseMap.get(String(o.course));
+      if (tc) tc.revenue = round2(tc.revenue + amt);
+    });
+
+    // Refunds plotted on revenue trend
+    withdrawals.forEach((w) => {
+      if (w.status !== 'refunded' && w.status !== 'approved') return;
+      const d = w.updatedAt ? new Date(w.updatedAt) : w.createdAt ? new Date(w.createdAt) : null;
+      if (!d) return;
+      const r = revMap.get(utcKey(d));
+      if (r) r.refunds = round2(r.refunds + Number(w.refundAmount || 0));
+    });
+
+    // 4. Enrollments & statuses
+    const enrollStatus = { active: 0, completed: 0, dropped: 0 };
+    let totalValidEnrollments = 0;
+
+    enrollments.forEach((e) => {
+      if (enrollStatus[e.status] !== undefined) enrollStatus[e.status] += 1;
+      if (e.status !== 'dropped') totalValidEnrollments += 1;
+
+      const d = e.createdAt ? new Date(e.createdAt) : null;
+      if (d) {
+        if (d >= currentStart && e.status !== 'dropped') curEnrollments += 1;
+        else if (d >= prevStart && d < currentStart && e.status !== 'dropped') prevEnrollments += 1;
+        const g = growthMap.get(utcKey(d));
+        if (g && e.status !== 'dropped') g.enrollments += 1;
+      }
+      if (e.status === 'completed') {
+        const cd = e.updatedAt ? new Date(e.updatedAt) : d;
+        const g = cd ? growthMap.get(utcKey(cd)) : null;
+        if (g) g.completions += 1;
+      }
+
+      if (e.status !== 'dropped') {
+        const crs = courseById.get(String(e.course));
+        if (crs) {
+          const catEntry = categoryMap.get(crs.category || 'Other');
+          if (catEntry) catEntry.enrollments += 1;
+        }
+        const tc = topCourseMap.get(String(e.course));
+        if (tc) tc.enrollments += 1;
+      }
+    });
+
+    // 5. Course impressions, reach & views
+    const globalReachSet = new Set();
+    let totalImpressions = 0;
+    let totalViews = 0;
+
+    events.forEach((ev) => {
+      const vKey = String(ev.visitorKey || '');
+      const d = ev.createdAt ? new Date(ev.createdAt) : null;
+      const dayKey = ev.eventDate || (d ? utcKey(d) : '');
+      const en = engageMap.get(dayKey);
+
+      if (vKey) {
+        globalReachSet.add(vKey);
+        if (en) en.reachSet.add(vKey);
+      }
+
+      const crs = courseById.get(String(ev.course));
+      const catEntry = crs ? categoryMap.get(crs.category || 'Other') : null;
+      const tc = topCourseMap.get(String(ev.course));
+      if (vKey && catEntry) catEntry.reachSet.add(vKey);
+      if (vKey && tc) tc.reachSet.add(vKey);
+
+      if (ev.eventType === 'impression') {
+        totalImpressions += 1;
+        if (en) en.impressions += 1;
+        if (catEntry) catEntry.impressions += 1;
+        if (tc) tc.impressions += 1;
+        if (d >= currentStart) curImpressions += 1;
+        else if (d >= prevStart && d < currentStart) prevImpressions += 1;
+      } else if (ev.eventType === 'view') {
+        totalViews += 1;
+        if (en) en.views += 1;
+        if (tc) tc.views += 1;
+      }
+    });
+
+    // 6. AI Usage
+    const aiCapMap = new Map();
+    aiLogs.forEach((log) => {
+      const d = log.createdAt ? new Date(log.createdAt) : null;
+      if (d) {
+        if (d >= currentStart) curAiCalls += 1;
+        else if (d >= prevStart && d < currentStart) prevAiCalls += 1;
+        const en = engageMap.get(utcKey(d));
+        if (en) en.aiCalls += 1;
+      }
+      const key = log.capabilityKey || 'unknown';
+      if (!aiCapMap.has(key)) aiCapMap.set(key, { key, name: key.replace(/^(skill|agent):/, ''), calls: 0, fallbacks: 0 });
+      const entry = aiCapMap.get(key);
+      entry.calls += 1;
+      if (log.usedFallback) entry.fallbacks += 1;
+    });
+
+    // 7. Reward Economy
+    const rewardEconomy = {
+      pointsIssued: 0,
+      pointsRedeemed: 0,
+      creditsIssued: 0,
+      creditsSpent: 0,
+      dailyCheckIns: 0,
+      studyMilestones: 0,
+    };
+    rewardTxs.forEach((tx) => {
+      const pDelta = Number(tx.pointsDelta || 0);
+      const cDelta = Number(tx.creditDelta || 0);
+      if (pDelta > 0) rewardEconomy.pointsIssued += pDelta;
+      if (tx.type === 'redeem' && pDelta < 0) rewardEconomy.pointsRedeemed += Math.abs(pDelta);
+      if (cDelta > 0 && tx.type !== 'credit_refund') rewardEconomy.creditsIssued = round2(rewardEconomy.creditsIssued + cDelta);
+      if (tx.type === 'credit_spend' && cDelta < 0) rewardEconomy.creditsSpent = round2(rewardEconomy.creditsSpent + Math.abs(cDelta));
+      if (tx.type === 'study_milestone') rewardEconomy.studyMilestones += 1;
+      if (tx.type === 'daily_checkin') {
+        rewardEconomy.dailyCheckIns += 1;
+        const en = tx.createdAt ? engageMap.get(utcKey(tx.createdAt)) : null;
+        if (en) en.checkIns += 1;
+      }
+    });
+
+    const totalReach = globalReachSet.size;
+    const revenueTrend = dayKeys.map((k) => revMap.get(k));
+    const growthTrend = dayKeys.map((k) => growthMap.get(k));
+    const engagementTrend = dayKeys.map((k) => {
+      const en = engageMap.get(k);
+      return {
+        date: en.date,
+        label: en.label,
+        impressions: en.impressions,
+        reach: en.reachSet.size,
+        views: en.views,
+        aiCalls: en.aiCalls,
+        checkIns: en.checkIns,
+      };
+    });
+
+    const categoryPerformance = Array.from(categoryMap.values())
+      .map((c) => ({
+        category: c.category,
+        courses: c.courses,
+        enrollments: c.enrollments,
+        revenue: round2(c.revenue),
+        impressions: c.impressions,
+        reach: c.reachSet.size,
+      }))
+      .sort((a, b) => b.revenue + b.enrollments * 10 - (a.revenue + a.enrollments * 10));
+
+    const aiCapabilitySplit = Array.from(aiCapMap.values())
+      .map((a) => ({
+        key: a.key,
+        name: a.name,
+        calls: a.calls,
+        fallbackRate: a.calls > 0 ? round1((a.fallbacks / a.calls) * 100) : 0,
+      }))
+      .sort((a, b) => b.calls - a.calls)
+      .slice(0, 8);
+
+    const topCourses = Array.from(topCourseMap.values())
+      .map((tc) => ({
+        _id: tc._id,
+        title: tc.title,
+        category: tc.category,
+        price: tc.price,
+        impressions: tc.impressions,
+        reach: tc.reachSet.size,
+        views: tc.views,
+        ctrPercent: tc.impressions > 0 ? Math.min(100, round1((tc.views / tc.impressions) * 100)) : 0,
+        enrollments: tc.enrollments,
+        revenue: round2(tc.revenue),
+        rating: tc.rating,
+      }))
+      .sort((a, b) => b.revenue + b.enrollments * 50 + b.impressions - (a.revenue + a.enrollments * 50 + a.impressions))
+      .slice(0, 8);
+
+    res.status(200).json({
+      success: true,
+      days,
+      deltas: {
+        revenue: { current: round2(curRevenue), deltaPct: deltaPct(curRevenue, prevRevenue) },
+        users: { current: curUsers, deltaPct: deltaPct(curUsers, prevUsers) },
+        enrollments: { current: curEnrollments, deltaPct: deltaPct(curEnrollments, prevEnrollments) },
+        impressions: { current: curImpressions, deltaPct: deltaPct(curImpressions, prevImpressions) },
+        aiCalls: { current: curAiCalls, deltaPct: deltaPct(curAiCalls, prevAiCalls) },
+      },
+      revenueTrend,
+      growthTrend,
+      engagementTrend,
+      userRoleDistribution: [
+        { name: 'Students', value: roleCounts.student },
+        { name: 'Instructors', value: roleCounts.instructor },
+        { name: 'Admins', value: roleCounts.admin },
+      ],
+      paymentMethodSplit: Array.from(paymentMethodMap.values()).sort((a, b) => b.revenue - a.revenue),
+      enrollmentStatusSplit: [
+        { name: 'Active', value: enrollStatus.active },
+        { name: 'Completed', value: enrollStatus.completed },
+        { name: 'Dropped', value: enrollStatus.dropped },
+      ],
+      courseStatusSplit: [
+        { name: 'Published', value: courseStatusCounts.published },
+        { name: 'Draft', value: courseStatusCounts.draft },
+        { name: 'Pending Approval', value: courseStatusCounts.pending },
+      ],
+      categoryPerformance,
+      aiCapabilitySplit,
+      rewardEconomy,
+      platformReachSummary: {
+        totalImpressions,
+        totalReach,
+        totalViews,
+        overallCtr: totalImpressions > 0 ? Math.min(100, round1((totalViews / totalImpressions) * 100)) : 0,
+        overallConversion: totalViews > 0 ? Math.min(100, round1((totalValidEnrollments / totalViews) * 100)) : 0,
+        certificatesIssued: certificatesCount,
+        avgCourseRating: ratedCourses > 0 ? round1(ratingSum / ratedCourses) : 0,
+      },
+      topCourses,
+    });
+  } catch (error) {
+    console.error('Error in getAdminAnalytics:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to compile admin analytics.',
+    });
+  }
+};
+
 module.exports = {
   getDashboardStats,
+  getAdminAnalytics,
   getAllUsers,
   updateUserRole,
   toggleUserStatus,

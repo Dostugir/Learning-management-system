@@ -15,6 +15,7 @@ const Assessment = require('../models/Assessment');
 const Question = require('../models/Question');
 const Grade = require('../models/Grade');
 const Course = require('../models/Course');
+const Module = require('../models/Module');
 const Enrollment = require('../models/Enrollment');
 const { createNotification, calculatePercentage, computeLetterGrade } = require('../utils/helpers');
 const { queueUserEmail } = require('../services/mailer');
@@ -56,6 +57,16 @@ const submitAssessment = async (req, res) => {
     const enrollment = await Enrollment.findOne({ user: req.user._id, course: assessment.course });
     if (!enrollment || enrollment.status === 'dropped') {
       return res.status(403).json({ success: false, message: 'Enroll in this course before submitting assessments.' });
+    }
+
+    // Strict single-attempt enforcement for quizzes
+    const existingSubs = await Submission.find({ assessment: assessmentId, user: req.user._id });
+    if (assessment.type === 'quiz' && existingSubs.length > 0) {
+      return res.status(409).json({
+        success: false,
+        alreadyAttempted: true,
+        message: 'You have already completed this quiz. Each quiz can only be taken once.',
+      });
     }
 
     const questions = await Question.find({ assessment: assessmentId });
@@ -149,15 +160,35 @@ const submitAssessment = async (req, res) => {
       }
     }
 
+    let unlockedNextModule = null;
+    if (assessment.type === 'assignment' && Boolean(assessment.unlocksNextModule) && assessment.afterModule) {
+      const sortedMods = await Module.find({ course: assessment.course }).sort({ order: 1 });
+      const curIdx = sortedMods.findIndex((m) => String(m._id) === String(assessment.afterModule));
+      if (curIdx >= 0 && curIdx + 1 < sortedMods.length) {
+        const nextMod = sortedMods[curIdx + 1];
+        unlockedNextModule = { _id: nextMod._id, title: nextMod.title };
+        await createNotification(
+          req.user._id,
+          'Next Module Unlocked!',
+          `Submitting "${assessment.title}" unlocked "${nextMod.title}".`,
+          'success',
+          `/course/${assessment.course}/learn`
+        );
+      }
+    }
+
     res.status(201).json({
       success: true,
       message: isFullyAutoGraded
         ? 'Quiz submitted and auto-graded successfully!'
+        : unlockedNextModule
+        ? `Assignment submitted! "${unlockedNextModule.title}" is now unlocked.`
         : 'Assignment submitted successfully. Pending instructor review.',
       submission,
       score: calculatedScore,
       totalMarks,
       status,
+      unlockedNextModule,
     });
   } catch (error) {
     console.error('Error in submitAssessment:', error);

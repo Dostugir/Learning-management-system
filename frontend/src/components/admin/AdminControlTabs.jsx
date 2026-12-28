@@ -11,6 +11,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import API from '../../api/axios';
+import AIWriterButton from '../common/AIWriterButton';
 import { downloadFile } from '../../utils/helpers';
 
 /* ------------------------------------------------------------ helpers */
@@ -624,6 +625,18 @@ export const AnnouncementsTab = ({ courses = [] }) => {
               value={form.title}
               onChange={(e) => setForm({ ...form, title: e.target.value })}
             />
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-dark-700 uppercase">Message</span>
+              <AIWriterButton
+                size="xs"
+                value={form.message}
+                onChange={(text) => setForm({ ...form, message: text })}
+                fieldType="announcement"
+                fieldLabel="Announcement"
+                context={{ title: form.title, audience: form.audience, priority: form.priority }}
+                placeholder="e.g. scheduled maintenance tonight..."
+              />
+            </div>
             <textarea
               required
               minLength={3}

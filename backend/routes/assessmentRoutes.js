@@ -17,6 +17,7 @@ const {
   getAssessmentById,
   updateAssessment,
   deleteAssessment,
+  autoAssignModulesForCourse,
   addQuestion,
   updateQuestion,
   deleteQuestion,
@@ -27,6 +28,7 @@ router.use(protect);
 
 router.post('/', authorize('instructor', 'admin'), createAssessment);
 router.get('/course/:courseId', getAssessmentsByCourse);
+router.post('/course/:courseId/auto-assign-modules', authorize('instructor', 'admin'), autoAssignModulesForCourse);
 router.get('/:id', getAssessmentById);
 router.put('/:id', authorize('instructor', 'admin'), updateAssessment);
 router.delete('/:id', authorize('instructor', 'admin'), deleteAssessment);

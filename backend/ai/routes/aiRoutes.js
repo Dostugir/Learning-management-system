@@ -15,6 +15,8 @@ const {
   getRecommendations,
   gradeEssayWithAI,
   checkPlagiarismWithAI,
+  writeWithAI,
+  generateAssignment,
 } = require('../controllers/aiController');
 const { protect, authorize } = require('../../middleware/auth');
 
@@ -29,9 +31,11 @@ router.post('/chat', chatWithAI);
 router.post('/summarize', summarizeContent);
 router.post('/recommendations', getRecommendations);
 router.post('/check-plagiarism', checkPlagiarismWithAI);
+router.post('/write', writeWithAI);
 
 // Instructor / Admin AI skills
 router.post('/generate-quiz', authorize('instructor', 'admin'), generateQuiz);
+router.post('/generate-assignment', authorize('instructor', 'admin'), generateAssignment);
 router.post('/grade-essay', authorize('instructor', 'admin'), gradeEssayWithAI);
 
 module.exports = router;

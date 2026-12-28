@@ -169,6 +169,8 @@ const generateQuiz = async (req, res) => {
       lessonId,
       assessmentId,
       sourceText = '',
+      topic = '',
+      customPrompt = '',
       count = 5,
       difficulty = 'medium',
     } = req.body;
@@ -213,7 +215,12 @@ const generateQuiz = async (req, res) => {
       }
     }
 
-    const contentToAnalyze = [String(sourceText || '').trim(), courseContext]
+    const contentToAnalyze = [
+      topic ? `Focus Topic: ${String(topic).trim()}` : '',
+      customPrompt ? `Instructor Requirements: ${String(customPrompt).trim()}` : '',
+      String(sourceText || '').trim(),
+      courseContext,
+    ]
       .filter(Boolean)
       .join('\n\n')
       .trim();
@@ -221,7 +228,7 @@ const generateQuiz = async (req, res) => {
     if (!contentToAnalyze) {
       return res.status(400).json({
         success: false,
-        message: 'Provide a course/lesson with written content or transcripts before generating a quiz.',
+        message: 'Provide a topic, source text, or a course/lesson with content before generating a quiz.',
       });
     }
 
@@ -543,13 +550,204 @@ const checkPlagiarismWithAI = async (req, res) => {
   }
 };
 
+/**
+ * Inline AI Writer for any form field across Student, Instructor & Admin portals
+ * @route POST /api/ai/write
+ * @access Private
+ */
+const writeWithAI = async (req, res) => {
+  try {
+    const {
+      fieldType = 'general',
+      fieldLabel = '',
+      action = 'draft',
+      currentText = '',
+      instruction = '',
+      context = {},
+      maxLength = 1200,
+    } = req.body || {};
+
+    const safeContext =
+      context && typeof context === 'object' && !Array.isArray(context) ? context : {};
+
+    const result = await skills.runAiWriterSkill({
+      fieldType: String(fieldType || 'general').slice(0, 60),
+      fieldLabel: String(fieldLabel || '').slice(0, 80),
+      action: String(action || 'draft').slice(0, 24),
+      currentText: String(currentText || '').slice(0, 4000),
+      instruction: String(instruction || '').slice(0, 500),
+      context: safeContext,
+      userRole: req.user?.role || 'student',
+      maxLength: Math.min(3000, Math.max(80, Number(maxLength) || 1200)),
+    });
+
+    res.status(200).json({
+      success: true,
+      text: result.data,
+      action,
+      meta: result.meta,
+    });
+  } catch (error) {
+    return handleAIError(res, error, 'Failed to generate AI text.');
+  }
+};
+
+/**
+ * 2b. AI Assignment Generator (Drafts full assignment + rubric + tasks)
+ * @route POST /api/ai/generate-assignment
+ * @access Private (Instructor / Admin)
+ */
+const generateAssignment = async (req, res) => {
+  try {
+    const {
+      courseId,
+      lessonId,
+      assessmentId,
+      topic = '',
+      customPrompt = '',
+      sourceText = '',
+      assignmentStyle = 'written',
+      taskCount = 3,
+      difficulty = 'medium',
+      totalMarks = 50,
+    } = req.body || {};
+
+    let resolvedCourseId = courseId || null;
+    let targetAssessment = null;
+
+    if (assessmentId) {
+      targetAssessment = await Assessment.findById(assessmentId);
+      if (!targetAssessment) {
+        return res.status(404).json({ success: false, message: 'Target assignment not found.' });
+      }
+      resolvedCourseId = resolvedCourseId || targetAssessment.course;
+    }
+
+    let courseTitle = '';
+    let courseContext = '';
+    if (resolvedCourseId || lessonId) {
+      const ctx = await buildCourseContextForAI({
+        user: req.user,
+        courseId: resolvedCourseId,
+        lessonId,
+        maxChars: 10000,
+        requireManage: true,
+      });
+      if (!ctx.ok) {
+        return res.status(ctx.status || 403).json({ success: false, message: ctx.message });
+      }
+      courseTitle = ctx.course?.title || '';
+      courseContext = ctx.contextText || '';
+    } else if (targetAssessment) {
+      const ownerCourse = await Course.findById(targetAssessment.course);
+      if (!ownerCourse || !isCourseManager(req.user, ownerCourse)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Only the course instructor or an admin can generate tasks for this assignment.',
+        });
+      }
+      courseTitle = ownerCourse.title || '';
+    }
+
+    const combinedContent = [String(sourceText || '').trim(), courseContext].filter(Boolean).join('\n\n');
+    if (!String(topic || '').trim() && !String(customPrompt || '').trim() && !combinedContent) {
+      return res.status(400).json({
+        success: false,
+        message: 'Provide a topic, instructions, or a course/lesson with content to generate an assignment.',
+      });
+    }
+
+    const result = await skills.runAssignmentGeneratorSkill({
+      courseTitle,
+      topic: String(topic || '').trim(),
+      content: combinedContent,
+      assignmentStyle,
+      taskCount: Math.round(safeNumber(taskCount, 3, 1, 10)),
+      difficulty,
+      totalMarks: Math.round(safeNumber(totalMarks, 50, 5, 500)),
+      customPrompt: String(customPrompt || '').trim(),
+    });
+
+    const assignmentDraft = result.data;
+    let savedQuestions = [];
+
+    if (targetAssessment && Array.isArray(assignmentDraft?.tasks)) {
+      const existing = await Question.find({ assessment: targetAssessment._id });
+      const baseOrder = existing.length;
+      for (let i = 0; i < assignmentDraft.tasks.length; i += 1) {
+        const t = assignmentDraft.tasks[i];
+        // eslint-disable-next-line no-await-in-loop
+        const created = await Question.create({
+          assessment: targetAssessment._id,
+          questionText: t.questionText,
+          type: t.type === 'shortanswer' ? 'shortanswer' : 'essay',
+          options: [],
+          correctAnswer: '',
+          marks: Math.max(1, Number(t.marks || 10)),
+          explanation: t.explanation || '',
+          order: baseOrder + i + 1,
+        });
+        savedQuestions.push(created);
+      }
+    }
+
+    // Compute smart recommended module placement for this assignment
+    let recommendedModuleId = null;
+    let recommendedModuleTitle = null;
+    if (resolvedCourseId) {
+      const [mods, existingAssignments] = await Promise.all([
+        Module.find({ course: resolvedCourseId }).sort({ order: 1 }),
+        Assessment.find({ course: resolvedCourseId, type: 'assignment' }),
+      ]);
+      if (mods.length > 0) {
+        let picked = null;
+        if (lessonId) {
+          const les = await Lesson.findById(lessonId);
+          if (les) picked = mods.find((m) => String(m._id) === String(les.module)) || null;
+        }
+        if (!picked && topic) {
+          const words = String(topic)
+            .toLowerCase()
+            .split(/\W+/)
+            .filter((w) => w.length >= 4);
+          if (words.length > 0) {
+            picked = mods.find((m) => {
+              const titleLower = String(m.title || '').toLowerCase();
+              return words.some((w) => titleLower.includes(w));
+            }) || null;
+          }
+        }
+        if (!picked) {
+          const used = new Set(existingAssignments.filter((a) => a.afterModule).map((a) => String(a.afterModule)));
+          picked = mods.find((m) => !used.has(String(m._id))) || mods[mods.length - 1];
+        }
+        recommendedModuleId = String(picked._id);
+        recommendedModuleTitle = picked.title;
+      }
+    }
+
+    res.status(200).json({
+      success: true,
+      assignmentDraft,
+      savedQuestions,
+      recommendedModuleId,
+      recommendedModuleTitle,
+      meta: result.meta,
+    });
+  } catch (error) {
+    return handleAIError(res, error, 'Failed to generate AI assignment.');
+  }
+};
+
 module.exports = {
   getAICapabilities,
   runAIAgent,
   chatWithAI,
   generateQuiz,
+  generateAssignment,
   summarizeContent,
   getRecommendations,
   gradeEssayWithAI,
   checkPlagiarismWithAI,
+  writeWithAI,
 };

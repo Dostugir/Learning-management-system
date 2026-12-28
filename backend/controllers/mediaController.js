@@ -26,6 +26,7 @@ const Module = require('../models/Module');
 const Course = require('../models/Course');
 const User = require('../models/User');
 const Enrollment = require('../models/Enrollment');
+const { isModuleLockedForUser } = require('../utils/moduleUnlock');
 const MediaAccessLog = require('../models/MediaAccessLog');
 const { getPlatformSettings, notifyAdmins } = require('../utils/settingsHelper');
 const { createStreamToken, verifyStreamToken } = require('../utils/streamToken');
@@ -99,6 +100,14 @@ const checkLessonAccess = async (user, lesson) => {
   const enrollment = await Enrollment.findOne({ user: user._id, course: course._id });
   if (!enrollment || enrollment.status === 'dropped') {
     return { ok: false, status: 403, message: 'Enroll in this course to watch its lectures.' };
+  }
+  const lockCheck = await isModuleLockedForUser({ user, courseId: course._id, moduleId: mod._id });
+  if (lockCheck.isLocked) {
+    return {
+      ok: false,
+      status: 403,
+      message: `Complete "${lockCheck.lockedByAssignment?.title || 'the required assignment'}" to unlock this module.`,
+    };
   }
   return { ok: true, course, isManager };
 };

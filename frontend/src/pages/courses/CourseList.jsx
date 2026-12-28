@@ -456,6 +456,7 @@ const CourseList = () => {
                     key={course._id}
                     course={course}
                     initialBookmarked={bookmarkedIds.has(course._id)}
+                    trackingSource={submittedSearch ? 'search' : 'catalog'}
                   />
                 ))}
               </div>

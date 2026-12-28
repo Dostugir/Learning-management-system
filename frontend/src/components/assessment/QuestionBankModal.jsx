@@ -6,9 +6,10 @@
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
-import { HiOutlineTrash, HiOutlinePencil, HiOutlinePlus, HiOutlineArrowUp, HiOutlineArrowDown } from 'react-icons/hi';
+import { HiOutlineTrash, HiOutlinePencil, HiOutlinePlus, HiOutlineArrowUp, HiOutlineArrowDown, HiOutlineSparkles } from 'react-icons/hi';
 import API from '../../api/axios';
 import Modal from '../common/Modal';
+import AIWriterButton from '../common/AIWriterButton';
 
 const TYPES = [
   { id: 'mcq', label: 'Multiple choice' },
@@ -36,6 +37,9 @@ const QuestionBankModal = ({ assessment, onClose }) => {
   const [form, setForm] = useState(blank());
   const [editingId, setEditingId] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [aiTopic, setAiTopic] = useState('');
+  const [aiCount, setAiCount] = useState(assessment?.type === 'assignment' ? 2 : 3);
+  const [generatingAi, setGeneratingAi] = useState(false);
 
   const load = useCallback(async () => {
     if (!assessment?._id) return;
@@ -135,9 +139,69 @@ const QuestionBankModal = ({ assessment, onClose }) => {
       options: f.options.map((o, j) => (j === i ? { ...o, ...patch } : patch.isCorrect ? { ...o, isCorrect: false } : o)),
     }));
 
+  const isAssignment = assessment?.type === 'assignment';
+
+  const handleGenerateMore = async () => {
+    if (!assessment?._id || generatingAi) return;
+    try {
+      setGeneratingAi(true);
+      if (isAssignment) {
+        const { data } = await API.post('/ai/generate-assignment', {
+          assessmentId: assessment._id,
+          topic: aiTopic.trim() || assessment.title,
+          taskCount: Number(aiCount) || 2,
+          totalMarks: Number(assessment.totalMarks) || 30,
+        });
+        toast.success(`Added ${data?.savedQuestions?.length || 0} AI-generated task(s)!`);
+      } else {
+        const { data } = await API.post('/ai/generate-quiz', {
+          assessmentId: assessment._id,
+          topic: aiTopic.trim() || assessment.title,
+          count: Number(aiCount) || 3,
+        });
+        toast.success(`Added ${data?.savedCount || data?.questions?.length || 0} AI-generated question(s)!`);
+      }
+      setAiTopic('');
+      load();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'AI generation failed.');
+    } finally {
+      setGeneratingAi(false);
+    }
+  };
+
   return (
-    <Modal isOpen={Boolean(assessment)} onClose={onClose} title={`Questions · ${assessment?.title || ''}`} maxWidth="max-w-3xl">
-      <div className="space-y-5">
+    <Modal isOpen={Boolean(assessment)} onClose={onClose} title={`${isAssignment ? 'Tasks' : 'Questions'} · ${assessment?.title || ''}`} maxWidth="max-w-3xl">
+      <div className="space-y-4">
+        {/* Inline AI Generator Bar */}
+        <div className="p-3 rounded-xl border border-indigo-200 bg-indigo-50/70 flex flex-wrap items-center gap-2">
+          <HiOutlineSparkles className="w-4 h-4 text-indigo-600 shrink-0" />
+          <input
+            type="text"
+            value={aiTopic}
+            onChange={(e) => setAiTopic(e.target.value)}
+            placeholder={`Optional topic to generate more ${isAssignment ? 'tasks' : 'questions'}...`}
+            className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs outline-none"
+          />
+          <input
+            type="number"
+            min={1}
+            max={10}
+            value={aiCount}
+            onChange={(e) => setAiCount(e.target.value)}
+            className="w-14 px-2 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs font-mono"
+            title="Count"
+          />
+          <button
+            type="button"
+            disabled={generatingAi}
+            onClick={handleGenerateMore}
+            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold whitespace-nowrap disabled:opacity-60"
+          >
+            {generatingAi ? 'Generating...' : `Generate with AI`}
+          </button>
+        </div>
+
         <div className="flex items-center justify-between text-xs text-gray-600">
           <span>
             {questions.length} question(s) · <b>{totalMarks}</b> marks in total
@@ -180,7 +244,17 @@ const QuestionBankModal = ({ assessment, onClose }) => {
         </div>
 
         <form onSubmit={save} className="space-y-3 p-4 rounded-xl bg-gray-50 border border-gray-200">
-          <p className="text-xs font-bold uppercase text-gray-700">{editingId ? 'Edit question' : 'Add a question'}</p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-bold uppercase text-gray-700">{editingId ? 'Edit question' : 'Add a question'}</p>
+            <AIWriterButton
+              size="xs"
+              value={form.questionText}
+              onChange={(text) => setForm({ ...form, questionText: text })}
+              fieldType="general"
+              fieldLabel="Question Prompt"
+              context={{ title: assessment?.title, type: form.type }}
+            />
+          </div>
           <textarea
             required
             rows={2}
@@ -252,17 +326,32 @@ const QuestionBankModal = ({ assessment, onClose }) => {
             </select>
           )}
 
-          <textarea
-            rows={2}
-            className="input-field text-sm"
-            placeholder={
-              form.type === 'mcq' || form.type === 'truefalse'
-                ? 'Explanation shown after grading (optional)'
-                : 'Model answer / marking guide (shown to the grader and the AI grader)'
-            }
-            value={form.explanation}
-            onChange={(e) => setForm({ ...form, explanation: e.target.value })}
-          />
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-gray-600 uppercase">
+                {form.type === 'mcq' || form.type === 'truefalse' ? 'Explanation' : 'Model Answer / Marking Guide'}
+              </span>
+              <AIWriterButton
+                size="xs"
+                value={form.explanation}
+                onChange={(text) => setForm({ ...form, explanation: text })}
+                fieldType="grading_feedback"
+                fieldLabel="Marking Guide"
+                context={{ title: form.questionText }}
+              />
+            </div>
+            <textarea
+              rows={2}
+              className="input-field text-sm"
+              placeholder={
+                form.type === 'mcq' || form.type === 'truefalse'
+                  ? 'Explanation shown after grading (optional)'
+                  : 'Model answer / marking guide (shown to the grader and the AI grader)'
+              }
+              value={form.explanation}
+              onChange={(e) => setForm({ ...form, explanation: e.target.value })}
+            />
+          </div>
 
           <div className="flex gap-2">
             <button type="submit" disabled={saving} className="btn-primary text-xs">

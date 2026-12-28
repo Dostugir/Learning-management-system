@@ -13,6 +13,7 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import API from '../../api/axios';
+import AIWriterButton from '../../components/common/AIWriterButton';
 import { useAuth } from '../../context/AuthContext';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import Modal from '../../components/common/Modal';
@@ -20,6 +21,7 @@ import LessonEditorModal from '../../components/course/LessonEditorModal';
 import VideoTranscriptPlayer from '../../components/player/VideoTranscriptPlayer';
 import LessonDocumentViewer from '../../components/course/LessonDocumentViewer';
 import QuestionBankModal from '../../components/assessment/QuestionBankModal';
+import AssessmentBuilderModal from '../../components/assessment/AssessmentBuilderModal';
 import CoursePricingCouponPanel from '../../components/instructor/CoursePricingCouponPanel';
 import { formatMoney } from '../../utils/pricing';
 import toast from 'react-hot-toast';
@@ -33,6 +35,9 @@ import {
   HiOutlineEye,
   HiOutlineClipboardCheck,
   HiOutlineTag,
+  HiOutlineCalendar,
+  HiOutlineUserGroup,
+  HiOutlineChatAlt2,
 } from 'react-icons/hi';
 
 const CATEGORIES = [
@@ -100,33 +105,42 @@ const EditCourse = () => {
   });
   const [generatingQuiz, setGeneratingQuiz] = useState(false);
 
-  // Edit Assessment modal state
+  // Edit / Create Assessment Builder Modal state
+  const [builderOpen, setBuilderOpen] = useState(false);
+  const [builderDefaultType, setBuilderDefaultType] = useState('assignment');
+  const [builderDefaultModule, setBuilderDefaultModule] = useState('');
   const [editingAssessment, setEditingAssessment] = useState(null);
   const [questionBankFor, setQuestionBankFor] = useState(null);
-  const [creatingBlank, setCreatingBlank] = useState(false);
+  const [assessmentFilter, setAssessmentFilter] = useState('all'); // 'all' | 'assignment' | 'quiz'
+  const [autoAssigning, setAutoAssigning] = useState(false);
 
-  const handleCreateBlankAssessment = async () => {
-    const title = window.prompt('Assessment title:', 'Module quiz');
-    if (!title) return;
-    const type = (window.prompt('Type — quiz, assignment or exam:', 'quiz') || 'quiz').toLowerCase();
+  const openCreateAssessment = (type = 'assignment', afterModuleId = '') => {
+    setEditingAssessment(null);
+    setBuilderDefaultType(type);
+    setBuilderDefaultModule(afterModuleId);
+    setBuilderOpen(true);
+  };
+
+  const openEditAssessment = (a) => {
+    setEditingAssessment(a);
+    setBuilderDefaultType(a.type || 'quiz');
+    setBuilderDefaultModule('');
+    setBuilderOpen(true);
+  };
+
+  const handleAutoAssignModules = async () => {
     try {
-      setCreatingBlank(true);
-      const { data } = await API.post('/assessments', {
-        course: id,
-        title,
-        type: ['quiz', 'assignment', 'exam'].includes(type) ? type : 'quiz',
-        duration: 30,
-        totalMarks: 20,
-        passingMarks: 8,
-        isPublished: false,
+      setAutoAssigning(true);
+      const hasUnassigned = assessments.some((a) => a.type === 'assignment' && !a.afterModule);
+      const { data } = await API.post(`/assessments/course/${id}/auto-assign-modules`, {
+        mode: hasUnassigned ? 'unassigned' : 'rebalance',
       });
-      setAssessments((prev) => [data.assessment, ...prev]);
-      setQuestionBankFor(data.assessment);
-      toast.success('Assessment created (hidden until you publish it). Add questions now.');
+      toast.success(data.message || 'Assignments placed across modules!');
+      fetchCourse();
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Could not create the assessment.');
+      toast.error(err.response?.data?.message || 'Auto-assign failed.');
     } finally {
-      setCreatingBlank(false);
+      setAutoAssigning(false);
     }
   };
   const [assessForm, setAssessForm] = useState({
@@ -493,6 +507,30 @@ const EditCourse = () => {
             <span>Pricing &amp; Coupons</span>
           </button>
 
+          <Link
+            to={`/schedule?course=${id}`}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-primary-50 hover:bg-primary-100 text-primary-700 border border-primary-200 font-bold text-xs shadow-sm transition"
+          >
+            <HiOutlineCalendar className="w-4 h-4" />
+            <span>Lecture Schedule</span>
+          </Link>
+
+          <Link
+            to={`/instructor/students?course=${id}`}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 font-bold text-xs shadow-sm transition"
+          >
+            <HiOutlineUserGroup className="w-4 h-4" />
+            <span>Students &amp; Announcements</span>
+          </Link>
+
+          <Link
+            to={`/course/${id}/discussions`}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white hover:bg-gray-50 text-gray-800 border border-gray-300 font-bold text-xs shadow-sm transition"
+          >
+            <HiOutlineChatAlt2 className="w-4 h-4" />
+            <span>Forum</span>
+          </Link>
+
           <button
             type="button"
             disabled={course.status !== 'published' && awaitingCourseApproval}
@@ -508,11 +546,11 @@ const EditCourse = () => {
 
           <button
             type="button"
-            onClick={() => setQuizModalOpen(true)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white font-bold text-xs shadow-md transition"
+            onClick={() => openCreateAssessment('assignment')}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white font-bold text-xs shadow-md transition"
           >
             <HiOutlineSparkles className="w-4 h-4 text-amber-300" />
-            <span>AI Quiz Generator</span>
+            <span>+ Assignment / Quiz (AI)</span>
           </button>
 
           <button
@@ -603,6 +641,14 @@ const EditCourse = () => {
                     className="px-3 py-1.5 rounded-lg bg-gray-50 hover:bg-blue-50 hover:text-blue-600 text-xs font-semibold border transition disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     + Add Lesson
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openCreateAssessment('assignment', mod._id)}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold transition"
+                    title="Attach an assignment right after this module"
+                  >
+                    + Assignment
                   </button>
                   <button
                     type="button"
@@ -724,94 +770,172 @@ const EditCourse = () => {
         )}
       </div>
 
-      {/* Assessments & Quizzes Management */}
-      <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6 space-y-4">
-        <div className="flex flex-wrap justify-between items-center gap-2 pb-3 border-b border-gray-100">
+      {/* Course Assignments, Quizzes & Exams Studio */}
+      <div id="assessments" className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6 space-y-4">
+        <div className="flex flex-wrap justify-between items-center gap-3 pb-3 border-b border-gray-100">
           <div>
             <h3 className="text-base font-bold text-gray-900 flex items-center gap-2">
               <HiOutlineClipboardCheck className="w-5 h-5 text-indigo-600" />
-              <span>Course Quizzes &amp; Assessments ({assessments.length})</span>
+              <span>Course Assignments &amp; Quizzes ({assessments.length})</span>
             </h3>
             <p className="text-xs text-gray-500">
-              Review, edit marks/duration, publish/unpublish, or remove assessments.
+              Create with AI or manually configure assignments (with rubrics &amp; due dates), quizzes, and exams.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleCreateBlankAssessment}
-            disabled={creatingBlank}
-            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold"
-          >
-            + Blank assessment
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={handleAutoAssignModules}
+              disabled={autoAssigning || assessments.filter((a) => a.type === 'assignment').length === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 text-xs font-bold transition disabled:opacity-50"
+              title="Automatically distribute assignments sequentially across modules"
+            >
+              {autoAssigning ? 'Assigning...' : 'Auto-Assign to Modules'}
+            </button>
+            <button
+              type="button"
+              onClick={() => openCreateAssessment('assignment')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition"
+            >
+              <HiOutlineSparkles className="w-3.5 h-3.5" />
+              + New Assignment
+            </button>
+            <button
+              type="button"
+              onClick={() => openCreateAssessment('quiz')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition"
+            >
+              <HiOutlineSparkles className="w-3.5 h-3.5" />
+              + New Quiz / Exam
+            </button>
+          </div>
         </div>
 
-        {assessments.length > 0 ? (
-          <div className="divide-y divide-gray-100">
-            {assessments.map((a) => (
-              <div key={a._id} className="py-3 flex flex-wrap justify-between items-center gap-3 text-xs">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-sm text-gray-900">{a.title}</span>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                        a.isPublished ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-                      }`}
-                    >
-                      {a.isPublished ? 'Published' : 'Hidden'}
-                    </span>
-                  </div>
-                  <p className="text-gray-500 font-mono mt-0.5">
-                    {a.type} • {a.duration} mins • {a.totalMarks} total pts (pass: {a.passingMarks})
-                  </p>
-                </div>
+        {/* Filter Chips */}
+        <div className="flex flex-wrap gap-2">
+          {[
+            { id: 'all', label: `All (${assessments.length})` },
+            {
+              id: 'assignment',
+              label: `Assignments (${assessments.filter((a) => a.type === 'assignment').length})`,
+            },
+            {
+              id: 'quiz',
+              label: `Quizzes & Exams (${assessments.filter((a) => a.type !== 'assignment').length})`,
+            },
+          ].map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => setAssessmentFilter(f.id)}
+              className={`px-3 py-1 rounded-full text-xs font-bold border transition ${
+                assessmentFilter === f.id
+                  ? 'bg-primary-900 text-white border-primary-900'
+                  : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
 
-                <div className="flex items-center gap-2">
-                  <Link
-                    to={`/course/${id}/quiz/${a._id}`}
-                    className="px-2.5 py-1 rounded-lg bg-teal-50 text-teal-700 border border-teal-200 font-bold"
-                  >
-                    Preview Quiz
-                  </Link>
-                  <button
-                    type="button"
-                    onClick={() => setQuestionBankFor(a)}
-                    className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold"
-                  >
-                    Questions
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingAssessment(a);
-                      setAssessForm({
-                        title: a.title || '',
-                        duration: a.duration || 20,
-                        totalMarks: a.totalMarks || 25,
-                        passingMarks: a.passingMarks || 12,
-                        isPublished: a.isPublished !== false,
-                      });
-                    }}
-                    className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 font-bold"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteAssessment(a._id)}
-                    className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50"
-                  >
-                    <HiOutlineTrash className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="text-xs text-gray-400 italic">
-            No quizzes yet. Click "AI Quiz Generator" above to create one automatically.
-          </p>
-        )}
+        {(() => {
+          const visibleAssessments = assessments.filter((a) => {
+            if (assessmentFilter === 'assignment') return a.type === 'assignment';
+            if (assessmentFilter === 'quiz') return a.type !== 'assignment';
+            return true;
+          });
+          if (visibleAssessments.length === 0) {
+            return (
+              <p className="text-xs text-gray-400 italic py-4">
+                No {assessmentFilter === 'assignment' ? 'assignments' : assessmentFilter === 'quiz' ? 'quizzes/exams' : 'assignments or quizzes'} yet. Click &ldquo;+ New Assignment&rdquo; or &ldquo;+ New Quiz / Exam&rdquo; to create with AI or manually!
+              </p>
+            );
+          }
+          return (
+            <div className="divide-y divide-gray-100">
+              {visibleAssessments.map((a) => {
+                const isAssign = a.type === 'assignment';
+                const routePrefix = isAssign ? 'assignment' : 'quiz';
+                return (
+                  <div key={a._id} className="py-3.5 flex flex-wrap justify-between items-start gap-3 text-xs">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                            isAssign
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : a.type === 'exam'
+                              ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                              : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                          }`}
+                        >
+                          {a.type}
+                        </span>
+                        <span className="font-bold text-sm text-gray-900">{a.title}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                            a.isPublished ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {a.isPublished ? 'Published' : 'Hidden'}
+                        </span>
+                        {a.afterModuleTitle && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-primary-50 text-primary-700 border border-primary-200">
+                            After: {a.afterModuleTitle}
+                          </span>
+                        )}
+                        {isAssign && a.unlocksNextModule && a.afterModuleTitle && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                            🔒 Unlocks Next Module
+                          </span>
+                        )}
+                      </div>
+                      {a.description && (
+                        <p className="text-gray-600 line-clamp-1">{a.description}</p>
+                      )}
+                      <p className="text-gray-500 font-mono text-[11px]">
+                        {a.questionCount ?? 0} {isAssign ? 'tasks' : 'questions'} • {a.totalMarks} marks (pass: {a.passingMarks})
+                        {a.duration > 0 ? ` • ${a.duration} mins` : isAssign ? ' • Untimed' : ''}
+                        {a.dueDate ? ` • Due: ${new Date(a.dueDate).toLocaleDateString()}` : ''}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <Link
+                        to={`/course/${id}/${routePrefix}/${a._id}`}
+                        className="px-2.5 py-1 rounded-lg bg-teal-50 text-teal-700 border border-teal-200 font-bold"
+                      >
+                        {isAssign ? 'Preview Assignment' : 'Preview Quiz'}
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => setQuestionBankFor(a)}
+                        className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold"
+                      >
+                        {isAssign ? 'Tasks (AI)' : 'Questions (AI)'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditAssessment(a)}
+                        className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 font-bold"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteAssessment(a._id)}
+                        className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50"
+                      >
+                        <HiOutlineTrash className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })()}
       </div>
 
       {/* Edit Course Info Modal */}
@@ -874,7 +998,21 @@ const EditCourse = () => {
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Description</label>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="block text-xs font-bold text-gray-700 uppercase">Description</label>
+              <AIWriterButton
+                size="xs"
+                value={courseInfoForm.description}
+                onChange={(text) => setCourseInfoForm({ ...courseInfoForm, description: text })}
+                fieldType="course_description"
+                fieldLabel="Course Description"
+                context={{
+                  title: courseInfoForm.title,
+                  category: courseInfoForm.category,
+                  level: courseInfoForm.level,
+                }}
+              />
+            </div>
             <textarea
               rows={4}
               required
@@ -936,9 +1074,23 @@ const EditCourse = () => {
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
-              Learning Outcomes (one per line)
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="block text-xs font-bold text-gray-700 uppercase">
+                Learning Outcomes (one per line)
+              </label>
+              <AIWriterButton
+                size="xs"
+                value={courseInfoForm.learningOutcomes}
+                onChange={(text) => setCourseInfoForm({ ...courseInfoForm, learningOutcomes: text })}
+                fieldType="learning_outcomes"
+                fieldLabel="Learning Outcomes"
+                context={{
+                  title: courseInfoForm.title,
+                  category: courseInfoForm.category,
+                  level: courseInfoForm.level,
+                }}
+              />
+            </div>
             <textarea
               rows={3}
               value={courseInfoForm.learningOutcomes}
@@ -1001,9 +1153,19 @@ const EditCourse = () => {
             />
           </div>
           <div>
-            <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
-              Module Description / Info
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="block text-xs font-bold text-gray-700 uppercase">
+                Module Description / Info
+              </label>
+              <AIWriterButton
+                size="xs"
+                value={moduleForm.description}
+                onChange={(text) => setModuleForm({ ...moduleForm, description: text })}
+                fieldType="module_description"
+                fieldLabel="Module Description"
+                context={{ title: moduleForm.title, courseTitle: course?.title }}
+              />
+            </div>
             <textarea
               rows={2}
               value={moduleForm.description}
@@ -1099,141 +1261,22 @@ const EditCourse = () => {
         )}
       </Modal>
 
-      <QuestionBankModal assessment={questionBankFor} onClose={() => setQuestionBankFor(null)} />
+      <QuestionBankModal assessment={questionBankFor} onClose={() => { setQuestionBankFor(null); fetchCourse(); }} />
 
-      {/* Edit Assessment Modal */}
-      <Modal
-        isOpen={Boolean(editingAssessment)}
-        onClose={() => setEditingAssessment(null)}
-        title="Edit Quiz / Assessment"
-      >
-        <form onSubmit={handleSaveAssessment} className="space-y-4">
-          <div>
-            <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Title</label>
-            <input
-              type="text"
-              required
-              value={assessForm.title}
-              onChange={(e) => setAssessForm({ ...assessForm, title: e.target.value })}
-              className="w-full px-3 py-2 border rounded-xl text-sm outline-none"
-            />
-          </div>
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Duration (m)</label>
-              <input
-                type="number"
-                value={assessForm.duration}
-                onChange={(e) => setAssessForm({ ...assessForm, duration: e.target.value })}
-                className="w-full px-3 py-2 border rounded-xl text-sm outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Total Marks</label>
-              <input
-                type="number"
-                value={assessForm.totalMarks}
-                onChange={(e) => setAssessForm({ ...assessForm, totalMarks: e.target.value })}
-                className="w-full px-3 py-2 border rounded-xl text-sm outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Pass Marks</label>
-              <input
-                type="number"
-                value={assessForm.passingMarks}
-                onChange={(e) => setAssessForm({ ...assessForm, passingMarks: e.target.value })}
-                className="w-full px-3 py-2 border rounded-xl text-sm outline-none"
-              />
-            </div>
-          </div>
-          <label className="flex items-center gap-2 text-xs font-semibold text-gray-700 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={assessForm.isPublished}
-              onChange={(e) => setAssessForm({ ...assessForm, isPublished: e.target.checked })}
-              className="rounded border-gray-300 text-primary-600"
-            />
-            <span>Visible / Published to Enrolled Students</span>
-          </label>
-          <button type="submit" className="w-full py-2.5 bg-primary-600 text-white font-bold rounded-xl text-xs">
-            Save Assessment Changes
-          </button>
-        </form>
-      </Modal>
-
-      {/* AI Quiz Generator Modal */}
-      <Modal
-        isOpen={quizModalOpen}
-        onClose={() => setQuizModalOpen(false)}
-        title="AI Automated Quiz Generator"
-      >
-        <form onSubmit={handleGenerateAIQuiz} className="space-y-4">
-          <p className="text-xs text-gray-500">
-            Analyzes your course notes and video transcripts to automatically generate MCQs with answer keys and explanations!
-          </p>
-          <div>
-            <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Assessment Name</label>
-            <input
-              type="text"
-              required
-              value={quizForm.title}
-              onChange={(e) => setQuizForm({ ...quizForm, title: e.target.value })}
-              className="w-full px-3 py-2 border rounded-xl text-sm outline-none"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Source Scope</label>
-            <select
-              value={quizForm.lessonId}
-              onChange={(e) => setQuizForm({ ...quizForm, lessonId: e.target.value })}
-              className="w-full px-3 py-2 border rounded-xl text-sm outline-none bg-white"
-            >
-              <option value="">Entire Course (notes &amp; transcripts)</option>
-              {(course?.modules || []).flatMap((m) =>
-                (m.lessons || []).map((l) => (
-                  <option key={l._id} value={l._id}>
-                    {m.title} → {l.title}
-                  </option>
-                ))
-              )}
-            </select>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Questions</label>
-              <select
-                value={quizForm.count}
-                onChange={(e) => setQuizForm({ ...quizForm, count: Number(e.target.value) })}
-                className="w-full px-3 py-2 border rounded-xl text-sm outline-none bg-white"
-              >
-                <option value={3}>3 Questions</option>
-                <option value={5}>5 Questions</option>
-                <option value={10}>10 Questions</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-gray-700 uppercase mb-1">Difficulty</label>
-              <select
-                value={quizForm.difficulty}
-                onChange={(e) => setQuizForm({ ...quizForm, difficulty: e.target.value })}
-                className="w-full px-3 py-2 border rounded-xl text-sm outline-none bg-white"
-              >
-                <option value="easy">Easy</option>
-                <option value="medium">Medium</option>
-                <option value="hard">Hard</option>
-              </select>
-            </div>
-          </div>
-          <button
-            type="submit"
-            disabled={generatingQuiz}
-            className="w-full py-3 bg-gradient-to-r from-purple-600 to-indigo-600 text-white font-bold rounded-xl text-xs hover:from-purple-700 hover:to-indigo-700 shadow-md transition disabled:opacity-50"
-          >
-            {generatingQuiz ? 'AI is Generating Questions...' : 'Generate & Publish Quiz →'}
-          </button>
-        </form>
-      </Modal>
+      <AssessmentBuilderModal
+        isOpen={builderOpen}
+        onClose={() => {
+          setBuilderOpen(false);
+          setEditingAssessment(null);
+          setBuilderDefaultModule('');
+        }}
+        course={course}
+        assessment={editingAssessment}
+        defaultType={builderDefaultType}
+        defaultAfterModule={builderDefaultModule}
+        existingAssessments={assessments}
+        onSaved={fetchCourse}
+      />
     </div>
   );
 };

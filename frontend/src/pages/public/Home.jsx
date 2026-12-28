@@ -337,6 +337,7 @@ const Home = () => {
                 key={course._id}
                 course={course}
                 initialBookmarked={bookmarkedIds.has(course._id)}
+                trackingSource="homepage"
               />
             ))}
           </div>

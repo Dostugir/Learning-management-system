@@ -22,6 +22,9 @@ const { inferDocumentCategory, buildDocumentPreview } = require('../services/doc
 const { checkLessonAccess } = require('./mediaController');
 const Enrollment = require('../models/Enrollment');
 const Order = require('../models/Order');
+const Assessment = require('../models/Assessment');
+const Submission = require('../models/Submission');
+const { computeModuleUnlockState } = require('../utils/moduleUnlock');
 const { VALID_SALE_TYPES, computeCoursePricing } = require('../services/pricingEngine');
 
 const normalizeAttachments = (raw) => {
@@ -180,13 +183,14 @@ const LESSON_PRIVATE_FIELDS = ['content', 'lessonInfo', 'transcriptText', 'trans
  * Removes lecture material the viewer may not see yet and hides raw local
  * video paths (students fetch a signed stream URL from /api/media instead).
  */
-const shapeLessonForViewer = (lessonObj, { isManager, isEnrolled, protectVideos, now }) => {
+const shapeLessonForViewer = (lessonObj, { isManager, isEnrolled, protectVideos, now, moduleLockedBy = null }) => {
   const l = { ...lessonObj };
   const isLocalVideo = String(l.videoUrl || l.contentUrl || '').startsWith('/media/');
   if (isManager) return l;
 
   let lockReason = '';
-  if (l.releaseAt && new Date(l.releaseAt) > now) lockReason = 'scheduled';
+  if (moduleLockedBy) lockReason = 'assignment_gate';
+  else if (l.releaseAt && new Date(l.releaseAt) > now) lockReason = 'scheduled';
   else if (l.availableUntil && new Date(l.availableUntil) < now) lockReason = 'expired';
   else if (!isEnrolled && !l.isFreePreview) lockReason = 'enrollment';
 
@@ -196,6 +200,7 @@ const shapeLessonForViewer = (lessonObj, { isManager, isEnrolled, protectVideos,
     });
     l.locked = true;
     l.lockReason = lockReason;
+    if (moduleLockedBy) l.lockedByAssignment = moduleLockedBy;
     return l;
   }
   if (isLocalVideo && protectVideos) {
@@ -504,17 +509,41 @@ const getCourseById = async (req, res) => {
       isEnrolled = Boolean(enr && enr.status !== 'dropped');
     }
     const settings = await getPlatformSettings();
+    let unlockMap = new Map();
+    if (!isManager) {
+      const publishedAssessments = await Assessment.find({ course: course._id, isPublished: true });
+      const gateIds = publishedAssessments
+        .filter((a) => a.type === 'assignment' && Boolean(a.unlocksNextModule) && Boolean(a.afterModule))
+        .map((a) => a._id);
+      const viewerSubs =
+        viewer && gateIds.length > 0
+          ? await Submission.find({ user: viewer._id, assessment: { $in: gateIds } })
+          : [];
+      unlockMap = computeModuleUnlockState({
+        modules,
+        assessments: publishedAssessments,
+        submissions: viewerSubs,
+        isManager: false,
+      });
+    }
+
     const shapeOpts = { isManager, isEnrolled, protectVideos: settings.enableVideoProtection, now: new Date() };
 
     const modulesWithLessons = modules.map((mod) => {
       const modObj = mod.toObject();
+      const lockInfo = unlockMap.get(String(mod._id)) || { isLocked: false, lockedByAssignment: null };
+      modObj.isLocked = Boolean(lockInfo.isLocked);
+      modObj.lockedByAssignment = lockInfo.lockedByAssignment || null;
       modObj.lessons = lessons
         .filter((l) => l.module.toString() === mod._id.toString())
         .map((l) => {
           const lObj = l.toObject();
           lObj.contentUrl = lObj.contentUrl || lObj.videoUrl || '';
           lObj.videoUrl = lObj.videoUrl || lObj.contentUrl || '';
-          return shapeLessonForViewer(lObj, shapeOpts);
+          return shapeLessonForViewer(lObj, {
+            ...shapeOpts,
+            moduleLockedBy: lockInfo.isLocked ? lockInfo.lockedByAssignment : null,
+          });
         });
       return modObj;
     });

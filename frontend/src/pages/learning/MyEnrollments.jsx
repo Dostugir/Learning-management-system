@@ -7,6 +7,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import API from '../../api/axios';
+import AIWriterButton from '../../components/common/AIWriterButton';
 import { useAuth } from '../../context/AuthContext';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import EmptyState from '../../components/common/EmptyState';
@@ -443,9 +444,28 @@ const MyEnrollments = () => {
               your SmartLearn wallet and course access ends.{' '}
               <Link to="/refund-policy" target="_blank" rel="noopener" className="text-primary-700 font-semibold underline hover:text-primary-900">Read the Refund Policy</Link>
             </p>
-            <label className="block text-xs font-bold text-dark-700 uppercase mb-1.5">
-              Reason Details
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label className="block text-xs font-bold text-dark-700 uppercase">
+                Reason Details
+              </label>
+              <AIWriterButton
+                size="xs"
+                value={withdrawReason}
+                onChange={(text) => {
+                  setWithdrawReason(text);
+                  if (!PRESET_REFUND_REASONS.includes(text)) {
+                    setSelectedPresetReason('other');
+                  }
+                }}
+                fieldType="withdrawal_reason"
+                fieldLabel="Withdrawal Reason"
+                context={{
+                  courseTitle: selectedEnrollment?.course?.title,
+                  refundAmount: getRefundEstimate(selectedEnrollment?.course?._id || selectedEnrollment?.course).toFixed(2),
+                }}
+                placeholder="e.g. schedule conflict or wrong level..."
+              />
+            </div>
             <textarea
               required
               rows={3}

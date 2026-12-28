@@ -7,11 +7,14 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import API from '../../api/axios';
+import AIWriterButton from '../../components/common/AIWriterButton';
 import StatCard from '../../components/common/StatCard';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import Modal from '../../components/common/Modal';
 import AdminAIManager from '../../components/admin/AdminAIManager';
 import AdminCouponManager from '../../components/admin/AdminCouponManager';
+import AdminRewardsManager from '../../components/admin/AdminRewardsManager';
+import AdminAnalyticsCharts from '../../components/admin/AdminAnalyticsCharts';
 import {
   OperationsTab,
   PayoutsTab,
@@ -51,6 +54,7 @@ import {
   HiOutlineChatAlt2,
   HiOutlinePaperAirplane,
   HiOutlineTag,
+  HiOutlineGift,
 } from 'react-icons/hi';
 
 const SWITCH_DEFINITIONS = [
@@ -474,6 +478,7 @@ const AdminPanel = () => {
       <div className="flex flex-wrap gap-2 border-b border-surface-border pb-3">
         {[
           { id: 'operations', label: 'Operations', icon: HiOutlineViewGrid },
+          { id: 'analytics', label: 'Analytics & Trends', icon: HiOutlineChartBar },
           { id: 'switches', label: 'Settings & Switches', icon: HiOutlineCog },
           {
             id: 'courses',
@@ -495,6 +500,7 @@ const AdminPanel = () => {
           },
           { id: 'payouts', label: 'Payouts', icon: HiOutlineCash },
           { id: 'coupons', label: 'Coupons & Discounts', icon: HiOutlineTag },
+          { id: 'rewards', label: 'Reward Points', icon: HiOutlineGift },
           { id: 'ai', label: 'AI Models, Keys & Agents', icon: HiOutlineSparkles },
           { id: 'ai-usage', label: 'AI Usage', icon: HiOutlineChartBar },
           { id: 'security', label: 'Security & Video', icon: HiOutlineLockClosed },
@@ -605,8 +611,10 @@ const AdminPanel = () => {
       )}
 
       {activeTab === 'operations' && <OperationsTab onJump={setActiveTab} />}
+      {activeTab === 'analytics' && <AdminAnalyticsCharts />}
       {activeTab === 'payouts' && <PayoutsTab />}
       {activeTab === 'coupons' && <AdminCouponManager courses={courses} />}
+      {activeTab === 'rewards' && <AdminRewardsManager />}
       {activeTab === 'ai-usage' && <AIUsageTab />}
       {activeTab === 'security' && <SecurityTab />}
       {activeTab === 'audit' && <AuditTab />}
@@ -1371,9 +1379,23 @@ const AdminPanel = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-dark-700 uppercase mb-1">
-                Message
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="block text-xs font-bold text-dark-700 uppercase">
+                  Message
+                </label>
+                <AIWriterButton
+                  size="xs"
+                  value={contactModal.message}
+                  onChange={(text) => setContactModal((p) => ({ ...p, message: text }))}
+                  fieldType="admin_contact_message"
+                  fieldLabel="Contact Message"
+                  context={{
+                    subject: contactModal.subject,
+                    recipientRole: contactModal.recipientRole,
+                    courseTitle: contactModal.withdrawal?.course?.title,
+                  }}
+                />
+              </div>
               <textarea
                 rows={5}
                 required

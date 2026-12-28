@@ -7,7 +7,8 @@ class LectureSessionModel extends BaseModel {
   constructor() {
     super('lecture_sessions', {
       modelName: 'LectureSession',
-      numericFields: ['durationMinutes'],
+      booleanFields: ['isMandatory'],
+      numericFields: ['durationMinutes', 'reminderMinutes', 'maxAttendees'],
       relations: { course: 'Course', lesson: 'Lesson', instructor: 'User', recordingLesson: 'Lesson' },
     });
   }

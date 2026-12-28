@@ -24,6 +24,7 @@ import React, {
   useState,
 } from 'react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
+import { useAuth } from './AuthContext';
 
 const NavigationContext = createContext(null);
 
@@ -33,9 +34,22 @@ const ROUTE_STATE_STORAGE_KEY = 'smartlearn_route_state_v1';
 const MAX_HISTORY_ENTRIES = 60;
 const MAX_ROUTE_STATES = 35;
 
+const isAuthRoute = (fullPath = '') => {
+  const p = String(fullPath).split('?')[0];
+  return (
+    p === '/login' ||
+    p === '/register' ||
+    p === '/forgot-password' ||
+    p.startsWith('/reset-password')
+  );
+};
+
 const deriveRouteLabel = (fullPath = '/') => {
   const [pathOnly, query = ''] = String(fullPath).split('?');
   if (pathOnly === '/') return 'Home';
+  if (pathOnly === '/login') return 'Sign In';
+  if (pathOnly === '/register') return 'Create Account';
+  if (pathOnly === '/forgot-password') return 'Reset Password';
   if (pathOnly === '/courses') {
     const q = new URLSearchParams(query);
     if (q.get('category')) return `Courses (${q.get('category')})`;
@@ -49,6 +63,7 @@ const deriveRouteLabel = (fullPath = '/') => {
   if (pathOnly === '/dashboard') return 'Dashboard';
   if (pathOnly === '/my-courses') return 'My Learning';
   if (pathOnly === '/grades') return 'Grades';
+  if (pathOnly === '/rewards') return 'Rewards';
   if (pathOnly === '/programs') return 'Programs';
   if (pathOnly.startsWith('/programs/')) return 'Program Details';
   if (pathOnly === '/admin') return 'Admin Panel';
@@ -59,6 +74,8 @@ const deriveRouteLabel = (fullPath = '/') => {
   if (pathOnly === '/ai-chat') return 'AI Tutor';
   if (pathOnly === '/ai-grader') return 'AI Essay Grader';
   if (pathOnly === '/instructor/grading') return 'Grading Queue';
+  if (pathOnly === '/instructor/students') return 'Students';
+  if (pathOnly === '/instructor/analytics') return 'Analytics';
   if (pathOnly === '/instructor/earnings') return 'Instructor Earnings';
   if (pathOnly === '/schedule') return 'Schedule';
   if (pathOnly === '/profile') return 'Profile';
@@ -171,6 +188,9 @@ export const NavigationProvider = ({ children }) => {
   const location = useLocation();
   const navigate = useNavigate();
   const navType = useNavigationType();
+  const { isAuthenticated } = useAuth();
+  const isAuthenticatedRef = useRef(isAuthenticated);
+  isAuthenticatedRef.current = isAuthenticated;
 
   const currentFullPath = `${location.pathname}${location.search}`;
   const [historyState, setHistoryState] = useState(() => loadStoredStack(currentFullPath));
@@ -555,6 +575,7 @@ export const NavigationProvider = ({ children }) => {
 
     // Standard PUSH navigation
     stopScrollRestoration();
+    if (isAuthenticatedRef.current && isAuthRoute(currentFullPath)) return;
     const prev = historyStateRef.current;
     if (prev.entries[prev.index]?.path === currentFullPath) return;
 
@@ -564,7 +585,12 @@ export const NavigationProvider = ({ children }) => {
       if (state.entries[state.index]?.path === currentFullPath) return state;
       const truncated = state.entries
         .slice(0, state.index + 1)
-        .filter((e) => !String(e.path || '').startsWith('/payment/'));
+        .filter((e) => {
+          const p = String(e.path || '');
+          if (p.startsWith('/payment/')) return false;
+          if (isAuthenticatedRef.current && isAuthRoute(p)) return false;
+          return true;
+        });
       const nextEntries = [...truncated, newEntry];
       const trimmed =
         nextEntries.length > MAX_HISTORY_ENTRIES
@@ -722,6 +748,30 @@ export const NavigationProvider = ({ children }) => {
   const clearStrictGuard = useCallback(() => {
     setStrictGuardState({ active: false, label: '', onAttemptExit: null });
   }, []);
+
+  // Remove auth routes (/login, /register, /forgot-password, /reset-password) once signed in
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    setHistoryState((prev) => {
+      const cleaned = [];
+      let nextIndex = 0;
+      prev.entries.forEach((entry, idx) => {
+        if (!isAuthRoute(entry.path)) {
+          if (idx <= prev.index) nextIndex = cleaned.length;
+          cleaned.push(entry);
+        }
+      });
+      if (cleaned.length === prev.entries.length) return prev;
+      if (cleaned.length === 0) {
+        const dashboard = createEntry('/dashboard');
+        return { entries: [dashboard], index: 0 };
+      }
+      return {
+        entries: cleaned,
+        index: Math.min(cleaned.length - 1, Math.max(0, nextIndex)),
+      };
+    });
+  }, [isAuthenticated]);
 
   /** Remove temporary /payment/* views from history stack so Back/Forward never revisits payment */
   const purgePaymentHistory = useCallback(() => {

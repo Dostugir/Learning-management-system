@@ -17,6 +17,7 @@ import { useNavigation } from '../../context/NavigationContext';
 import toast from 'react-hot-toast';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import QuizQuestion from '../../components/assessment/QuizQuestion';
+import AssignmentWorkspace from '../../components/assessment/AssignmentWorkspace';
 import {
   HiOutlineClock,
   HiOutlineShieldCheck,
@@ -253,6 +254,12 @@ const TakeQuiz = () => {
           navigateSafely(`/course/${courseId}`, { replace: true });
         }
       } catch (err) {
+        if (err.response?.status === 409 && err.response?.data?.alreadyAttempted) {
+          clearDraft(assessmentId);
+          clearStrictGuard();
+          await exitExamFullscreen();
+          setAssessment((prev) => (prev ? { ...prev, alreadyAttempted: true } : prev));
+        }
         toast.error(err.response?.data?.message || 'Submission failed.');
       } finally {
         setSubmitting(false);
@@ -506,6 +513,62 @@ const TakeQuiz = () => {
   }, [questions, answers, flagged]);
 
   if (loading) return <LoadingSpinner text="Loading assessment environment..." />;
+
+  if (assessment?.type === 'assignment') {
+    return (
+      <AssignmentWorkspace
+        courseId={courseId}
+        assessment={assessment}
+        questions={questions}
+      />
+    );
+  }
+
+  if (assessment?.type === 'quiz' && assessment?.alreadyAttempted && !submissionResult) {
+    const sub = assessment.mySubmission;
+    return (
+      <div className="max-w-xl mx-auto px-4 py-16">
+        <div className="bg-white rounded-2xl border border-surface-border shadow-card p-8 text-center space-y-4">
+          <div className="w-14 h-14 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center mx-auto">
+            <HiOutlineCheckCircle className="w-8 h-8" />
+          </div>
+          <h1 className="font-display text-2xl font-semibold text-dark-900">
+            Quiz Already Completed
+          </h1>
+          <p className="text-sm text-dark-600">
+            Each quiz can only be taken <strong>once</strong>. You have already submitted{' '}
+            <strong>{assessment.title}</strong>, so it has been removed from your active course quiz list.
+          </p>
+          {sub && (
+            <div className="p-4 rounded-xl bg-surface-canvas border border-surface-border text-xs font-mono space-y-1">
+              <p className="text-base font-extrabold text-primary-700">
+                Score: {sub.score ?? 0} / {sub.totalMarks || assessment.totalMarks}
+              </p>
+              <p className="text-dark-500">
+                Submitted {sub.submittedAt ? new Date(sub.submittedAt).toLocaleString() : ''}
+              </p>
+            </div>
+          )}
+          <div className="flex flex-wrap justify-center gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => navigateSafely('/grades')}
+              className="btn-primary text-xs"
+            >
+              View Grades &amp; Results
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateSafely(`/course/${courseId}/learn`)}
+              className="btn-outline text-xs"
+            >
+              Back to Classroom
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (!assessment) {
     return (
@@ -998,8 +1061,8 @@ const TakeQuiz = () => {
 
       {/* Modal 1: Navigation Locked / Attempted Exit in Strict Mode */}
       {exitModalAttempt && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-surface-border shadow-modal max-w-md w-full p-6 animate-fade-in">
+        <div className="fixed inset-0 z-[9999] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-surface-border shadow-modal max-w-md w-full max-h-[calc(100dvh-2rem)] overflow-y-auto p-6 animate-modal-pop">
             <div className="w-11 h-11 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center mb-4">
               <HiOutlineLockClosed className="w-6 h-6" />
             </div>
@@ -1051,8 +1114,8 @@ const TakeQuiz = () => {
 
       {/* Modal 2: Tab-Switch / Focus Loss Proctoring Warning */}
       {violationWarning && !exitModalAttempt && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-rose-200 shadow-modal max-w-md w-full p-6 animate-fade-in">
+        <div className="fixed inset-0 z-[9999] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-rose-200 shadow-modal max-w-md w-full max-h-[calc(100dvh-2rem)] overflow-y-auto p-6 animate-modal-pop">
             <div className="w-11 h-11 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center mb-4">
               <HiOutlineExclamation className="w-6 h-6" />
             </div>
@@ -1081,8 +1144,8 @@ const TakeQuiz = () => {
 
       {/* Modal 3: Submit Confirmation */}
       {showSubmitConfirm && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-surface-border shadow-modal max-w-md w-full p-6 animate-fade-in">
+        <div className="fixed inset-0 z-[9999] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-surface-border shadow-modal max-w-md w-full max-h-[calc(100dvh-2rem)] overflow-y-auto p-6 animate-modal-pop">
             <div className="w-11 h-11 rounded-full bg-primary-50 text-primary-700 flex items-center justify-center mb-4">
               <HiOutlineExclamationCircle className="w-6 h-6" />
             </div>
